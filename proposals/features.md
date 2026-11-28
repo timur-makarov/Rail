@@ -2409,6 +2409,14 @@ On 2026-11-28 the language scenario ran there for Python (step 12 has what it sh
 - The required `rail` check holding a merge until it was green, and squash merges through the API.
 - The upload of the evidence artifact from the runner.
 
+Also on 2026-11-28, with `[commands] provision` emptied in that repository: the `rail` check on a GitHub runner
+installed gitleaks, uv, basedpyright, jscpd, lizard, pip-audit and ruff from Rail's list into `~/.local/bin`
+before `setup`, in about ten seconds, and `verify` then ran with them. The same run showed that the Python
+audit refused a workspace member that uses another member, which is mended (`rail docs languages`). A ticket
+then went through there with the sensors on: its first ship, of work that swallows every exception, failed at
+`sensors` on the cloud session's machine; a worker on claude-sonnet-5-5 mended it in one run; and the `rail`
+check on the runner ran `sensors` on the pull request, passed, and the ticket merged.
+
 Not yet tried:
 
 - A ticket carried from a labelled issue to its merge by a runner (the workflow in `rail docs github-runner`).
