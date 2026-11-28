@@ -11,6 +11,9 @@
 #   file = "URL"         a release archive, checked against the sha256 its publisher gives. {version} and {asset} are
 #                        filled in; `assets` names the archive and its sha256 for each kind of machine, and `member`
 #                        is the program's path inside the archive.
+#   git = "URL"         a repository fetched at `commit`, with no history, into share/rail/NAME/COMMIT under the
+#                        tools folder: files a tool reads, which Rail's own repository must not hold. `env` names a
+#                        variable that, when set, names a folder to use in its place.
 # `probe` is a command that exits 0 when the tool is there, for a tool that is no program of its own name on PATH.
 # The language's own toolchain (Python, Node, Rust, Go) is not here: Rail installs none, and `rail doctor` says
 # which one a project needs. Nor is a tool a project runs from its own dependencies: pytest, oxlint, tsc.
@@ -112,6 +115,13 @@ go = "golang.org/x/tools/cmd/deadcode"
 [semgrep]
 version = "1.187.0"
 uv = "semgrep"
+# Semgrep's rules are under the Semgrep Rules License v1.0, which allows a project to use them on its own code and
+# forbids passing them on. So they are fetched from their owner onto each machine and are in no repository: not in
+# Rail's, and not in a project's. A new commit here is a new set of rules, and a ticket's to try first.
+[semgrep-rules]
+commit = "a5ad1714f00c9f7fde980cab0ea1d6dc6d414fd2"
+git = "https://github.com/semgrep/semgrep-rules"
+env = "RAIL_SEMGREP_RULES"
 [lizard]
 version = "1.26.1"
 uv = "lizard"

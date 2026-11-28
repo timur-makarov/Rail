@@ -17,8 +17,12 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 | `typescript-lint` | each TypeScript project's folder | an unused variable or import, an empty block, `@ts-ignore`. oxlint, with Rail's settings and none of the project's |
 | `rust-lint` | each Rust project's folder | `unwrap`, `expect`, `panic!`, `todo!`, `unimplemented!`, `dbg!` outside tests. Clippy |
 | `go-lint` | each Go module's folder | unused code, an unused parameter, an error that is not checked (but that of `fmt.Fprint` and its kin), a type assertion that panics. golangci-lint, with Rail's settings and none of the project's |
+| `python-dead` | each Python project's folder | a function, method, class or property that nothing refers to, or leaves one so by removing its last caller. vulture's findings, less every name that is written anywhere else in the repository's tracked files; what a decorator registers is left out. Compared with the base (below) |
+| `go-dead` | each Go module's folder | a function that no main package and no test reaches, or leaves one so. deadcode, compared with the base |
+| `python-semgrep`, `typescript-semgrep`, `go-semgrep`, `rust-semgrep` | each project's folder | a line that one of Semgrep's own rules for the language reports (Semgrep's rules, below) |
 
-- A violation in a test file fails none of them (`[tests] paths`, and each profile's test files).
+- A violation in a test file fails none of the first six, nor `python-dead` (`[tests] paths`, and each profile's
+  test files).
 - `sensors_off = ["complexity"]`, first in `.rail/config.toml`, turns one off by its id; `["*"]` turns all of
   them off.
 - A `[[sensors]]` entry of the config with the same id takes the sensor's place. With it a project sets its own
@@ -31,6 +35,35 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 The limits and the rules were set on past commits of open-source projects, as if each commit were a ticket
 (`tests/past_commits.py` in Rail's repository): a sensor that fails many changes people wrote and projects
 merged is asking for something else than what a careful change does.
+
+## Semgrep's rules
+
+Semgrep reads rules, and the widest set that costs nothing is Semgrep's own (`semgrep/semgrep-rules`): patterns
+for injection, unsafe deserialisation, weak cryptography and the like, in each language Rail serves. The rules
+are under the Semgrep Rules License v1.0, which lets a project use them on its own code and forbids passing
+them on. So Rail's repository holds none, and neither does a project's:
+
+- **Fetched, at one commit.** `.rail/engine/tools.toml` names the rules' repository and one commit of it. A
+  machine fetches that commit once, when it is set up (`rail provision`), at the next claim or ship, and in
+  `rail ci`, into `share/rail/semgrep-rules/COMMIT` under the tools folder (`rail docs languages`). The folder
+  is in no worktree, so no ticket can commit it. The machine must reach github.com for it once; on a GitHub
+  runner that is every run, and it took 2.4 seconds here (22 MB).
+- **Why a commit.** The registry's sets (`--config p/python`) are whatever is served that day: the same change
+  could pass on Monday and fail on Tuesday, and a ship and its CI run could disagree. A new commit is a new set
+  of rules, and a ticket's to try.
+- **What runs.** `semgrep scan` on the files the change adds or edits, with the rules of the language's folder
+  (TypeScript reads `typescript` and `javascript`), and with `--metrics=off`, `--disable-version-check` and
+  `--disable-nosem`: no usage data leaves the machine, and a `nosemgrep` comment hides nothing. A finding
+  reads `path:line: RULE: the rule's message`.
+- **Off.** `sensors_off = ["*-semgrep"]`, first in `.rail/config.toml`. A project that analyses other people's
+  code as a service is not covered by the rules' licence, and switches it off or brings its own rules.
+- **Your own rules.** `RAIL_SEMGREP_RULES` names a folder to read in place of the fetched one, with one folder
+  of rules for each language (`python/`, `go/`). Nothing is fetched then.
+- **Time.** One run on one changed Python file took 12.6 seconds on a busy 4-CPU machine, most of it Semgrep
+  reading 337 rule files. `rail work` and the ship each run it.
+
+Not run: these rules over past commits of real projects, so how often they are wrong about a careful change
+is not known.
 
 ## A project's own sensor
 

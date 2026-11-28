@@ -48,3 +48,13 @@ tools = ["cargo-clippy"]
 tests = false
 # Not tested with a model run: the `fix` line, which the worker reads when the sensor fails its ship.
 fix = "Return the error to the caller with `?`, or handle the case; take out what was left from debugging."
+
+# Semgrep, with Semgrep's own rules for Rust, on the files a change touches (rail docs sensors). The rules are
+# fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the
+# sensor off in every language.
+# Not tested with a model run: the fix line.
+[[sensors]]
+id = "rust-semgrep"
+command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" rust'
+tools = ["semgrep", "semgrep-rules"]
+fix = "Do what the rule's message asks."

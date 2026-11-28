@@ -96,3 +96,13 @@ tools = ["oxlint"]
 tests = false
 # Not tested with a model run: the `fix` line, which the worker reads when the sensor fails its ship.
 fix = "Remove what is unused, and handle the case the empty block or the comment hides."
+
+# Semgrep, with Semgrep's own rules for TypeScript and JavaScript, on the files a change touches (rail docs sensors). The rules are
+# fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the
+# sensor off in every language.
+# Not tested with a model run: the fix line.
+[[sensors]]
+id = "typescript-semgrep"
+command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" typescript javascript'
+tools = ["semgrep", "semgrep-rules"]
+fix = "Do what the rule's message asks."

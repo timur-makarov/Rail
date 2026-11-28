@@ -175,6 +175,8 @@ class Fixture:
         scratch = os.path.join(os.path.dirname(self.root), "machine")
         env["RAIL_BIN_DIR"] = os.path.join(scratch, "bin")
         env["RAIL_TOOLS_DIR"] = os.path.join(scratch, "tools")  # nor does a tool Rail installs reach the real ~/.local
+        # No test fetches Semgrep's rules: a folder that holds none stands in, and the sensor then checks nothing.
+        env["RAIL_SEMGREP_RULES"] = os.path.join(scratch, "no-rules")
         if cloud:
             env["HOME"] = os.path.join(scratch, "home")
             os.makedirs(env["RAIL_BIN_DIR"], exist_ok=True)

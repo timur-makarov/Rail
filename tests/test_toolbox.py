@@ -134,6 +134,57 @@ class Listed(RailTest):
         self.assertIn("rail doctor says which tool or toolchain is missing", failed["action"]["brief"])
 
 
+class Fetched(RailTest):
+    """A repository of the list: files a tool reads, fetched at one commit into the tools folder."""
+
+    def listed(self):
+        self.source = os.path.join(self.tmp, "rules")
+        os.makedirs(os.path.join(self.source, "python"))
+        with open(os.path.join(self.source, "python", "one.yaml"), "w") as f:
+            f.write("rules: []\n")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=self.source, check=True)
+        subprocess.run([*git, "add", "-A"], cwd=self.source, check=True)
+        subprocess.run([*git, "commit", "--quiet", "-m", "rules"], cwd=self.source, check=True)
+        self.commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.source, capture_output=True,
+                                     text=True).stdout.strip()
+        engine()
+        from rail import toolbox
+        self.toolbox = toolbox
+        path = os.path.join(self.tmp, "tools.toml")
+        with open(path, "w") as f:
+            f.write(f'[rules]\ncommit = "{self.commit}"\ngit = "file://{self.source}"\nenv = "RAIL_TEST_RULES"\n'
+                    f'[gone]\ncommit = "{"0" * 40}"\ngit = "file://{self.source}"\n')
+        before = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(before), toolbox.catalog.cache_clear()))
+        os.environ.update(RAIL_TOOLS_FILE=path, RAIL_TOOLS_DIR=os.path.join(self.tmp, "tools"))
+        os.environ.pop("RAIL_TEST_RULES", None)
+        toolbox.catalog.cache_clear()
+
+    def test_it_is_fetched_once_at_its_commit_with_no_history_and_a_folder_a_person_names_stands_in(self):
+        self.listed()
+        toolbox = self.toolbox
+        self.assertFalse(toolbox.present("rules"))
+        folder = os.path.join(self.tmp, "tools", "share", "rail", "rules", self.commit)
+        self.assertEqual(toolbox.folder("rules"), folder)  # named after the commit: a new pin is a new folder
+        self.assertEqual(toolbox.install("rules"), (True, ""))
+        self.assertTrue(toolbox.present("rules"))
+        self.assertEqual(sorted(os.listdir(folder)), [".rail-fetched", "python"])  # the files, and no .git
+        self.assertEqual(toolbox.versioned(["rules"]), f"rules {self.commit[:12]}")
+        # A commit the repository does not have: nothing is left behind that would read as fetched.
+        ok, output = toolbox.install("gone")
+        self.assertFalse(ok)
+        self.assertIn("$ git fetch", output)
+        self.assertFalse(toolbox.present("gone"))
+        self.assertFalse(os.path.exists(toolbox.folder("gone")))
+        # A person's own copy: the variable names it, and nothing is fetched.
+        shutil.rmtree(folder)
+        self.assertFalse(toolbox.present("rules"))
+        os.environ["RAIL_TEST_RULES"] = self.source
+        self.assertTrue(toolbox.present("rules"))
+        self.assertEqual(toolbox.folder("rules"), self.source)
+
+
 class TheList(unittest.TestCase):
     def setUp(self):
         engine()
@@ -146,7 +197,10 @@ class TheList(unittest.TestCase):
         for name, entry in self.toolbox.catalog().items():
             ways = [k for k in self.toolbox.KINDS if k in entry]
             self.assertEqual(len(ways), 1, name)
-            if ways[0] != "rustup":
+            if ways[0] == "git":
+                self.assertRegex(entry["commit"], r"^[0-9a-f]{40}$", name)  # a branch would move under a ship
+                self.assertTrue(entry["git"].startswith("https://"), name)
+            elif ways[0] != "rustup":
                 self.assertRegex(entry["version"], r"^\d+\.\d+(\.\d+)?$", name)
             if ways[0] == "file":
                 self.assertIn("linux-x86_64", entry["assets"], name)
@@ -199,9 +253,12 @@ class Real(unittest.TestCase):
                 for name in names:
                     ok, output = toolbox.install(name, 600)
                     self.assertTrue(ok, f"{name}: {output}")
-                    if toolbox.kind(name) != "rustup":
-                        program = os.path.join(tmp, "bin", name)
-                        flag = "version" if name in ("gitleaks",) else "-version" if name == "govulncheck" else "--version"
+                    if toolbox.kind(name) == "git":
+                        self.assertTrue(os.listdir(toolbox.folder(name)), name)
+                    elif toolbox.kind(name) != "rustup":
+                        program = os.path.join(tmp, "bin", {"oxlint-tsgolint": "tsgolint"}.get(name, name))
+                        flag = {"gitleaks": "version", "govulncheck": "-version", "deadcode": "-h",
+                                "oxlint-tsgolint": "-h"}.get(name, "--version")
                         ran = subprocess.run([program, flag], capture_output=True, text=True)
                         self.assertEqual(ran.returncode, 0, f"{name}: {ran.stdout}{ran.stderr}")
             finally:

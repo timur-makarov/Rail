@@ -24,6 +24,7 @@ if [ "$me" = cargo ] && [ "$1" = clippy ]; then [ -e "$here/clippy.component" ];
 echo "$me $*" >> "$here/calls.log"
 case " $FAIL " in *" $me "*) echo "$me: no network"; exit 1 ;; esac
 [ "$me" = curl ] && { echo "curl: no network" >&2; exit 22; }
+[ "$me" = git ] && exit 0  # a fetch that brings nothing: the folder is made by the list's own code
 for last; do :; done
 name=$(basename "${last%@*}"); name=${name%%==*}
 [ "$name" = oxlint-tsgolint ] && name=tsgolint  # the one package whose program has another name
@@ -54,7 +55,7 @@ class Tools(RailTest):
     def machine(self):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        for name in ("uv", "go", "cargo", "npm", "rustup", "curl"):
+        for name in ("uv", "go", "cargo", "npm", "rustup", "curl", "git"):  # git: no test fetches a repository
             path = os.path.join(self.bin, name)
             with open(path, "w") as f:
                 f.write(INSTALLER)
