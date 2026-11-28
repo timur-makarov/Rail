@@ -21,6 +21,11 @@ import common
 
 NAME = "semgrep-rules"
 FILES = 400  # the files one run of semgrep is given: a command line has a longest length
+# The files a folder's rules read. Semgrep takes many seconds to load a folder of rules before it looks at a file,
+# so a change with no such file does not start it.
+READS = {"python": (".py", ".pyi"), "typescript": (".ts", ".tsx", ".mts", ".cts"),
+         "javascript": (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"), "go": (".go",),
+         "rust": (".rs",)}
 
 
 def rules():
@@ -42,7 +47,8 @@ def main(folders):
               " ship; the machine must reach the rules' repository once.", file=sys.stderr)
         return 127  # a tool that is missing: nothing was checked, and the brief says to install it
     configs = [os.path.join(root, name) for name in folders if os.path.isdir(os.path.join(root, name))]
-    files = common.changed(common.base())
+    ends = tuple(end for name in folders for end in READS.get(name, ()))
+    files = [name for name in common.changed(common.base()) if not ends or name.endswith(ends)]
     if not configs or not files:
         return 0
     env = dict(os.environ, SEMGREP_SEND_METRICS="off", SEMGREP_ENABLE_VERSION_CHECK="0")

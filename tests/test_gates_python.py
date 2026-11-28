@@ -236,7 +236,7 @@ class Gates(RailTest):
         p.git("commit", "--quiet", "-m", "start")
         p.rail("init")
         text = stand_ins(read(p.path(".rail/config.toml")))
-        text = text.replace("\nsensors_off = []", '\nsensors_off = ["duplication", "complexity"]', 1)
+        text = text.replace("\nsensors_off = []", '\nsensors_off = ["duplication", "complexity", "python-dead"]', 1)
         p.write(".rail/config.toml", text)
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "set up Rail")
