@@ -16,7 +16,8 @@ history of the commits asked for (a shallow clone a little deeper than --commits
 A sensor that reads types needs the project's dependencies: --setup names a command that installs them, run once
 in the worktree at the newest commit. What it leaves (.venv, node_modules, target) stays for the older commits,
 so a commit that needed other versions is checked against the newest ones. A sensor that compares with the base
-runs its command on each commit's parent too, in a scratch checkout where nothing is installed.
+runs its command on each commit's parent too, in a scratch checkout where nothing is installed. With --out the
+report is written every ten commits, and a run that finds one goes on after the commits it holds.
 """
 
 import argparse
@@ -135,6 +136,12 @@ def summary(commits):
                 print(f"      {rule}: {count} ({count / n:.1%})")
 
 
+def report(path, clone, commits):
+    with open(path + ".part", "w") as f:
+        json.dump({"clone": os.path.basename(clone), "commits": commits}, f, indent=1)
+    os.replace(path + ".part", path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("clone")
@@ -147,6 +154,10 @@ def main():
     shas = git(["rev-list", "--first-parent", "-n", str(args.commits), "HEAD"], clone).stdout.split()
     only = set(args.only.split(",")) if args.only else None
     commits = []
+    if args.out and os.path.exists(args.out):  # a run that was stopped goes on where its report ends
+        with open(args.out) as f:
+            commits = json.load(f)["commits"]
+    seen = {c["sha"] for c in commits}
     with tempfile.TemporaryDirectory(prefix="rail-past-") as tmp:
         wt = os.path.join(tmp, "wt")
         made = git(["worktree", "add", "--quiet", "--detach", wt, shas[0]], clone)
@@ -159,17 +170,20 @@ def main():
                                                           else ""), file=sys.stderr, flush=True)
             notes = {}
             for n, sha in enumerate(shas, 1):
+                if sha[:12] in seen:
+                    continue
                 found = one(wt, sha, only, notes)
                 if found:
                     commits.append(found)
+                if args.out and n % 10 == 0:
+                    report(args.out, clone, commits)  # a long run that is stopped keeps what it has
                 failed = [k for k, r in (found or {"sensors": {}})["sensors"].items() if r["status"] != "pass"]
                 print(f"[{n}/{len(shas)}] {sha[:12]} {'FAIL ' + ','.join(failed) if failed else 'ok'}", file=sys.stderr,
                       flush=True)
         finally:
             git(["worktree", "remove", "--force", wt], clone)
     if args.out:
-        with open(args.out, "w") as f:
-            json.dump({"clone": os.path.basename(clone), "commits": commits}, f, indent=1)
+        report(args.out, clone, commits)
     summary(commits)
 
 

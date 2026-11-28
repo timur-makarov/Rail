@@ -64,11 +64,78 @@ them on. So Rail's repository holds none, and neither does a project's:
   code as a service is not covered by the rules' licence, and switches it off or brings its own rules.
 - **Your own rules.** `RAIL_SEMGREP_RULES` names a folder to read in place of the fetched one, with one folder
   of rules for each language (`python/`, `go/`). Nothing is fetched then.
-- **Time.** One run on one changed Python file took 12.6 seconds on a busy 4-CPU machine, most of it Semgrep
-  reading 337 rule files. `rail work` and the ship each run it.
+- **Time.** Semgrep takes seconds to load a folder of rules before it reads a file: one changed Python file took
+  9.4 seconds on an idle 4-CPU machine with the 337 rule files of `python`, and 12.6 on a busy one. `rail work`
+  and the ship each run it. A change that touches no file of the language does not start it.
 
-Not run: these rules over past commits of real projects, so how often they are wrong about a careful change
-is not known.
+## A project that has code already
+
+The sensors read the lines a change adds, and the ones that compare read what a change causes. So on the day
+Rail is set up, a project's old code fails nothing, and it stays as loose as it was until a ticket writes
+there: a ticket answers for its own lines in an old file, never for the file.
+
+A project that wants its whole tree to hold what the sensors ask does that once, by hand. Rail builds nothing
+for it, since only the project knows which findings to mend, which to leave, and in how many changes. These are
+the sensors' own commands over the whole tree. Run them in a project's folder, with the tools Rail installed
+on `PATH`:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+E="$(git rev-parse --show-toplevel)/.rail/engine"
+```
+
+Python, after the project's `setup`:
+
+```bash
+python3 "$E/sensors/ruff_check.py" --fix $(git ls-files '*.py' '*.pyi')   # ruff's safe fixes
+uv run ruff format --extend-exclude .rail --extend-exclude .claude .      # the project's formatter
+python3 "$E/sensors/ruff_check.py"                                        # python-lint: what is left
+python3 "$E/sensors/basedpyright_check.py"                                # python-types
+python3 "$E/sensors/dead_python.py"                                       # python-dead
+```
+
+TypeScript, after the project's `setup`:
+
+```bash
+FILES=$(git ls-files '*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.jsx' '*.mjs' '*.cjs')
+python3 "$E/sensors/oxlint.py" --fix $FILES                               # oxlint's safe fixes
+oxfmt --no-error-on-unmatched-pattern $FILES
+python3 "$E/sensors/oxlint.py"                                            # typescript-lint: what is left
+python3 "$E/sensors/tsc.py"                                               # typescript-types
+fallow dead-code -c "$E/sensors/fallow.json" --format compact --quiet     # typescript-deps, over the whole tree
+```
+
+Go:
+
+```bash
+golangci-lint run --fix --issues-exit-code 0 -c "$E/sensors/golangci-fix.yml" ./...   # six linters' fixes
+golangci-lint fmt --no-config -E gofumpt ./...
+golangci-lint run -c "$E/sensors/golangci.yml" ./...                      # go-lint: what is left
+deadcode -test ./...                                                      # go-dead
+```
+
+Rust, in each package's folder (`-p NAME` names a member of a workspace):
+
+```bash
+python3 "$E/sensors/cargo-clippy.py" --fix -p NAME                        # clippy's machine-applicable fixes
+cargo fmt -p NAME
+python3 "$E/sensors/cargo-clippy.py"                                      # rust-lint: what is left
+```
+
+- **What is left is mended by hand**, with no suppression comment: the sensors take no notice of one, and the
+  profile's rule refuses a new one. Rail's own four sample projects were brought to no findings this way: the
+  fix commands changed one file in the Go sample and none in the others, and 13 findings of `python-types`,
+  5 of `go-lint`, 2 in the TypeScript sample and 1 of `rust-lint` were mended by hand.
+- **The dead-code commands list everything**, old and new. `python-dead` and `go-dead` fail a ticket only for
+  what its change leaves dead, so the list is for reading, not a debt to clear.
+- **Semgrep reads only changed files** as a sensor. Over a tree:
+  `semgrep scan --metrics=off --disable-version-check --config "$HOME/.local/share/rail/semgrep-rules/COMMIT/python" .`,
+  with the commit `.rail/engine/tools.toml` names.
+- **The fix commands touch many files.** Ship them as a ticket of their own: a change that holds only what the
+  tools wrote is read fast, and the mends by hand come after it, in tickets of a size a reviewer can check.
+  Run the project's own `verify` before each ship, as for any change.
+- **`fallow dead-code` and `fallow audit`.** The sensor runs `fallow audit`, which reports only what a change
+  introduces; `fallow dead-code` with the same settings is the whole tree.
 
 ## A project's own sensor
 
