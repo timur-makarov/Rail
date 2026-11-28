@@ -231,6 +231,18 @@ class Doctor(RailTest):
         self.assertEqual({s["step"]: s.get("result") for s in failed["steps"]}["CLAUDE.local.md"], "fail")
         self.assertEqual(failed["owner"], "person")
 
+    def test_doctor_names_a_clone_that_fetches_one_branch_and_the_fix(self):
+        a, _ = self.remote_pair()
+        found = {s["step"]: s for s in a.rail("doctor", expect=None)["steps"]}
+        self.assertEqual(found["remote branches"]["result"], "pass", found["remote branches"])
+        # What `git clone --single-branch` (and so `--depth 1`) leaves in the clone's settings.
+        a.git("config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")
+        told = {s["step"]: s for s in a.rail("doctor", expect=3)["steps"]}["remote branches"]
+        self.assertEqual(told["result"], "fail")
+        self.assertIn("fetches only +refs/heads/main:refs/remotes/origin/main from origin", told["detail"])
+        self.assertIn("git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && git fetch origin",
+                      told["detail"])
+
 
 class CI(RailTest):
     def checkout(self, p, ref):

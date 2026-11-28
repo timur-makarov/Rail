@@ -116,7 +116,7 @@ never edits.
 **What Rail leaves to others.** It schedules nothing: a session or a cloud scheduled task starts the work,
 and one person owns that task for a repository (`rail docs cloud` says why). Inside that session the engine
 can start the worker for a ticket itself (`rail work`), on the model and effort it names, as it starts the
-reviewer. It doesn't say how to write, test or debug code: that is the agent's craft. It doesn't deploy: a
+reviewer; when the worker stops, it runs the checks of a ship and the same worker goes on with what failed. It doesn't say how to write, test or debug code: that is the agent's craft. It doesn't deploy: a
 ticket ends at its merge.
 
 ## Start in a Claude Code cloud session
