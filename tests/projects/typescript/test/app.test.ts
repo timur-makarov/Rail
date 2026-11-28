@@ -16,7 +16,10 @@ before(async () => {
 after(() => server.close());
 
 async function post(path: string, body?: unknown): Promise<[number, unknown]> {
-  const answer = await fetch(url + path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+  const answer = await fetch(url + path, {
+    method: "POST",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   return [answer.status, await answer.json()];
 }
 

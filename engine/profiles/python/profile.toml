@@ -23,6 +23,9 @@ tests = ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/py
 # project itself left out, a member that uses another exports it as `-e .`, a line with no hash, and pip-audit
 # then refuses the list. ruff leaves out .rail and .claude: Rail's engine and the agent's files are
 # tracked in the project and are not its code (rail docs languages).
+# `fix` is what Rail runs on the files a change touches before the checks, and commits (rail docs languages): the
+# formatter that the `format` part checks with, so the two can't disagree. {files} are the touched files that match
+# `files`, by name; --force-exclude keeps the project's own excludes for a file named outright.
 [[managers]]
 name = "uv"
 lockfile = "uv.lock"
@@ -35,6 +38,7 @@ verify = [
   { part = "tests", tool = "pytest", run = "uv run pytest -q" },
   { part = "audit", tool = "pip-audit", run = "uv export --locked --no-emit-workspace --format requirements-txt | pip-audit --disable-pip --no-deps -r /dev/stdin" },
 ]
+fix = [{ tool = "ruff", files = ["*.py", "*.pyi"], run = "uv run ruff format --force-exclude {files}" }]
 
 [[managers]]
 name = "poetry"
@@ -47,6 +51,7 @@ verify = [
   { part = "tests", tool = "pytest", run = "poetry run pytest -q" },
   { part = "audit", tool = "pip-audit", run = "poetry export --format requirements.txt | pip-audit --disable-pip --no-deps -r /dev/stdin" },
 ]
+fix = [{ tool = "ruff", files = ["*.py", "*.pyi"], run = "poetry run ruff format --force-exclude {files}" }]
 
 [[managers]]
 name = "pip"
@@ -60,6 +65,7 @@ verify = [
   { part = "tests", tool = "pytest", run = ".venv/bin/python -m pytest -q" },
   { part = "audit", tool = "pip-audit", run = "pip-audit -r requirements.txt" },
 ]
+fix = [{ tool = "ruff", files = ["*.py", "*.pyi"], run = "ruff format --force-exclude {files}" }]
 
 [[rules]]
 id = "no-new-python-suppressions"

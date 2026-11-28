@@ -561,6 +561,24 @@ class Mend(RailTest):
         self.assertNotEqual(shipped["state"], "implementing", shipped)
         self.assertEqual(events(p, name="worked")[0]["model"], "claude-sonnet-5-5")
 
+    def test_the_fix_step_runs_before_the_checks_and_the_worker_is_told_which_files_it_changed(self):
+        fix = """for f in {files}; do sed "s/[[:space:]]*$//" "$f" > "$f.t" && mv "$f.t" "$f"; done"""
+        p = self.claimed(config=MEND + f"\n[[projects]]\nname = \"sums\"\npaths = [\"src/**\"]\nfix = '{fix}'\n")
+        spaced = WRONG.replace(":\n", ":   \n", 1)
+        self.assertNotEqual(spaced, WRONG)
+        p.queue_work({"write": {"src/calc.py": spaced}, "session": "s-1"}, {"write": {"src/calc.py": FIXED}})
+        done = p.rail("work", "1")
+        self.assertEqual(done["steps"][-1]["detail"], "after 1 more run of the worker, checks failed first")
+        _, second = p.work_log()
+        self.assertIn("'checks' failed.", second["brief"])
+        self.assertIn("\nRail's fix step ran the formatter and the safe fixes on the files you changed, and committed"
+                      " what they changed: src/calc.py. Read a file again before you edit it.", second["brief"])
+        # Its commit may be pushed by a save before the ship, so it starts no CI run.
+        subjects = p.git("log", "--format=%s", "main..1-fix-add").splitlines()
+        self.assertIn("1: formatter and safe fixes [skip ci]", subjects)
+        self.assertEqual(events(p, name="step"), [])
+        self.assertNotEqual(p.rail("advance", "1")["state"], "implementing")
+
     def test_the_rounds_end_at_mend_rounds_and_the_ship_is_what_counts_the_attempt(self):
         p = self.claimed(config=MEND + "mend_rounds = 1\n")
         p.queue_work({"write": {"src/calc.py": WRONG}}, {}, {})

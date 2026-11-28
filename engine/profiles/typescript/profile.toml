@@ -20,7 +20,10 @@ tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/e2e/**", "**/vites
 # checked on a machine with pnpm. The package at a workspace's root, where it is a project, runs the lines with
 # no filter in the root (`root_plain`): a filter that names it matches nothing, and pnpm then exits 0. A
 # [[projects]] entry of the config puts the repository's own formatter check and scripts in their place (rail
-# docs languages).
+# docs languages). The `format` part is oxfmt, from Rail's list and not from the project's dependencies, on the
+# code files only: with no file named it formats Markdown, JSON and YAML too. It reads the project's .oxfmtrc.json
+# where there is one. `fix` is what Rail runs on the files a change touches before the checks, and commits (rail
+# docs languages): the same formatter, on the touched files that match `files`, by name.
 [[managers]]
 name = "pnpm"
 lockfile = "pnpm-lock.yaml"
@@ -28,43 +31,51 @@ setup = "pnpm install --frozen-lockfile --ignore-scripts"
 member_setup = "pnpm install --frozen-lockfile --ignore-scripts --filter {name}..."
 root_plain = true                                          # --filter matches no package at a workspace's root and exits 0
 verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
   { part = "lint", tool = "oxlint", run = "pnpm exec oxlint --deny-warnings", member = "pnpm --filter {name} exec oxlint --deny-warnings" },
   { part = "types", tool = "tsc", run = "pnpm exec tsc --noEmit", member = "pnpm --filter {name} exec tsc --noEmit" },
   { part = "tests", tool = "pnpm", run = "pnpm test", member = "pnpm --filter {name} test" },
   { part = "audit", tool = "pnpm", run = "pnpm audit" },
 ]
+fix = [{ tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" }]
 
 [[managers]]
 name = "npm"
 lockfile = "package-lock.json"
 setup = "npm ci --ignore-scripts"
 verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
   { part = "lint", tool = "oxlint", run = "npx --no-install oxlint --deny-warnings" },
   { part = "types", tool = "tsc", run = "npx --no-install tsc --noEmit" },
   { part = "tests", tool = "npm", run = "npm test" },
   { part = "audit", tool = "npm", run = "npm audit" },
 ]
+fix = [{ tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" }]
 
 [[managers]]
 name = "yarn"
 lockfile = "yarn.lock"
 setup = "yarn install --immutable"
 verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
   { part = "lint", tool = "oxlint", run = "yarn oxlint --deny-warnings" },
   { part = "types", tool = "tsc", run = "yarn tsc --noEmit" },
   { part = "tests", tool = "yarn", run = "yarn test" },
   { part = "audit", tool = "yarn", run = "yarn npm audit" },
 ]
+fix = [{ tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" }]
 
 [[managers]]
 name = "bun"
 lockfile = "bun.lock"
 setup = "bun install --frozen-lockfile --ignore-scripts"
 verify = [
+  { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
   { part = "lint", tool = "oxlint", run = "bunx oxlint --deny-warnings" },
   { part = "types", tool = "tsc", run = "bunx tsc --noEmit" },
   { part = "tests", tool = "bun", run = "bun run test" },
 ]
+fix = [{ tool = "oxfmt", files = ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], run = "oxfmt --no-error-on-unmatched-pattern {files}" }]
 
 [[rules]]
 id = "no-new-typescript-suppressions"

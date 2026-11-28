@@ -66,9 +66,9 @@ gets `uv`.
 | Profile | Manager, by lockfile | `setup` | `verify`, in order |
 |---|---|---|---|
 | `python` | `uv` (`uv.lock`), `poetry` (`poetry.lock`), `pip` (`requirements.txt`, or with no lockfile a tracked `requirements*.txt`) | `uv sync --locked` | format `uv run ruff format --check --extend-exclude .rail --extend-exclude .claude .`; lint `uv run ruff check --extend-exclude .rail --extend-exclude .claude .`; types `env -u GITHUB_ACTIONS uv run basedpyright --level error`; tests `uv run pytest -q`; audit `uv export --locked --no-emit-workspace --format requirements-txt \| pip-audit --disable-pip --no-deps -r /dev/stdin` |
-| `typescript` | `pnpm` (`pnpm-lock.yaml`), `npm` (`package-lock.json`), `yarn` (`yarn.lock`), `bun` (`bun.lock`) | `pnpm install --frozen-lockfile --ignore-scripts` | lint `pnpm exec oxlint --deny-warnings`; types `pnpm exec tsc --noEmit`; tests `pnpm test`; audit `pnpm audit` |
+| `typescript` | `pnpm` (`pnpm-lock.yaml`), `npm` (`package-lock.json`), `yarn` (`yarn.lock`), `bun` (`bun.lock`) | `pnpm install --frozen-lockfile --ignore-scripts` | format `oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'`; lint `pnpm exec oxlint --deny-warnings`; types `pnpm exec tsc --noEmit`; tests `pnpm test`; audit `pnpm audit` |
 | `rust` | `cargo` (`Cargo.lock`) | `cargo fetch --locked` | format `cargo fmt --check`; lint `cargo clippy --all-targets --locked -- -D warnings`; tests `cargo test --locked`; audit `cargo deny check advisories` |
-| `go` | `go` (`go.sum`) | `go mod download` | format `test -z "$(gofmt -l .)"`; lint `go vet ./...` and `golangci-lint run --allow-parallel-runners`; tests `go test -race ./...` (the race detector needs cgo and a C compiler); audit `govulncheck ./...` |
+| `go` | `go` (`go.sum`) | `go mod download` | format `golangci-lint fmt --no-config -E gofumpt --diff ./...`; lint `go vet ./...` and `golangci-lint run --allow-parallel-runners`; tests `go test -race ./...` (the race detector needs cgo and a C compiler); audit `govulncheck ./...` |
 
 The other managers of a profile run the same parts through their own runner. How the parts are put together:
 
@@ -82,6 +82,13 @@ The other managers of a profile run the same parts through their own runner. How
   for the run and then fails on its warnings whatever level it was asked for.
 - TypeScript's `lint` runs oxlint with `--deny-warnings`: oxlint reports its default rules, a `debugger`
   statement among them, as warnings and exits 0 on them.
+- TypeScript's `format` is oxfmt, from Rail's list and not from the project's dependencies, so every manager
+  runs the same line. It names the code files: with no file named, oxfmt formats Markdown, JSON and YAML too.
+  It reads the project's `.oxfmtrc.json` where there is one. A project that formats with Prettier or Biome
+  puts its own `verify` in a `[[projects]]` entry.
+- Go's `format` is gofumpt, which asks for all that gofmt asks and more. It runs through golangci-lint with
+  none of the project's settings (`--no-config`), so no second program is installed for it. It prints what it
+  would change and exits 1.
 - An audit runs only on a change that touches the project's lockfile:
   `{ git diff --quiet "$RAIL_BASE"...HEAD -- ':(top)uv.lock' || AUDIT; }`. A new advisory on an old dependency
   then doesn't fail a ticket that has nothing to do with it.
@@ -92,6 +99,39 @@ The other managers of a profile run the same parts through their own runner. How
 - An install runs no dependency's lifecycle scripts where the manager can turn them off (`--ignore-scripts`).
   Cargo can't: a build always runs the dependencies' build scripts and procedural macros.
 
+## The fix step
+
+Before the checks run on a change, Rail runs each project's `fix` on the files the change touches and commits
+what that changed, as a commit of its own on the ticket's branch (`NN: formatter and safe fixes`). An agent
+then spends no attempt on a line break, and `verify` meets code the formatter has been over.
+
+| Profile | `fix` | On the touched files named |
+|---|---|---|
+| `python` | `uv run ruff format --force-exclude {files}` | `*.py`, `*.pyi` |
+| `typescript` | `oxfmt --no-error-on-unmatched-pattern {files}` | `*.ts`, `*.tsx`, `*.mts`, `*.cts`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs` |
+| `rust` | `cargo fmt`, or `cargo fmt -p {name}` for a member of a workspace | `*.rs` |
+| `go` | `golangci-lint fmt --no-config -E gofumpt {files}` | `*.go` |
+
+- **When.** At a ship (`rail advance`), after the rebase and before the first check. And in `rail work`, before
+  the checks it runs when its worker stops (`rail docs loop`). `rail ci` and `rail sensors NN` run no fix: they
+  check the commit they are given.
+- **Which files.** Those the change touches that still exist, are inside the project, and whose name matches
+  the step's `files`. `{files}` is replaced with their paths from the project's folder, where the command
+  runs. A command with no `{files}` runs as it is when one such file is touched.
+- **Never outside the change.** A file the fix changed that the change does not touch is put back, and a file
+  it left behind is removed. `cargo fmt` formats a whole package, and only the change's files stay formatted.
+- **The same formatter as `verify`.** The fix runs the formatter that the `format` part checks with, through
+  the same runner, so the two can't disagree.
+- **A fix fails no ship.** A command that exits with an error or runs out of time is named in the `fix`
+  receipt, and the checks that follow say what is wrong. The receipt is there only when the fix changed a file
+  or a command failed.
+- **The agent is told.** The brief after a failed ship, and the one `rail work` gives its worker for a mend,
+  name the files the fix changed: what the agent read is no longer what the file holds. This sentence was not
+  tested with a model run.
+- **A project with its own `verify`.** A `[[projects]]` entry that replaces `verify` drops the profile's fix
+  with it, since the project's formatter is then its own. The entry's `fix` names one command in its place:
+  `fix = "pnpm exec prettier --write {files}"`, given every touched file of the project.
+
 ## The tools
 
 Rail installs the tools these commands name. `.rail/engine/tools.toml` lists each one with the version Rail's
@@ -101,7 +141,7 @@ tests ran and one way to install it with no root:
 |---|---|
 | `uv`, `gitleaks`, `golangci-lint`, `cargo-deny` | the release archive from its publisher's GitHub releases, checked against the sha256 the list holds |
 | `ruff`, `basedpyright`, `pip-audit`, `lizard`, `jscpd` | `uv tool install NAME==VERSION`, each in an environment of its own under the tools folder |
-| `pnpm` | `npm install -g pnpm@VERSION` |
+| `pnpm`, `oxfmt` | `npm install -g NAME@VERSION` |
 | `govulncheck` | `go install golang.org/x/vuln/cmd/govulncheck@vVERSION` |
 | `rustfmt`, `cargo-clippy` | `rustup component add`, which follows the project's toolchain |
 
@@ -165,6 +205,8 @@ verify = "terraform fmt -check -recursive infra && terraform -chdir=infra valida
 ```
 
 - `paths`, `setup` and `verify` replace the derived ones; `uses` adds to what the workspace's files show.
+- `fix` is the project's own fix step, one command (The fix step, above). A new `verify` with no `fix` leaves
+  the project with none.
 - A derived project's commands run in its folder, an entry's or not. A declared project's commands run at the
   repository's root.
 - The config is refused when a `uses` names no project, when the `uses` go in a circle, and when a declared

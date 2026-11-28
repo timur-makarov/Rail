@@ -3,7 +3,10 @@ import { Notes } from "./notes.ts";
 const DONE = /^\/api\/notes\/(\d+)\/done$/;
 
 function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 function escape(text: string): string {
@@ -11,7 +14,9 @@ function escape(text: string): string {
 }
 
 function page(notes: Notes): Response {
-  const rows = notes.all().map((note) => `<li${note.done ? ' class="done"' : ""}>${escape(note.title)}</li>`);
+  const rows = notes
+    .all()
+    .map((note) => `<li${note.done ? ' class="done"' : ""}>${escape(note.title)}</li>`);
   const html = `<!doctype html><title>Notes</title><h1>Notes</h1><ul>${rows.join("")}</ul>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }

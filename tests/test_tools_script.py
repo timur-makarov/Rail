@@ -32,7 +32,7 @@ printf '#!/bin/sh\n' > "$here/$name" && chmod +x "$here/$name"
 
 # What a profile's command uses and neither this file nor Rail's list installs: the toolchains and their package
 # managers, which the machine brings, and the tools a project keeps among its own dependencies.
-NOT_THIS_FILES = {"npm", "yarn", "bun", "cargo", "go", "gofmt", "pytest", "tsc"}
+NOT_THIS_FILES = {"npm", "yarn", "bun", "cargo", "go", "pytest", "tsc"}
 # The list's tools that are downloaded as a release file, which the stand-in for curl refuses.
 DOWNLOADED = {"gitleaks", "cargo-deny", "golangci-lint"}
 

@@ -173,7 +173,7 @@ class TheList(unittest.TestCase):
         os.environ["RAIL_TOOLS_DIR"] = "/t"
         try:
             self.assertEqual(self.toolbox.line("ruff"), "UV_TOOL_DIR=/t/share/uv/tools UV_TOOL_BIN_DIR=/t/bin uv tool"
-                                                        " install --force ruff==0.16.9")
+                                                        " install --force ruff==0.17.6")
             self.assertEqual(self.toolbox.line("pnpm"), "npm install -g --prefix /t pnpm@10.28.0")
             self.assertEqual(self.toolbox.line("govulncheck"),
                              "GOBIN=/t/bin go install golang.org/x/vuln/cmd/govulncheck@v1.10.0")

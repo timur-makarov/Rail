@@ -67,6 +67,7 @@ def needed(project, ref=None):
     found = set()
     for p in project.layout(ref).projects:
         found |= {part["tool"] for part in p["parts"]} | {p["manager"]} | _named(p["setup"]) | _named(p["verify"])
+        found |= {step["tool"] for step in p["fix"]} | {name for step in p["fix"] for name in _named(step["run"])}
     for command in (project.config["commands"]["setup"], project.config["commands"]["verify"]):
         found |= _named(command)
     for sensor in sensors.every(project, ref):
@@ -88,7 +89,7 @@ def missing(project, ref=None):
 
 
 # What a project's commands start besides the listed tools, and what a person installs to have it.
-TOOLCHAIN_OF = {"go": "Go", "gofmt": "Go", "cargo": "Rust (rustup)", "npm": "Node", "npx": "Node", "node": "Node",
+TOOLCHAIN_OF = {"go": "Go", "cargo": "Rust (rustup)", "npm": "Node", "npx": "Node", "node": "Node",
                 "pip": "Python", "python3": "Python"}
 
 

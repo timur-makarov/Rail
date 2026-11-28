@@ -12,18 +12,23 @@ tests = ["**/*_test.go", "**/testdata/**"]
 # A project's commands: `setup`, and the parts of `verify`, run in the project's folder. Each part names the tool
 # it needs on the machine; `audit` runs only on a change that touches go.sum. -race needs cgo and a C compiler.
 # A module of a go.work is a project of its own with these same commands. A [[projects]] entry of the config
-# puts the repository's own commands in their place (rail docs languages).
+# puts the repository's own commands in their place (rail docs languages). The `format` part is gofumpt, which
+# asks for all gofmt asks and more, run through golangci-lint with none of the project's settings (--no-config), so
+# no second program is installed for it; it prints what it would change and exits 1. `fix` is what Rail runs on
+# the files a change touches before the checks, and commits (rail docs languages): the same formatter, on the
+# touched files that match `files`, by name.
 [[managers]]
 name = "go"
 lockfile = "go.sum"
 setup = "go mod download"
 verify = [
-  { part = "format", tool = "gofmt", run = 'test -z "$(gofmt -l .)"' },
+  { part = "format", tool = "golangci-lint", run = "golangci-lint fmt --no-config -E gofumpt --diff ./..." },
   { part = "lint", tool = "go", run = "go vet ./..." },
   { part = "lint", tool = "golangci-lint", run = "golangci-lint run --allow-parallel-runners" },
   { part = "tests", tool = "go", run = "go test -race ./..." },
   { part = "audit", tool = "govulncheck", run = "govulncheck ./..." },
 ]
+fix = [{ tool = "golangci-lint", files = ["*.go"], run = "golangci-lint fmt --no-config -E gofumpt {files}" }]
 
 [[rules]]
 id = "no-new-go-suppressions"

@@ -36,13 +36,16 @@ def refusal(verb):
             " after you exit: finish the brief, then reply in one line.")
 
 
-def mend_brief(nn, step, output):
-    """What the same worker is told when the ship's checks, run by rail work after it stopped, fail."""
+def mend_brief(nn, step, output, fixed=()):
+    """What the same worker is told when the ship's checks, run by rail work after it stopped, fail. `fixed` are
+    the files the fix step changed before them."""
     # Tested with a model run on 2026-11-28 (claude-sonnet-5-5, the Python sample): after 10 failures at `verify` and 5
     # at `sensors`, the next run of the checks passed but once (the mend of a `verify` failure failed `sensors`, and
     # the run after that passed). Other steps: not tested.
+    from .steps import fixed_said
     return (f"You stopped, and the checks a ship runs were run on your work as it stands. '{step}' failed.\n{output}\n\n"
-            f"Nothing was recorded and this is no attempt. Mend it in the worktree of ticket {nn}.")
+            f"Nothing was recorded and this is no attempt. Mend it in the worktree of ticket {nn}."
+            + (f"\n{fixed_said(fixed)}" if fixed else ""))
 
 
 # --- running the command -------------------------------------------------------------------

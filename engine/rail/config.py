@@ -66,7 +66,7 @@ DEFAULTS = {
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 RULE_KEYS = {"id": str, "files": str, "forbid": list, "only_in": str, "allow": list, "fix": str, "why": str,
              "flag": bool}
-PROJECT_KEYS = {"name": str, "paths": list, "setup": str, "verify": str, "uses": list}
+PROJECT_KEYS = {"name": str, "paths": list, "setup": str, "verify": str, "fix": str, "uses": list}
 SENSOR_KEYS = {"id": str, "paths": list, "command": str, "ok_exit": list, "violations_exit": list, "fix": str,
                "tests": bool, "tools": list}
 SURFACE_KEYS = {"name": str, "kind": str, "projects": list, "check": str}

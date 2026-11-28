@@ -13,7 +13,9 @@ tests = ["**/tests/**", "**/benches/**"]                   # unit tests inside s
 # dependencies' build scripts and procedural macros: cargo has no switch for it. `member` is what a part runs
 # for a member of a Cargo workspace, where {name} is the member's package name; not checked on a machine with
 # cargo. A [[projects]] entry of the config puts the repository's own commands in their place (rail docs
-# languages).
+# languages). `fix` is what Rail runs before the checks when a change touches a file that matches `files`, and
+# commits (rail docs languages): cargo fmt formats the whole package, and Rail puts back every file the change did
+# not touch.
 [[managers]]
 name = "cargo"
 lockfile = "Cargo.lock"
@@ -24,6 +26,7 @@ verify = [
   { part = "tests", tool = "cargo", run = "cargo test --locked", member = "cargo test --locked -p {name}" },
   { part = "audit", tool = "cargo-deny", run = "cargo deny check advisories" },
 ]
+fix = [{ tool = "rustfmt", files = ["*.rs"], run = "cargo fmt", member = "cargo fmt -p {name}" }]
 
 [[rules]]
 id = "no-new-rust-suppressions"

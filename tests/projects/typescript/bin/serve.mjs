@@ -8,7 +8,8 @@ export function serve(handle, port = 0) {
     for await (const chunk of incoming) {
       chunks.push(chunk);
     }
-    const body = incoming.method === "GET" || incoming.method === "HEAD" ? undefined : Buffer.concat(chunks);
+    const body =
+      incoming.method === "GET" || incoming.method === "HEAD" ? undefined : Buffer.concat(chunks);
     const request = new Request(`http://${incoming.headers.host}${incoming.url}`, {
       method: incoming.method,
       headers: incoming.headers,
@@ -26,7 +27,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const handle = app();
   // A fault to switch on from outside, for a check that drives the running app: the list comes back empty.
   const faulty = (request) =>
-    request.method === "GET" && new URL(request.url).pathname === "/api/notes" ? Response.json([]) : handle(request);
-  const server = await serve(process.env.NOTES_FAULT ? faulty : handle, Number(process.argv[2] ?? 8000));
+    request.method === "GET" && new URL(request.url).pathname === "/api/notes"
+      ? Response.json([])
+      : handle(request);
+  const server = await serve(
+    process.env.NOTES_FAULT ? faulty : handle,
+    Number(process.argv[2] ?? 8000),
+  );
   console.log(`notes on http://127.0.0.1:${server.address().port}`);
 }

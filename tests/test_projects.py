@@ -49,16 +49,33 @@ SHOP = {
     "lib/shop.ts": "export const price = (n: number) => n * 2\n",
 }
 
-# A stand-in for a package manager or an audit tool: one line for each call, `TOOL FOLDER: ARGUMENTS`, the folder
-# from the checkout's root. A test run fails where a file of the folder says BROKEN.
+# A stand-in for a package manager, a formatter or an audit tool: one line for each call, `TOOL FOLDER: ARGUMENTS`,
+# the folder from the checkout's root. A test run fails where a file of the folder says BROKEN, and a format check
+# where a line of a file ends in a space. A formatter that writes, which is what the fix step runs, takes those
+# spaces out of the files it is given, and its calls are written down apart, in $SHOP_LOG.fix. oxfmt's check is not
+# written down.
 TOOL = """\
 #!/bin/sh
 top=$(git rev-parse --show-toplevel)
 here=$(pwd -P)
 case "$here" in "$top") at=. ;; *) at=${here#"$top"/} ;; esac
-echo "$(basename "$0") $at: $*" >> "$SHOP_LOG"
 case "$(basename "$0")" in uv) kind='*.py' ;; *) kind='*.ts' ;; esac
-case " $* " in *" pytest "*|*" test "*) ! grep -rqs --include="$kind" BROKEN . || exit 1 ;; esac
+case "$(basename "$0") $*" in
+  "uv run ruff format --force-exclude "*|"oxfmt --no-error-on-unmatched-pattern "*)
+    echo "$(basename "$0") $at: $*" >> "$SHOP_LOG.fix"
+    [ -z "$SHOP_FIX_FAILS" ] || exit 2
+    for f in "$@"; do
+      case "$f" in *.py|*.ts) sed 's/[[:space:]]*$//' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;; esac
+    done
+    [ -z "$SHOP_STRAY" ] || { echo stray >> "$top/README.md"; echo left > "$top/formatter.tmp"; }
+    exit 0 ;;
+  "oxfmt --check "*) ! grep -rqs --include="$kind" '[[:space:]]$' . || exit 1; exit 0 ;;
+esac
+echo "$(basename "$0") $at: $*" >> "$SHOP_LOG"
+case " $* " in
+  *" pytest "*|*" test "*) ! grep -rqs --include="$kind" BROKEN . || exit 1 ;;
+  *" format --check "*) ! grep -rqs --include="$kind" '[[:space:]]$' . || exit 1 ;;
+esac
 exit 0
 """
 
@@ -95,7 +112,7 @@ class ShopTest(RailTest):
                 f.write(text)
         tools = os.path.join(self.tmp, "tools")
         os.makedirs(tools)
-        for name in ("uv", "pnpm", "pip-audit"):
+        for name in ("uv", "pnpm", "pip-audit", "oxfmt"):
             with open(os.path.join(tools, name), "w") as f:
                 f.write(TOOL)
             os.chmod(os.path.join(tools, name), stat.S_IRWXU)
@@ -116,6 +133,16 @@ class ShopTest(RailTest):
             os.unlink(self.log)
         return lines
 
+    def fixes(self):
+        """The calls of the formatters that write, since the last look."""
+        try:
+            with open(self.log + ".fix") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return []
+        os.unlink(self.log + ".fix")
+        return lines
+
     def claim(self, p, title, scope, **kw):
         nn = p.add(card(title, scope, **kw))["ticket"]
         return nn, p.rail("next", "--ticket", nn)
@@ -126,6 +153,112 @@ class ShopTest(RailTest):
         subprocess.run(["git", "clone", "--quiet", p.root, ci], check=True)
         subprocess.run(["git", "checkout", "--quiet", "--detach", p.git("rev-parse", branch).strip()], cwd=ci, check=True)
         return p.rail("ci", cwd=ci, env_extra={"RAIL_BRANCH": branch})
+
+
+class Fix(ShopTest):
+    """The fix step: the formatter on the files a change touches, before the checks (rail docs languages)."""
+
+    SPACED = "def handle():   \n    return 201\n"
+
+    def fix_commits(self, p, branch):
+        """[(subject, the files it names)] for the fix step's commits of a branch."""
+        found = []
+        for line in p.git("log", "--format=%H %s", f"main..{branch}").splitlines():
+            commit, subject = line.split(" ", 1)
+            if "formatter and safe fixes" in subject:
+                found.append((subject, p.git("show", "--format=", "--name-only", commit).split()))
+        return found
+
+    def test_the_formatter_runs_on_the_files_a_change_touches_and_its_change_is_a_commit_of_its_own(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        work = p.worktree(nn)
+        p.write("api/api.py", self.SPACED, base=work)
+        p.write("api/notes.md", "Notes.   \n", base=work)  # no file the formatter is for
+        self.fixes()
+        p.queue_reviews(clean())
+        shipped = p.rail("advance", nn)
+        # In the project's folder, on the file by its path from there: the check that follows passes for it.
+        self.assertEqual(self.fixes(), ["uv api: run ruff format --force-exclude api.py"])
+        self.assertEqual(ran(shipped, "verify"), ["api"])
+        (receipt,) = [s for s in shipped["steps"] if s["step"] == "fix"]
+        self.assertEqual((receipt["status"], receipt["result"]), ("ran", "pass"))
+        self.assertIn("api/api.py", receipt["detail"])
+        branch = "1-answer-201"
+        self.assertEqual(self.fix_commits(p, branch), [("1: formatter and safe fixes", ["api/api.py"])])
+        self.assertEqual(p.git("show", f"{branch}:api/api.py"), "def handle():\n    return 201\n")
+        self.assertEqual(p.git("show", f"{branch}:api/notes.md"), "Notes.   \n")
+        self.assertEqual(p.git("status", "--porcelain", cwd=work), "")
+        # CI checks the commit it is given and changes nothing.
+        self.assertTrue(self.ci(p, branch)["ok"])
+        self.assertEqual(self.fixes(), [])
+
+    def test_a_change_with_nothing_to_format_gets_no_commit_and_no_receipt(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", "def handle():\n    return 201\n", base=p.worktree(nn))
+        p.queue_reviews(clean())
+        shipped = p.rail("advance", nn)
+        self.assertEqual(self.fixes(), ["uv api: run ruff format --force-exclude api.py"])
+        self.assertEqual([s for s in shipped["steps"] if s["step"] == "fix"], [])
+        self.assertEqual(self.fix_commits(p, "1-answer-201"), [])
+
+    def test_what_a_fix_changes_outside_the_change_is_put_back(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        work = p.worktree(nn)
+        p.write("api/api.py", self.SPACED, base=work)
+        p.queue_reviews(clean())
+        shipped = p.rail("advance", nn, env_extra={"SHOP_STRAY": "1"})  # it writes to README.md and leaves a file
+        self.assertEqual(shipped["state"], "merge-ready")
+        self.assertEqual(self.fix_commits(p, "1-answer-201"), [("1: formatter and safe fixes", ["api/api.py"])])
+        self.assertEqual(p.git("diff", "--name-only", "main...1-answer-201", "--", "README.md", "formatter.tmp"), "")
+        self.assertEqual(p.git("status", "--porcelain", cwd=work), "")
+        self.assertFalse(os.path.exists(os.path.join(work, "formatter.tmp")))
+
+    def test_a_fix_that_fails_is_said_and_the_checks_say_what_is_wrong(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", self.SPACED, base=p.worktree(nn))
+        failed = p.rail("advance", nn, expect=3, env_extra={"SHOP_FIX_FAILS": "1"})
+        (receipt,) = [s for s in failed["steps"] if s["step"] == "fix"]
+        self.assertEqual(receipt["result"], "pass")  # a fix fails no ship
+        self.assertIn("uv run ruff format --force-exclude in api exited 2", receipt["detail"])
+        self.assertEqual(failed["reason"]["code"], "STEP_FAILED")
+        self.assertIn("failed at 'verify:api'", failed["action"]["brief"])
+        self.assertNotIn("fix step", failed["action"]["brief"])  # nothing was changed, so nothing is said of it
+        # The next ship fixes it, and its brief would have named the file had the ship failed after it.
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", nn)["state"], "merge-ready")
+        self.assertEqual(self.fix_commits(p, "1-answer-201"), [("1: formatter and safe fixes", ["api/api.py"])])
+
+    def test_a_ship_that_fails_after_a_fix_names_the_files_it_changed(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", self.SPACED + "# BROKEN\n", base=p.worktree(nn))
+        failed = p.rail("advance", nn, expect=3)
+        self.assertIn("failed at 'verify:api'", failed["action"]["brief"])
+        self.assertIn("Rail's fix step ran the formatter and the safe fixes on the files you changed, and committed"
+                      " what they changed: api/api.py. Read a file again before you edit it.", failed["action"]["brief"])
+
+    def test_an_entry_that_replaces_verify_drops_the_profiles_fix_and_may_name_its_own(self):
+        entry = ('\n[[projects]]\nname = "web"\nverify = "true"\n'
+                 '\n[[projects]]\nname = "api"\nverify = "true"\nfix = "echo own $(pwd -P | sed s,.*/,,) >> \\"$SHOP_LOG.fix\\""\n')
+        p = self.shop(config=CONFIG + entry)
+        nn, _ = self.claim(p, "Raise the total", ["web/**", "api/**"])
+        work = p.worktree(nn)
+        p.write("web/index.ts", "export const total = 2   \n", base=work)
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", nn)["state"], "merge-ready")
+        self.assertEqual(self.fixes(), [])  # web's own verify: Rail's formatter is not its formatter
+        self.assertEqual(p.git("show", "1-raise-the-total:web/index.ts"), "export const total = 2   \n")
+        self.assertEqual(p.rail("advance", nn)["state"], "merged")
+
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", "def handle():\n    return 201\n", base=p.worktree(nn))
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", nn)["state"], "merge-ready")
+        self.assertEqual(self.fixes(), ["own api"])  # the entry's command, as it is, in the project's folder
 
 
 class Reach(ShopTest):
@@ -440,7 +573,9 @@ class Workspaces(RailTest):
             "packages/old": ("packages/old", None, []), "packages/ui": ("packages/ui", "@shop/ui", [])})
         web = found.by_name["apps/web"]
         self.assertEqual(web["setup"], "pnpm install --frozen-lockfile --ignore-scripts --filter @shop/web...")
-        self.assertEqual(web["verify"], "pnpm --filter @shop/web exec oxlint --deny-warnings && pnpm --filter @shop/web exec"
+        self.assertEqual(web["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
+                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' &&"
+                         " pnpm --filter @shop/web exec oxlint --deny-warnings && pnpm --filter @shop/web exec"
                          " tsc --noEmit && pnpm --filter @shop/web test && { git diff --quiet \"$RAIL_BASE\"...HEAD --"
                          " ':(top)pnpm-lock.yaml' || pnpm audit; }")
         self.assertNotIn("tsc", found.by_name["apps/admin"]["verify"])  # no tsconfig.json

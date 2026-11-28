@@ -7,7 +7,10 @@ test("notes are kept in the order they were added", () => {
   const notes = new Notes();
   notes.add("write the report");
   notes.add("send it");
-  assert.deepEqual(notes.all().map((note) => note.title), ["write the report", "send it"]);
+  assert.deepEqual(
+    notes.all().map((note) => note.title),
+    ["write the report", "send it"],
+  );
 });
 
 test("a note with no title is refused", () => {
@@ -19,6 +22,9 @@ test("finishing marks one note", () => {
   const first = notes.add("write the report");
   notes.add("send it");
   assert.equal(notes.finish(first.id), true);
-  assert.deepEqual(notes.all().map((note) => note.done), [true, false]);
+  assert.deepEqual(
+    notes.all().map((note) => note.done),
+    [true, false],
+  );
   assert.equal(notes.finish(99), false);
 });
