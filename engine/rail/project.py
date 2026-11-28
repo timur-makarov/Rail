@@ -117,7 +117,7 @@ class Project:
         # What the config itself holds, before the profiles of the projects add to it (use_trees).
         self._own = {"rules": list(self.config["rules"]), "tests": list(self.config["tests"]["paths"]),
                      "migration_paths": list(self.config["migration_paths"]),
-                     "generated": list(self.config["size"]["exclude"])}
+                     "generated": list(self.config["size"]["exclude"]), "sensors": list(self.config["sensors"])}
         from . import layout
         layout.check(self.layout())
         self.use_trees()
@@ -173,6 +173,8 @@ class Project:
         self.config["tests"]["paths"] = joined(self._own["tests"], found["tests"])
         self.config["migration_paths"] = joined(self._own["migration_paths"], found["migration_paths"])
         self.config["size"]["exclude"] = joined(self._own["generated"], found["generated"])
+        from . import sensors
+        self.config["sensors"] = sensors.merged(self._own["sensors"], found["sensors"], self.config["sensors_off"])
         self.origins = {glob: origin for glob, origin in found["origins"].items()
                         if glob not in self._own["migration_paths"]}
 

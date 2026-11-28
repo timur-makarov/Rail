@@ -31,8 +31,12 @@ GITHUB_URL = "https://github.com/acme/app.git"
 # (rail docs languages). A config a test writes itself gets the entry too, unless it has a [[projects]] of its own.
 CALC = '[[projects]]\nname = "calc"\npaths = ["**"]\n'
 
+# Rail's own sensors are off in the fixture: each would run its tool at every ship of every test. The sensors'
+# own tests switch them on.
+SENSORS_OFF = 'sensors_off = ["*"]\n'
+
 CONFIG = f"""\
-{CALC}
+{SENSORS_OFF}{CALC}
 [commands]
 verify = "python3 -m py_compile src/calc.py"
 timeout_secs = 60
@@ -78,9 +82,11 @@ class Fixture:
 
     With `remote`, it is a clone of that bare repository instead. With `tree`, the project is a copy of that folder
     and nothing else, not the calculator. `projects=False` leaves a config with no [[projects]] entry as it is.
+    Rail's own sensors are off unless `sensors` is set.
     """
 
-    def __init__(self, root, config=CONFIG, files=None, remote=None, init=True, tree=None, projects=True):
+    def __init__(self, root, config=CONFIG, files=None, remote=None, init=True, tree=None, projects=True,
+                 sensors=False):
         self.root = root
         if remote:
             self.git("clone", "--quiet", remote, root, cwd=os.path.dirname(root))
@@ -104,6 +110,11 @@ class Fixture:
         self.rail("init")
         if not tree and "[[projects]]" not in config and projects:
             config = config.rstrip("\n") + "\n\n" + CALC
+        # Rail's own sensors run only where a test asks: `sensors_off` is a top-level key, so it stands first,
+        # above any table a test put before CONFIG.
+        config = config.replace(SENSORS_OFF, "")
+        if not sensors and "sensors_off" not in config:
+            config = SENSORS_OFF + config
         self.write(".rail/config.toml", config)
         self.git("add", "-A")
         self.git("commit", "--quiet", "-m", "init")
@@ -163,6 +174,7 @@ class Fixture:
         # What provision writes on a cloud machine goes to a scratch home and bin folder, never the real ones.
         scratch = os.path.join(os.path.dirname(self.root), "machine")
         env["RAIL_BIN_DIR"] = os.path.join(scratch, "bin")
+        env["RAIL_TOOLS_DIR"] = os.path.join(scratch, "tools")  # nor does a tool Rail installs reach the real ~/.local
         if cloud:
             env["HOME"] = os.path.join(scratch, "home")
             os.makedirs(env["RAIL_BIN_DIR"], exist_ok=True)

@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from . import areas, gitx, guard, hooks, history, rules, steps, tools
-from .project import NON_PRODUCT, Project, event, events_path, started_again, ticket_path
+from .project import NON_PRODUCT, PRODUCT_SPEC, Project, event, events_path, started_again, ticket_path
 from .state import OPEN, derive, floor, ticket_kinds
 from .table import TRANSITIONS, WAIT_KINDS, adopted_line, end_with, first_match
 from .table import render as render_brief
@@ -21,7 +21,7 @@ from .hidden import strip_hidden
 from .util import RailError, age, cloud, could_not_run, disposable, match_any, parse_iso, session_url, shell
 
 VERBS = ("init", "add", "adopt", "accept", "amend", "answer", "next", "advance", "status", "context", "drop", "doctor", "ci",
-         "consult", "docs", "intake", "sweep", "source", "provision", "save", "stats", "work")
+         "consult", "docs", "intake", "sweep", "source", "provision", "save", "sensors", "stats", "work")
 STALE_DAYS = 3
 
 
@@ -1916,6 +1916,37 @@ def cmd_context(project, args):
     return answer(code="CONTEXT", **areas.context(project, project.base_ref))
 
 
+def cmd_sensors(project, args):
+    """The sensors on the change as the ticket's worktree has it now, files git does not track yet included: what
+    the `sensors` step of the next ship would find. It records nothing, so it is no attempt: the ship's own run is
+    the one that counts."""
+    from . import sensors
+    t = project.find(args.ticket or requested(project, args), project.tickets())
+    if not t.worktree:
+        raise RailError(f"ticket {t.id} has no worktree on this machine: rail next --ticket {t.id} makes one",
+                        code="NO_WORKTREE")
+    base = gitx.out(["merge-base", project.base_ref, "HEAD"], t.worktree)
+    changed = sorted(set(gitx.out(["diff", "--name-only", base, *PRODUCT_SPEC], t.worktree).splitlines())
+                     | set(sensors.untracked(project, t.worktree)))
+    project.use_trees(t.ref)  # a project the change adds has its profile's sensor, as in its ship
+    steps.install_tools(project, t.ref, steps.Run(project, t))
+    found = sensors.check(project, t.id, None, t.worktree, changed, loose=True)
+    if found is None:
+        return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[{"step": "sensors", "status": "not_run"}],
+                      action={"kind": "rest", "brief": "No sensor runs on the files this change touches so far."})
+    receipt = {"step": "sensors", "status": found.get("status") or "ran", "result": "pass" if found["passed"] else "fail",
+               **({"detail": found["detail"]} if found.get("detail") else {})}
+    # Not tested with a model run: the briefs of this command. No worker in a model run has run it.
+    if found["passed"]:
+        brief = "The sensors find nothing on the lines this change adds so far. The ship runs them again."
+        return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[receipt],
+                      action={"kind": "rest", "brief": brief})
+    brief = (f"{found['output']}\n\nThis run recorded nothing and is no attempt. Mend each line, run rail sensors"
+             f" {t.id} again, and ship when it finds nothing.")
+    return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[receipt],
+                  action={"kind": "agent_task", "brief": brief})
+
+
 def cmd_drop(project, args):
     project.sync()
     tickets, facts = load(project)
@@ -2256,7 +2287,7 @@ def _provision_wanted(project):
     """The hash of what provision does on this kind of machine: the project's command, and in a cloud session
     Rail's own part (the link and the machine's hooks)."""
     import hashlib
-    command = project.config["commands"]["provision"]
+    command = project.config["commands"]["provision"] if disposable() else ""
     machine = MACHINE_SETUP if _sets_up_machine(project) else ""
     if not command and not machine:
         return None  # nothing to do here
@@ -2351,12 +2382,13 @@ def install_machine(project, run):
 
 
 def run_provision(project, run):
-    """What a machine made for the work gets: on a cloud machine Rail's own part, then [commands] provision as
-    root. Notes that it ran. Returns whether it passed."""
+    """What a machine gets: on a cloud machine Rail's own part; on a machine made for the work [commands]
+    provision as root; on every machine each listed tool the repository's commands name and the machine lacks.
+    Notes that it ran. Returns whether it passed."""
     import shlex
 
     passed = install_machine(project, run) if _sets_up_machine(project) else True
-    command = project.config["commands"]["provision"]
+    command = project.config["commands"]["provision"] if disposable() else ""
     if passed and command:
         as_root = command
         if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
@@ -2367,7 +2399,12 @@ def run_provision(project, run):
         missing = could_not_run(code)
         passed = run.record("provision", code == 0, None, missing or ("timeout" if code is None else f"exit {code}"),
                             ms, output=f"$ {command}\n{steps.tail(output)}", status="could_not_run" if missing else "ran")
-    if passed:
+    if passed and not steps.install_tools(project, None, run):
+        # The listed tools come after the project's own line, which may install the toolchain one of them needs.
+        receipt = run.steps[-1]
+        passed = run.record("tools", False, None, receipt["detail"], output=receipt["detail"], status="could_not_run")
+        run.steps.remove(receipt)
+    if passed and _provision_wanted(project):
         path = _provision_marker(project)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
@@ -2391,26 +2428,38 @@ def provision_task(project):
 
 
 def cmd_provision(project, args):
-    """Get a machine made for the work ready: on a cloud machine, link rail and write the machine's hooks; then
-    [commands] provision, which installs what setup and verify need, once per machine. It runs in a cloud session
-    and on a CI runner. A person's own machine is theirs."""
+    """Get a machine ready for the work. On every machine: install each tool Rail lists that the repository's
+    commands name and the machine lacks, with no root, into the tools folder. On a machine made for the work (a
+    cloud session, a CI runner) also: link rail and write the machine's hooks, and run [commands] provision as
+    root, once per machine. On a person's own machine that line never runs."""
+    from . import toolbox
+
     command = project.config["commands"]["provision"]
+    run = steps.Run(project, type("T", (), {"id": ""})())
+    lacking = toolbox.missing(project)
     if not disposable():
-        brief = ("This is your own machine, so Rail installs nothing here." + (
-            f" In a cloud session and in CI it runs:\n  {command}\nInstall the same tools your own way."
-            if command else " No provision command is set ([commands] provision in .rail/config.toml)."))
-        return answer(owner="person" if command else "none", code="PROVISION_LOCAL",
+        passed = run_provision(project, run)
+        installed = next((s["detail"] for s in run.steps if s["step"] == "tools" and s.get("result") == "pass"), "")
+        if not passed:
+            return answer(owner="agent", code="PROVISION_FAILED", steps_=run.steps, cwd=".",
+                          action={"kind": "agent_task", "brief": f"A tool could not be installed:\n{run.failure[1]}\n\n"
+                                  "rail doctor lists the tools and the toolchains. Rail installs no toolchain."})
+        brief = ((f"Rail {installed}." if installed else
+                  "Every tool Rail lists that this repository's commands name is on this machine.")
+                 + (" This is your own machine, so [commands] provision does not run here. In a cloud session and in"
+                    f" CI it runs:\n  {command}\nInstall what it installs your own way." if command else ""))
+        return answer(owner="person" if command else "none", code="PROVISION_LOCAL", steps_=run.steps,
                       action={"kind": "person_wait" if command else "rest", "brief": brief})
-    if _provision_wanted(project) is None:
+    if _provision_wanted(project) is None and not lacking:
         other = ("" if not cloud() or _sets_up_machine(project) else
                  " The link and the machine's hooks call the engine in the project's own checkout, and that one isn't"
                  " this one, so this copy leaves them alone: run provision from the project's own once it has this engine.")
-        return answer(code="NO_WORK", action={"kind": "rest", "brief": "No provision command is set ([commands]"
-                                                                       " provision in .rail/config.toml)." + other})
-    if provisioned(project) and not args.force:
+        return answer(code="NO_WORK", action={"kind": "rest", "brief": "Every tool the repository's commands name is"
+                                              " on this machine, and no provision command is set ([commands]"
+                                              " provision in .rail/config.toml)." + other})
+    if provisioned(project) and not lacking and not args.force:
         return answer(code="PROVISIONED", action={"kind": "rest", "brief": "This machine is provisioned already;"
                                                                            " rail provision --force runs it again."})
-    run = steps.Run(project, type("T", (), {"id": ""})())
     passed = run_provision(project, run)
     brief = ("Provisioned. Next: rail next" if passed else
              f"Provisioning failed at '{run.failure[0]}':\n{run.failure[1]}\n\nFix [commands] provision in"
@@ -2470,7 +2519,9 @@ def cmd_ci(project, args):
     text = gitx.read_blobs([f"{head}:{ticket_path(nn)}"], project.root).get(f"{head}:{ticket_path(nn)}") if nn else None
     run = steps.Run(project, type("T", (), {"id": nn or ""})())
     changed = project.changed_files(head)
-    if disposable() and project.config["commands"]["provision"] and not provisioned(project):
+    from . import toolbox
+    wanted = project.config["commands"]["provision"] and not provisioned(project)
+    if disposable() and (wanted or toolbox.missing(project)):
         # The runner is made for this run, like a cloud VM: it gets the same tools before any check needs them.
         if not run_provision(project, run):
             return answer(nn, code="CI_FAIL", action={"kind": "rest", "brief": f"Failed at 'provision':\n{run.failure[1]}"},
@@ -2626,13 +2677,14 @@ def parser():
                   ticket=False)
     source.add_argument("name", nargs="?", help="the source, .rail/sources/NAME.md")
     verb("save", "commit and push the work in flight as it is, with no checks")
+    verb("sensors", "run the sensors on the change as the worktree has it now, before a ship; it records nothing")
     verb("work", "run [worker] command on a ticket's agent task and record the run; it ships nothing: run rail advance"
                  " NN after it")
     stats_ = verb("stats", "what the merged tickets' journals say: tickets by tier, failed steps, and the reviewer's"
                            " cost and hit rate", ticket=False)
     stats_.add_argument("--since", help="count only tickets merged on or after this date, as YYYY-MM-DD")
-    provision = verb("provision", "install what the checks need on this machine (cloud sessions and CI only)",
-                     ticket=False)
+    provision = verb("provision", "install the tools the checks need on this machine; in a cloud session and in CI"
+                     " also run [commands] provision", ticket=False)
     provision.add_argument("--force", action="store_true", help="run it again on a machine that has it")
     init_ = verb("init", "set this project up for Rail", ticket=False)
     init_.add_argument("--skills", action="append", metavar="DIR",

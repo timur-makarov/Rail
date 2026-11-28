@@ -45,6 +45,104 @@ with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def step(answer, name):
     return [s for s in answer["steps"] if s["step"] == name][-1]
 
+# Code for Rail's own sensors to find: a function long enough to count as a copy, and one with many branches.
+PRICING = '''def total(items, rate, limit):
+    result = 0
+    for item in items:
+        if item.price > limit:
+            result += item.price * rate
+        elif item.kind == "gift":
+            result += 0
+        else:
+            result += item.price
+    if result > 1000:
+        result = result * 0.9
+    elif result > 500:
+        result = result * 0.95
+    if rate > 1:
+        result = result + limit
+    for item in items:
+        if item.kind == "returned" and item.price > limit:
+            result -= item.price * rate
+        elif item.kind == "damaged":
+            result -= item.price / 2
+    if result < 0:
+        raise ValueError(f"the total of {len(items)} items is below zero: {result}")
+    return round(result, 2)
+'''
+
+
+def branchy(name, branches):
+    return "\n".join([f"def {name}(a, b, c):", *(f"    if a == {n} and b:\n        c += {n}" for n in range(branches)),
+                      "    return c", ""])
+
+
+class RailsOwn(RailTest):
+    """The sensors every project has with no line in its config."""
+
+    def claimed(self, config=CONFIG, **files):
+        p = self.fixture(config=config, sensors=True, files={"src/pricing.py": PRICING, **files})
+        p.add(ticket())
+        p.rail("next")
+        p.fix_calc("1")
+        return p
+
+    def test_a_copy_of_code_that_is_there_fails_the_ship_and_both_old_copies_never_do(self):
+        p = self.claimed(**{"src/old_copy.py": PRICING.replace("def total", "def old_total")})
+        p.write("src/billing.py", "import os\n\n\n" + PRICING.replace("def total", "def bill"), base=p.worktree("1"))
+        early = p.rail("sensors", "1", expect=3)
+        self.assertIn("src/billing.py:4-26: these 23 lines are also at src/", early["action"]["brief"])
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(step(failed, "sensors")["detail"].split(":")[1].strip(), "duplication")
+        brief = failed["action"]["brief"]
+        self.assertIn("Sensor duplication: Call the code that already does this", brief)
+        self.assertNotIn("src/pricing.py:", brief.replace("also at src/pricing.py:", ""))  # the old side fails nothing
+        self.assertNotIn("src/old_copy.py:", brief.replace("also at src/old_copy.py:", ""))
+        p.write("src/billing.py", "from pricing import total\n\n\ndef bill(items):\n    return total(items, 1, 9)\n",
+                base=p.worktree("1"))
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_a_function_the_change_takes_over_the_cap_fails_and_one_that_was_over_it_only_when_it_gets_much_worse(self):
+        p = self.claimed(**{"src/legacy.py": branchy("legacy", 30), "src/near.py": branchy("near", 12)})
+        p.write("src/legacy.py", branchy("legacy", 31), base=p.worktree("1"))  # 61 before, 63 now
+        p.write("src/near.py", branchy("near", 13), base=p.worktree("1"))      # 25 before, 27 now: over the cap
+        p.write("src/fresh.py", branchy("fresh", 24), base=p.worktree("1"))
+        failed = p.rail("advance", "1", expect=3)
+        brief = failed["action"]["brief"]
+        self.assertIn("src/fresh.py:1-50: function fresh has a cyclomatic complexity of 49, over the cap of 25 (the"
+                      " function is new). Sensor complexity: Split the function", brief)
+        self.assertIn("function near has a cyclomatic complexity of 27, over the cap of 25 (it was 25 before", brief)
+        self.assertNotIn("function legacy", brief)  # over the cap before, and two more is not much worse
+        p.write("src/legacy.py", branchy("legacy", 33), base=p.worktree("1"))
+        p.write("src/near.py", branchy("near", 12), base=p.worktree("1"))
+        p.write("src/fresh.py", branchy("fresh", 4), base=p.worktree("1"))
+        worse = p.rail("advance", "1", expect=3)
+        self.assertIn("function legacy has a cyclomatic complexity of 67, over the cap of 25 (it was 61 before this"
+                      " change)", worse["action"]["brief"])
+
+    def test_a_test_file_fails_neither(self):
+        config = CONFIG.replace("[commands]", '[tests]\npaths = ["src/tests/**"]\n\n[commands]')
+        p = self.fixture(config=config, sensors=True, files={"src/pricing.py": PRICING})
+        p.add(ticket())
+        p.rail("next")
+        p.fix_calc("1")
+        p.write("src/tests/test_pricing.py", PRICING + "\n\n" + branchy("test_many", 24), base=p.worktree("1"))
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_the_config_turns_one_off_and_its_own_entry_takes_ones_place(self):
+        own = ('\n[[sensors]]\nid = "complexity"\ncommand = \'python3 "$RAIL_ENGINE/sensors/complexity.py" --cap 60\'\n'
+               'tools = ["lizard"]\n')
+        p = self.claimed(config='sensors_off = ["duplication"]\n' + CONFIG.replace('sensors_off = ["*"]\n', "") + own)
+        p.write("src/billing.py", PRICING.replace("def total", "def bill"), base=p.worktree("1"))
+        p.write("src/fresh.py", branchy("fresh", 24), base=p.worktree("1"))
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+        found = {s["step"]: s for s in p.rail("doctor", expect=None)["steps"]}
+        self.assertIn("lizard", found["tools"]["detail"])
+        self.assertNotIn("jscpd", found["tools"]["detail"])
+
 
 class Sensors(RailTest):
     def project(self, sensor=SENSOR, **files):
@@ -82,6 +180,33 @@ class Sensors(RailTest):
         again = p.rail("next", "--ticket", "2")
         self.assertEqual(again["reason"]["code"], "STEP_FAILED")
         self.assertIn("failed at 'sensors': 1 violations: words", again["action"]["brief"])
+
+    def test_rail_sensors_runs_them_on_work_that_is_not_committed_and_records_nothing(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        nothing = p.rail("sensors", "1")
+        self.assertEqual((nothing["reason"]["code"], nothing["steps"]), ("SENSORS", [{"step": "sensors", "status": "not_run"}]))
+        journal = p.git("log", "--oneline", "1-fix-add")
+        # An edit that is not committed, and a file git does not track yet: both are the change so far.
+        p.write("src/calc.py", FIXED + "\n\ndef more():\n    return 1  # FIXME later\n", base=work)
+        p.write("src/new.py", "LIMIT = 3  # FIXME a guess\n", base=work)
+        found = p.rail("sensors", "1", expect=3, env_extra={"RAIL_WORKER": "1"})  # a worker run may call it
+        self.assertEqual(step(found, "sensors"), {"step": "sensors", "status": "ran", "result": "fail",
+                                                  "detail": "2 violations: words"})
+        brief = found["action"]["brief"]
+        self.assertIn("src/calc.py:11: the word FIXME. Sensor words: Say it another way.", brief)
+        self.assertIn("src/new.py:1: the word FIXME", brief)
+        self.assertNotIn("src/calc.py:6", brief)  # the base's own FIXME
+        self.assertIn("recorded nothing and is no attempt", brief)
+        # Nothing was committed and no attempt counted: the ticket's brief is still its work, not a failed step.
+        self.assertEqual(p.git("log", "--oneline", "1-fix-add"), journal)
+        self.assertEqual(p.rail("next", "--ticket", "1")["reason"]["code"], "IMPLEMENT")
+        self.assertIn("src/new.py", p.git("status", "--porcelain", cwd=work))
+        p.write("src/calc.py", FIXED, base=work)
+        os.remove(os.path.join(work, "src", "new.py"))
+        clean = p.rail("sensors", cwd=work)  # with no number: the ticket of the worktree it runs in
+        self.assertEqual(step(clean, "sensors"), {"step": "sensors", "status": "ran", "result": "pass"})
+        self.assertIn("find nothing on the lines this change adds so far", clean["action"]["brief"])
 
     def test_code_that_only_moved_is_not_new(self):
         p = self.claimed(check="grep -q legacy src/old.py")
@@ -159,7 +284,7 @@ class Sensors(RailTest):
         failed = p.rail("advance", "1", expect=3)
         self.assertEqual(step(failed, "sensors")["status"], "could_not_run")
         self.assertIn("words: could not run (exit 127", step(failed, "sensors")["detail"])
-        self.assertIn("install it here", failed["action"]["brief"])
+        self.assertIn("Install what is left here", failed["action"]["brief"])
         doctor = {s["step"]: s for s in p.rail("doctor", expect=None)["steps"]}
         self.assertEqual(doctor["sensors"]["result"], "fail")
         self.assertIn("not on this machine: no-such-linter (sensor words)", doctor["sensors"]["detail"])

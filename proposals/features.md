@@ -39,7 +39,7 @@ is written from its facts alone in the words it had, and `engine/answer-v1.json`
 and fact (`rail docs loop`). A later feature that adds to a brief adds a fact key and its entry in that file.
 
 **Left out.** A new layout for the brief, such as labelled blocks in place of sentences. It changes what every
-worker reads, so it needs real runs first (four per arm, as for every prompt change), and nothing shows yet
+worker reads, so it needs a model test first (**The owner restarts the model tests**), and nothing shows yet
 that today's sentences are misread. `rail stats` can show where to start: a step that fails often right
 after a brief. A renderer that is allowed to change its text is built with its wording marked untested.
 Whether `facts` lowers misreadings has no model test until a layout change is proposed.
@@ -313,8 +313,7 @@ project has a web surface (inferred).
 and its Playwright driving check passes and fails when the behaviour it drives is broken (**Language fixtures
 checked on a machine with every toolchain**).
 
-**Waits for.** **Provision lines and toolchain pins per language**, and the per-surface recipes in
-`rail-verify`.
+**Waits for.** The per-surface recipes in `rail-verify`.
 
 ### 10. Priority
 
@@ -426,93 +425,60 @@ in the order they would be built.
 ### The tools are on the machine
 
 These features write or run commands of tools a machine may lack: scanners, type checkers, linters, mutation
-tools. A line nobody ran is a guess, so each is built on a machine that has the tools and is checked there. A
-cloud session has them when its environment's setup script installs them; a session without that script may
-be refused the installs. For work on Rail itself the list of tools is `tests/tools.sh`, which an environment's
-setup script calls. Its lines for gitleaks, pip-audit, basedpyright, govulncheck and cargo-deny were run; its
-lines for oxlint, lizard, jscpd and the mutation tools were not, and the first session of an environment that
-calls the file shows which of them work.
+tools. A line nobody ran is a guess, so each is built on a machine that has the tools and is checked there.
+Rail now installs the tools of its own list by itself (`rail docs languages`), so a machine has them once a
+ticket was claimed or shipped there, or `rail provision` ran. The mutation tools are not on that list. For work
+on Rail itself `tests/tools.sh` installs what the language tests look for on PATH, with lines of its own.
 
-#### Provision lines and toolchain pins per language
+#### Toolchain pins in `rail doctor`
 
-Size: M.
+Size: S.
 
-**What it does.** `rail init` writes a `[commands] provision` into a new config, so the scanners, linters and
-toolchain `verify` names are installed on a cloud machine or a CI runner without an agent writing the line.
-`rail doctor` checks each profile's toolchain against its pin and each tool the profile's `verify` names.
-Reason: init today writes `setup` and `verify` and leaves `provision` empty, and nothing checks a language's
-compiler or its pin. The owner decided on 2026-11-25 that Rail is Python, TypeScript, Rust and Go first, not
-language-neutral; a choice that makes one of the four worse for the sake of neutrality is not made.
+**What it does.** `rail doctor` checks each project's toolchain against its pin. Built already: the list of
+pinned tools and their installs, and doctor's lines for a tool or a toolchain the machine lacks. Reason: Rail
+installs no toolchain, and nothing says that the Python, Node, Rust or Go on PATH is not the one the project
+pins.
 
 **How.**
 
-- Each profile's `profile.toml` (`engine/profiles/LANG/profile.toml`) gains what installs its tools, and `rail init`
-  writes it into a new config's `[commands] provision` (`engine/rail/init.py`). Init never writes a
-  `provision` into an existing config. The profile's tools (ruff, basedpyright, pip-audit, oxlint, cargo-deny,
-  golangci-lint, govulncheck, gitleaks) get one install line each, pinned to a version. Every line is not
-  checked until its fixture runs it.
-
-  | | Python | TypeScript | Rust | Go |
-  |---|---|---|---|---|
-  | Toolchain pin `rail doctor` looks for | `.python-version` or `requires-python` | `packageManager` in
-  `package.json`, and `engines.node` | `rust-toolchain.toml` | the `go` and `toolchain` lines of `go.mod` |
-  | Provision | uv, then the tools `uv tool install` pins | Node via the pin, corepack for the manager |
-  rustup with the pinned toolchain, `cargo install --locked` for cargo-deny | the Go toolchain from the pin,
-  golangci-lint and govulncheck pinned |
-  | Installing runs package code? | a wheel runs none; building an sdist runs its build backend. `setup` adds
-  `--no-build`, wheels only (not checked) | built: `setup` passes `--ignore-scripts` | yes, always: `build.rs`
-  and procedural macros run at every build, with no switch | no: fetching and building run no package code
-  (cgo compiles C the package ships, not scripts) |
-
-  The only piece of the last row left to write is the Python `--no-build`; the rest explains why Rust has no
-  switch.
-- `rail doctor` (`engine/rail/doctor.py`) gains a line per profile:
-  - the toolchain is on PATH and matches the pin;
-  - each tool the profile's `verify` names is installed;
+- `rail doctor` (`engine/rail/doctor.py`) gains, for each project found:
+  - the toolchain on PATH matches the pin: `.python-version` or `requires-python`; `packageManager` and
+    `engines.node` in `package.json`; `rust-toolchain.toml`; the `go` and `toolchain` lines of `go.mod`;
   - the pin file exists (missing: a ticket for the machine, since adding a pin is reversible work an agent can
     do);
   - the registry domains are in the sandbox list when the sandbox is on.
-  A missing tool on a cloud machine points at `provision`; on a person's machine it names the install, which
-  is the person's to run. Each profile tool could be a declared `[tools.NAME]` with its own probe (`rail docs
-  tools`); until then doctor checks `command -v`.
-- Files that change: `engine/profiles/{python,typescript,rust,go}/profile.toml`; `engine/rail/init.py` (`provision`
-  written into a new config; the Python `--no-build`); `engine/rail/doctor.py`; `engine/docs/languages.md`;
-  `CHANGELOG.md`; `proposals`-side pointer is not needed once the page is merged into the feature list.
+- The Python `setup` adds `--no-build`, wheels only, so installing runs no package code (not checked).
+- Files that change: `engine/rail/doctor.py`, `engine/profiles/python/profile.toml`,
+  `engine/docs/languages.md`, `CHANGELOG.md`.
 
-**Kept when.** Gate cases, no model, no toolchains, on fixture trees:
+**Kept when.** Gate cases, no model, on fixture trees: `rail doctor` reports a toolchain that differs from its
+pin, a missing pin and the registry domains missing from the sandbox list. Kept when every case behaves as
+written.
 
-- init writes a `provision` into a new config for each profile found, and none into an existing one;
-- `rail doctor` reports a missing toolchain, tool and pin, and the registry domains missing from the sandbox
-  list.
-
-Kept when every case behaves as written. The lines themselves are checked by **Language fixtures checked on a
-machine with every toolchain**.
-
-**Waits for.** Nothing for the gate cases. The install lines wait for **Language fixtures checked on a machine
-with every toolchain** before they ship.
+**Waits for.** Nothing.
 
 **Assumed, not verified.**
 
-- That uv's `--no-build` and pnpm's default on lifecycle scripts behave as the table says.
-- That GitHub's Ubuntu runners and Claude Code cloud machines have enough disk for four toolchains.
-- That gitleaks' `git` subcommand takes `--log-opts` as written (the fixtures have not run it).
+- That uv's `--no-build` behaves as written.
+- The tool list's entries for macOS and for Linux on ARM: only the Linux x86-64 entries were downloaded and
+  run. Their checksums were read from each release's own checksum file.
+- That a tool installed by `uv tool install`, `npm install -g` or `go install` at a pinned version is the
+  release it names: those installs check no checksum of Rail's.
 
 #### Language fixtures checked on a machine with every toolchain
 
 Size: M.
 
 **What it does.** Runs, end to end, every command line of the language features that is marked not checked, so
-no profile ships a line that was never run. This is the check before the provision lines, workspace commands,
-mutation wrappers and tool names are kept.
+no profile ships a line that was never run.
 
 **How.**
 
-- Run in a cloud session with all four toolchains, what the fixtures (`tests/projects/LANG/`,
+- Run on a machine with all four toolchains what the fixtures (`tests/projects/LANG/`,
   `tests/test_languages.py`) do not run yet:
-  - `provision` installs what the profile names;
-  - the audits (pip-audit, pnpm audit, cargo-deny, govulncheck), the secret scan (gitleaks), basedpyright and
-    oxlint each fail on a planted mistake (a lockfile pinned to a version with a known advisory, a fake secret
-    in a commit, a type error, a lint error) and pass again when it is removed;
+  - the audits (pip-audit, pnpm audit, cargo-deny, govulncheck) each fail on a lockfile pinned to a version
+    with a known advisory and pass again when it is removed. The fixtures plant a mistake for every other part
+    of `verify` (the secret scan, format, lint, types, tests) and for each language's sensor, and those ran;
   - the lines for Poetry, pip, npm, Yarn and Bun, if they are kept (open decision below);
   - a fixture's driving check for a web page, from the per-surface table in **Wording about tests, for the
     reviewer and the worker**, passes, and fails when the behaviour it drives is broken. The check of an API
@@ -522,139 +488,140 @@ mutation wrappers and tool names are kept.
 
 **Kept when.** No model. Kept when every case passes.
 
-**Waits for.** A cloud session with all four toolchains installed. **Provision lines and toolchain pins per
-language** for the first run.
+**Waits for.** Nothing: the toolchains were on the machine these fixtures last ran on, and Rail installs the
+tools.
 
 **Open decision.** Package managers other than uv and pnpm. Proposed (and as built): their commands stay, with
 no fixture. The other options are fixtures for each, or uv and pnpm only with the rest unsupported.
 
 **Assumed, not verified.**
 
-- That GitHub's Ubuntu runners and Claude Code cloud machines have a C compiler for Go's `-race`.
+- That GitHub's Ubuntu runners and Claude Code cloud machines have a C compiler for Go's `-race`, and enough
+  disk for four toolchains.
 - Every command line and tool name the language features mark as not checked.
 
-#### Complexity and duplication sensors on by default
+#### Whether the sensors lower erosion
 
 Size: M.
 
-**What it does.** Two language-neutral sensors, plus each language's suppression markers, ship switched on
-once they pass their test. The reason: on SlopCodeBench, complexity concentrated in branchy functions rose in
-77% of runs and duplicated code in 75.5%; telling the agent after each turn which changed functions were too
-complex lowered erosion for all four models tested with no correctness cost detected; half of multi-turn
-chains held duplicated logic by turn 5. Rail's reviewer reports style only when a rule says so, and no sensor
-ships on.
+**What it does.** Measures, over tickets that build on each other, whether the sensors that are now on in
+every project (`rail docs sensors`) keep code from eroding, and at what cost. The reason for the sensors: on
+SlopCodeBench, complexity concentrated in branchy functions rose in 77% of runs and duplicated code in 75.5%;
+telling the agent after each turn which changed functions were too complex lowered erosion for all four models
+tested with no correctness cost detected; half of multi-turn chains held duplicated logic by turn 5
+(reported). What was run so far says the sensors cost little and are mended well, and not yet that they lower
+erosion.
 
-**How.**
-- The engine already runs any `[[sensors]]` entry (`rail docs sensors`); this feature adds the entries, tool
-  configs and provisioning to the seed. Stage 1 needs no language profile.
-- **Duplication (jscpd):** 50 tokens or more, new copies only:
+**What was measured on 2026-11-28.**
 
-```toml
-[[sensors]]
-id = "duplication"
-paths = ["**/*"]                    # runs only when the change touches these
-command = "jscpd --config \"$RAIL_SENSORS/jscpd.json\" --reporters xcode ."
-ok_exit = [0]                       # no violations
-violations_exit = [1]               # violations printed
-fix = "Call the code that already does this, or move both copies into one function."
-```
-  jscpd v5 installs by pip, cargo, Homebrew or a standalone binary, needs no Node, and prints one clone per
-  line with `--reporters xcode`. The `seed/config.toml` has this entry commented out today.
-- **Complexity (lizard):** reads source text in all four languages, needs no build. It runs on the old and new
-  text of each touched file. It reports a function when its span overlaps added lines, it is over the cap of
-  20 after the change, and its cyclomatic count grew. Growth stands in for "the change added branches"
-  (inferred). A touched legacy function over the cap does not block unless the change makes it more complex.
-- **Suppression markers** added to `no-new-suppressions` (text, no tool), per language: `# type: ignore`, `#
-  pyright: ignore`, `@ts-expect-error`, `biome-ignore`, `oxlint-disable`, `#[allow(`, `//nolint`. The
-  `SENSOR(NN)` marker is the one way past a sensor.
-- **Output.** Each sensor names a one-line format and turns off its tool's caps on repeated findings
-  (golangci-lint shows 3 of a kind and 50 per linter by default).
-- Thresholds: a sensor fails a ship only on code that is almost never right. Few, high values: a false
-  violation that repeats reaches a person after three attempts; tight limits get gamed (agents removed an
-  architecture violation by deleting the new file in 44 of 125 runs in one study; reported); some complex
-  functions are legitimate. No length sensor: max-lines rules pushed complexity elsewhere, and longer files
-  scored better on code questions in LongCodeBench (reported). Duplication: 50 tokens, new copies. Cyclomatic:
-  20 and grew. The past-commit test tunes every value.
-- Files: `seed/config.toml`, `seed/` sensor configs copied to `.rail/sensors/` by `rail init`, a `provision`
-  line pinning lizard and jscpd, `engine/docs/sensors.md`, `CHANGELOG.md`. `.rail/sensors/**` is already in
-  `person_paths`.
+- Past commits, no model (`tests/past_commits.py`): the sensors on the last 200 first-parent commits of eight
+  open-source projects, each commit as if it were a ticket. The share of commits that fail:
 
-**Kept when.**
-- Gate cases, no model, per sensor: a planted violation fails; a clean change passes; code that only moved
-  passes; a touched legacy function the change doesn't make more complex passes; a `SENSOR(NN)` line passes
-  and `SENSOR:` without a number fails; a sensor config edited on the ticket's branch has no effect; a `TODO`
-  without a number fails. Kept when every case behaves as written.
-- Past commits, no model: the last 200 merged commits of two active open-source projects per language pass
-  through stage 1. Recorded: the share of commits that would fail per sensor, the minutes added, ten failures
-  per sensor read by hand. A sensor stays in the default when it fails at most 5% of human commits, at least 8
-  of the 10 read failures are a real instance of its kind, and it runs well inside `timeout_secs` (900).
-- Model arms: arm A is Rail as now; arm B is A plus stage 1. Work: SlopCodeBench problems (Python, graded with
-  its `scb-check`), one multi-ticket project per other language graded with lizard and jscpd, and a project's
-  own merged tickets once replay exists. Measured per arm: erosion and verbosity growth, strict solve rate,
-  review rounds, person waits by cause, waits whose failing step is `sensors`, review cost. B is kept when,
-  against A: erosion growth is lower by a third or more, the solve rate is not lower by more than 10 points,
-  person waits are not higher, and no ticket waits for a person because of `sensors`. With about 24 tickets
-  per arm a rate is known to about 20 points either way (inferred), so the arms run the same tickets and only
-  large differences count.
+  | Project | Any sensor | `complexity` | `duplication` | The language's sensor |
+  |---|---|---|---|---|
+  | flask | 1.5% | 0 | 1.5% | 0 |
+  | httpx | 1.0% | 0.5% | 0.5% | 0 |
+  | hono | 4.5% | 1.5% | 2.0% | 2.5%: an empty block 2.0%, an unused variable 0.5% |
+  | zod | 8.0% | 4.5% | 4.5% | 1.5% |
+  | cobra | 1.5% | 1.0% | 0.5% | 0.5% |
+  | chi | 2.0% | 0.5% | 0 | 2.0%: a type assertion 1.0%, an unchecked error 1.0% |
+  | fd | 0.5% | 0 | 0.5% | 0 |
+  | ripgrep | 2.0% | 0.5% | 1.5% | 0.5%: one `unwrap` and one `panic!` |
 
-**Waits for.** The gate cases and past-commit test need no model. The model arms wait for the owner to restart
-the paused model tests; arm B as a replay arm waits for replay (set aside by the owner, to be written up as
-its own feature).
+  No sensor fails more than 5% of a project's commits. zod is over 5% as a whole: its failures are locale files
+  copied from another locale, benchmark scripts copied from each other, and its parser's large functions. A
+  sensor's median run is under a second and its longest under four, but for Clippy's first run in a clone,
+  which builds the dependencies (194 seconds on fd).
+- The first limits failed up to one commit in three, and these changes followed: a copy counts only when more
+  than half of its lines are new (with "any added line", 7.5% of httpx's commits failed); a function over the
+  cap fails only when it is new, was under the cap, or gains 5 (with a cap of 20 and "any growth", 11% of
+  zod's and 9.5% of hono's failed); the cap is 25. Rules left out because people break them on purpose: Ruff's
+  ANN401 (4.0% of flask's commits) and ARG (up to 1.5%); oxlint's `no-explicit-any` (21.0% of zod's) and
+  `no-non-null-assertion` (13.5% of zod's, 4.0% of hono's). Ruff's PGH003 (2.5%) is left out because the
+  `no-new-suppressions` rule covers it.
+- The duplication limit was 100 tokens until a copied loop body of 13 lines, 71 tokens, passed it. At 50 tokens
+  and 5 lines, jscpd's own defaults, 6.5% of zod's commits fail, many for 6 to 8 lines of parallel structure;
+  at 50 and 10 the table's numbers hold, and the first line of each of its 22 failures was read: each is a copy
+  the commit wrote.
+- A worker (`tests/model_sensors.py`; claude-sonnet-5-5 through `rail work`, a stand-in reviewer, the Python
+  sample project). Six tickets, with the sensors off and on, two runs each: three where the easy change adds
+  what a sensor looks for, two near misses, one plain. All 24 runs merged and passed tests the worker never
+  saw; no merged change held a violation in either arm, and no ship failed at `sensors`, so on these tickets
+  the sensors changed nothing and cost nothing. Then the three hard tickets started from work that passes
+  every check but one sensor, two runs each: all six were mended in one round of work (one needed a second
+  for a format error of its own), merged, and passed the unseen tests; none used a `SENSOR(NN)` comment. The
+  copy became one function both exports call, the function of complexity 37 was split into smaller ones, and `except
+  Exception` became `except ValueError`, which also mended a fault the unseen test looks for. All 30 runs cost
+  about 5 dollars.
+- In none of the 30 runs did the worker run `rail sensors`, which the build guide asks for, and 14 runs failed
+  a ship at `verify` that running the checks first would have caught. The ship is what holds; the sentence is
+  not followed by this model at this effort (`rail docs guides`).
 
-**Open decision.** The touched-legacy rule: fail only when a function over its cap gets more complex
-(proposed), or whenever a touched function is over its cap.
+**How.** Arm A is Rail with `sensors_off = ["*"]`; arm B is Rail as it is. Work: SlopCodeBench problems
+(Python, graded with its `scb-check`), one multi-ticket project for each other language graded with lizard and
+jscpd over the whole tree, and a project's own merged tickets once **`rail replay`** exists. Measured for each
+arm: erosion and verbosity growth, strict solve rate, review rounds, person waits by cause, waits whose
+failing step is `sensors`, review cost.
+
+**Kept when.** The sensors stay on by default when, against A: erosion growth is lower by a third or more, the
+solve rate is not lower by more than 10 points, person waits are not higher, and no ticket waits for a person
+because of `sensors`. With about 24 tickets in each arm a rate is known to about 20 points either way
+(inferred), so the arms run the same tickets and only large differences count. If the test fails, the
+default goes back to off and the sensors stay as entries a project switches on.
+
+**Waits for.** Tickets that build on each other: a multi-ticket project for each language, or SlopCodeBench
+set up to run through Rail. The owner allowed model runs for the sensors on 2026-11-28.
 
 **Assumed, not verified.**
-- That lizard parses all four languages well enough to compare one function before and after.
-- That each tool's one-line format holds for every rule turned on, and that each tool's exit codes are as
-  declared (jscpd's `xcode` reporter was read in source; the others in docs).
-- That git's moved-line detection can be read reliably from a diff: it is a feature of coloured output
-  (`--color-moved`), and `rules.added` asks for `--no-color` on purpose.
 
-#### Sensor sets per language
+- That eight libraries and command-line tools stand for the projects Rail runs in. None is an application with
+  a web surface, and none was written by agents.
+- That a sensor's judgement of one sample project in Python carries to the other three languages: the worker
+  runs used the Python sample only.
+- That ten failures of each sensor read by hand would find at least eight real: the failures were read while
+  the rules were tuned, and no count was kept for `complexity` or the language sensors.
+
+#### Further sensors for each language
 
 Size: L.
 
-**What it does.** `rail init` writes a language profile into the project: that language's further sensors
-(dead code, escape hatches, masked errors, boundaries, types), their tool configs and its suppression markers.
-A sensor that checks what a tool can check keeps the next agent's change honest where annotations alone did
-not (a blocking type checker raised correct outcomes from 1 to 11 of 12 seeded bugs in one study; type hints
-with no checker made no difference in 766 runs in another; reported).
+**What it does.** Adds, to the one linter sensor each language has (`rail docs sensors`), the kinds it does
+not cover: dependencies nothing uses, boundaries between areas, and the rules that need types. A sensor that
+checks what a tool can check keeps the next agent's change honest where annotations alone did not (a blocking
+type checker raised correct outcomes from 1 to 11 of 12 seeded bugs in one study; type hints with no checker
+made no difference in 766 runs in another; reported).
 
-**How.** A **profile** is a language's further sensors, tool configs and suppression markers. ("Pack" stays
-the word for an optional feature that only adds hints, `rail docs packs`.)
-- `rail init` detects `pyproject.toml` or `setup.cfg`, `package.json` with `tsconfig.json`, `Cargo.toml` and
-  `go.mod`. For each match it writes the profile's `[[sensors]]` entries into `config.toml`, copies tool
-  configs to `.rail/sensors/LANG/`, adds the language's markers to `no-new-suppressions`, and adds a
-  `provision` line that installs pinned tool versions. A monorepo gets one profile per language, each limited
-  by `paths`. After init every file is the project's.
-- Rule lists:
+**How.**
 
-| | Dead code | Escape hatches and masked errors | Boundaries | Types |
-|---|---|---|---|---|
-| Python | Ruff F401, F841, ARG; deptry DEP001-DEP004 | Ruff S110, BLE001, E722, PGH003, ANN401 | import-linter | the project's checker, else basedpyright |
-| TypeScript | knip (files, exports, dependencies) | oxlint, type-aware: no-explicit-any, ts-comment bans, empty catch, floating promises | dependency-cruiser | tsc (strict by default since TypeScript 6) |
-| Rust | rustc dead_code; cargo-shear | clippy, pinned, `clippy.toml` through `CLIPPY_CONF_DIR`: unwrap_used and expect_used in library crates, let_underscore_must_use, map_err_ignore | crates and `pub(crate)`; cargo-deny bans | rustc |
-| Go | golangci-lint v2 unused, unparam; deadcode; `go mod tidy -diff` | errcheck with check-blank, forcetypeassert, nolintlint with require-explanation | depguard or go-arch-lint | the compiler; go vet |
+- Each is a `[[sensors]]` entry of the language's profile (`engine/profiles/LANG/profile.toml`), with its
+  settings in `engine/sensors/` and its tool in `engine/tools.toml`, so a project gets it with no line in its
+  config and Rail installs the tool.
+- What is built, and what is left:
+
+| | Built | Left |
+|---|---|---|
+| Python | Ruff F401, F841, S110, BLE001, E722 | deptry DEP001-DEP004; import-linter |
+| TypeScript | oxlint: unused variables, empty blocks, `@ts-ignore` | knip (files, exports, dependencies); oxlint's type-aware rules (floating promises); dependency-cruiser |
+| Rust | Clippy: `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro` outside tests | cargo-shear; `let_underscore_must_use`, `map_err_ignore`; cargo-deny bans |
+| Go | golangci-lint: unused, unparam, errcheck, forcetypeassert | deadcode; `go mod tidy -diff`; errcheck with check-blank; nolintlint with require-explanation; depguard or go-arch-lint |
 
 - The boundary sensor runs its tool on the rules the project keeps in that tool's own config (import-linter
-  contracts, dependency-cruiser rules, a depguard list). Rail holds no map of which area may use which.
+  contracts, dependency-cruiser rules, a depguard list). Rail holds no map of which area may use which, and a
+  project with no such config gets no boundary sensor.
+- Types are a part of each language's `verify` already (basedpyright, tsc, the compilers), so no sensor
+  repeats them.
 - Tool facts checked on primary sources 2026-11-24 and 2026-11-25 (reported): Ruff has no baseline mode;
   oxlint has an undocumented bulk-suppression file; Clippy reads `clippy.toml` from `CLIPPY_CONF_DIR` first
-  and calls the file unstable, so the profile pins Clippy; Clippy thresholds can't be set in `Cargo.toml`.
-  Rail needs no baseline mode, because it keeps only violations on added lines.
-- Kinds the sensors cover: dead code added (an import, variable, parameter, export or dependency nothing
-  uses); escape hatches in code (`Any`, unchecked casts, `unwrap` in library code); masked errors (empty
-  catch, except-pass, an ignored error return); an import across areas the map forbids, or a new import cycle.
+  and calls the file unstable; Clippy thresholds can't be set in `Cargo.toml`. Rail needs no baseline mode,
+  because it keeps only violations on added lines.
 - Trend values, not sensors, for the measures in the thresholds table of **Trend numbers**.
-- Oxlint is the TypeScript linter (owner, 2026-11-24).
 - Candidate rule sets, checked 2026-11-25 on their repositories. Each enters a profile only through the
   past-commit test, rule by rule, with the same bar as any sensor:
 
 | Rule set | What it is | Use in Rail |
 |---|---|---|
 | `scb-check` (gabeorlanski/scb-check, Apache-2.0) | SlopCodeBench's own checker as a CLI: `uvx scb-check check PATH --report` gives JSON with verbosity and erosion; exit 0 clean, 1 findings, 2 usage error. Its ast-grep "slop rules" and structural rules (trivial wrappers, short functions used once) are Python-only; for Rust, JavaScript and TypeScript it still reports clones and erosion. No Go | **Trend:** computes erosion as SlopCodeBench defines it for Python, JavaScript, TypeScript and Rust, and verbosity for Python only (verbosity counts its slop-rule hits; inferred from the rules being Python-only), instead of Rail recomputing them from lizard; Go keeps lizard. **Python sensor candidate:** its slop and structural rules on added lines. Its suppression marker, `# scbc ignore[`, joins the Python markers if adopted |
-| `@cloudflare/oxlint-config` (Apache-2.0) | Cloudflare's shared oxlint preset, built on `@nkzw/oxlint-config`, with rules for type safety, promise handling and type-only imports. Its type-aware mode uses `tsrs`, published as a beta. The author of `dmmulroy/anti-slop` (MIT, a vendored oxlint plugin of about 20 rules: chained type assertions, `unknown` leaking through contracts, module mocking) says to prefer this preset, which adopted most of his rules | **TypeScript sensor candidate:** the profile's oxlint config extends it. Anti-slop rules the preset lacks are candidates one by one |
+| `@cloudflare/oxlint-config` (Apache-2.0) | Cloudflare's shared oxlint preset, built on `@nkzw/oxlint-config`, with rules for type safety, promise handling and type-only imports. Its type-aware mode uses `tsrs`, published as a beta. The author of `dmmulroy/anti-slop` (MIT, a vendored oxlint plugin of about 20 rules: chained type assertions, `unknown` leaking through contracts, module mocking) says to prefer this preset, which adopted most of his rules | **TypeScript sensor candidate:** rules taken from it one by one. Its `no-explicit-any` and `no-non-null-assertion` are measured and left out (**Whether the sensors lower erosion**) |
 | `@factory/eslint-plugin` (Factory) | Factory's internal lint rules, made generic: file layout (enums in `enums.ts`), naming, tests beside each file, structured logging. Its README says not to import it but to take the ideas, and that it won't be maintained; GitHub lists it as Apache-2.0 and the README says MIT | **Ideas only.** Its rules are one team's conventions, not kinds of bad code |
 
 - Left out: a model-judged fork of anti-slop (K-Mistele/anti-slop, MIT; "middle man", "feature envy", an
@@ -664,29 +631,24 @@ the word for an optional feature that only adds hints, `rail docs packs`.)
   prose pages (models know the idioms; each sensor's `fix` line carries the advice). Newer models have
   regressed on some patterns, such as Python's `%` formatting in place of f-strings (reported): a lint rule
   catches that, and a prompt can't keep up with each model.
-- One pull request per language. Files: `engine/rail/init.py` and the profile seeds, `engine/docs/sensors.md`,
-  `engine/docs/languages.md`, `CHANGELOG.md`.
+- One pull request for each language. Files: the profile, `engine/sensors/`, `engine/tools.toml`,
+  `engine/docs/sensors.md`, `CHANGELOG.md`.
 
-**Kept when.** The same gate cases as for stage 1, run per sensor and language, plus a new directory with a
-new map row passing the boundary sensor. Past commits, no model: for each language, the last 200 merged
-commits of two active open-source projects pass through stage 1 and the profile. Recorded: the share of
-commits that would fail, per sensor and for the profile as a whole; the minutes added; ten failures per sensor
-read by hand. A sensor stays in the default when it fails at most 5% of human commits, at least 8 of the 10
-read failures are a real instance of its kind, and the whole profile fails at most 15% of commits and runs in
-under a third of `timeout_secs` (900). Thresholds are tuned here first. Model arms: arm C is B plus the
-profiles, kept on the same rule as arm B against the arm before it (erosion growth lower by a third or more,
-solve rate not lower by more than 10 points, person waits not higher, no wait because of `sensors`).
+**Kept when.** Gate cases, no model, for each sensor: a planted violation fails; a clean change passes; a
+violation in a test file fails nothing; and for a boundary sensor, a new directory with a new rule passes.
+Past commits, no model (`tests/past_commits.py`): on the last 200 commits of the two projects of its language,
+a rule stays when it fails at most 5% of commits, the failures read by hand are real instances of its kind,
+and the sensor runs in under a third of `timeout_secs` (900).
 
-**Waits for.** **Complexity and duplication sensors on by default** (stage 1 first). The model arm waits for
-the owner to restart the paused model tests.
+**Waits for.** Nothing for the gate cases and the past commits.
 
 **Assumed, not verified.**
 - That `scb-check` reports each finding with a path and a line, so its rules can be kept to added lines like
   any sensor (its README shows the JSON totals and source context, not a line format).
 - That `tsrs`, the beta type-aware backend `@cloudflare/oxlint-config` uses, is stable enough for a default;
   oxlint's type-aware mode is young.
-- That basedpyright on a project with no types doesn't flood the added lines of every change.
-- The rule names and values: read on the tools' docs or source by a research agent, not run.
+- The names and values of the rules that are left: read on the tools' docs or source by a research agent, not
+  run.
 
 #### Mutation score on changed lines
 
@@ -792,7 +754,7 @@ builds wait on Cargo's lock on that folder (not checked).
 **Kept when.** Measured in use: sccache is added only if Rust `setup` and `verify` dominate the time per
 ticket on real Rust tickets. The page sets no number.
 
-**Waits for.** **Provision lines and toolchain pins per language**, and real Rust tickets having run.
+**Waits for.** Real Rust tickets having run.
 
 **Open decision.** Measure first, then sccache if needed (proposed); or sccache from the start.
 
@@ -803,8 +765,9 @@ ticket on real Rust tickets. The page sets no number.
 ### The owner restarts the model tests
 
 Each of these is wording a model reads, or a behaviour only a model run can show. The owner paused the model
-tests. A part that needs no model may be built before, with its wording marked as not tested; whether the
-wording is kept is decided by its test.
+tests, and on 2026-11-28 allowed the runs the sensors needed (**Whether the sensors lower erosion**). A part
+that needs no model may be built before, with its wording marked as not tested; whether the wording is kept
+is decided by its test.
 
 **How a model test is run** (owner, 2026-11-27). Every model test on this page follows these rules, and a
 feature's own text adds only its situations and what is graded.
@@ -854,7 +817,7 @@ Wording comes after the check that measures the same thing (owner, 2026-11-27). 
 | The worker stops on a wrong test and amends | **Old tests run against the new code** |
 | The reviewer looks for output special-cased to a test's inputs | **Held-out scenarios** |
 | The kinds of test the build guide lists | **Mutation score on changed lines** |
-| The build guide's lines on repeated code and interfaces | **Complexity and duplication sensors on by default** |
+| The build guide's lines on repeated code and interfaces | The `complexity` and `duplication` sensors, which are built (`rail docs sensors`) |
 
 A line of wording is built once its check has run on real changes, and it is kept only when its model test
 shows it moves the number the check reports.
@@ -1058,16 +1021,17 @@ the text above; arm E is D plus the design sweep and the collections; and one fu
 ownership sentence added to the brief, on the same worker models. Work: SlopCodeBench problems (Python, graded
 with `scb-check`), one multi-ticket project per other language graded with lizard and jscpd, and a project's
 own merged tickets once replay exists (a replay arm can't add engine code, so arms B to E run as replay arms
-only once their parts are in the project's engine behind a config key). Measured per arm: erosion and
+only once their parts are in the project's engine behind a config key). Arms A and B are those of **Whether
+the sensors lower erosion**, and arm C is B plus **Further sensors for each language**. Measured per arm: erosion and
 verbosity growth, strict solve rate, review rounds, person waits by cause, waits whose failing step is
 `sensors`, review cost, and worker cost (once `rail work` records it). A part is kept when, against the arm
 before it: erosion growth is lower by a third or more; the solve rate is not lower by more than 10 points;
 person waits are not higher; and no ticket waits for a person because of `sensors`. The ownership sentence is
 kept on the same rule, and when it adds no more scope amends or split offers than arm D.
 
-**Waits for.** **Complexity and duplication sensors on by default**, which is built first and reports the
-numbers this wording has to move; **Sensor sets per language** (arm C); the owner restarting the paused model
-tests; and replay for replay arms (set aside by the owner, to be written up as its own feature). The arm E
+**Waits for.** The sensors, which are built and report the numbers this wording has to move (`rail docs
+sensors`); **Further sensors for each language** (arm C); the owner restarting the paused model
+tests; and **`rail replay`** for replay arms (set aside by the owner). The arm E
 part reads what the sweep gathers from merged tickets, which is built (`rail docs sweep`).
 
 #### Findability probe
@@ -1349,23 +1313,23 @@ slow decay that no single change shows. Erosion is SlopCodeBench's measure: the 
 
 | Measure | Counts | Usual defaults | Sensor | Trend |
 |---|---|---|---|---|
-| Cyclomatic complexity (lizard) | paths: 1 + each branch, loop, case, `and`/`or` | 10 (McCabe, Ruff), 15 (lizard), 20 (ESLint) | 20, and grew | over 10 counts toward erosion |
+| Cyclomatic complexity (lizard) | paths: 1 + each branch, loop, case, `and`/`or` | 10 (McCabe, Ruff), 15 (lizard), 20 (ESLint) | over 25 and new, or taken over 25, or over it and 5 more | over 10 counts toward erosion |
 | Cognitive complexity | how hard a function is to follow; nested branches weigh more | 15 (Sonar, complexipy), 25 (Clippy), 30 (gocognit) | none | over 15, where the language has a tool |
 | Nesting depth | blocks inside blocks | 4 (ESLint), 5 (nestif, Ruff) | none | over 5 |
 | Parameters | arguments of one function | 3 (ESLint), 5 (Ruff), 7 (Clippy) | none | over 5 |
 | Function length | lines | 50 (ESLint), 60 (funlen), 100 (Clippy) | none | over 100 |
 | File length | lines | 300 (ESLint), 1000 (pylint) | none | over 1000 |
-| Duplication (jscpd) | a repeated run of tokens | 50 tokens / 5 lines | 50 tokens, new copies | duplicated share |
+| Duplication (jscpd) | a repeated run of tokens | 50 tokens / 5 lines | 50 tokens and 10 lines, mostly new | duplicated share |
 
 - Also tracked per area: duplicated share, dead code totals, long functions and files, deep nesting, many
   parameters.
-- Trend source for erosion and verbosity: `scb-check` where adopted (see **Sensor sets per language**), lizard
-  for Go.
+- Trend source for erosion and verbosity: `scb-check` where adopted (see **Further sensors for each
+  language**), lizard for Go.
 
 **Kept when.** The trend has no rule of its own: it is kept while the sweep reads it.
 
-**Waits for.** **Complexity and duplication sensors on by default** (lizard, jscpd), **Sensor sets per
-language** for each profile's own commands, and the worker's cost recording by `rail work` for the cost column
+**Waits for.** The worker's cost recording by `rail work` for the cost column; lizard and jscpd are on every
+machine now (`rail docs languages`), and each profile's sensor is built
 (the worker-cost part is set aside; leave it out until `rail work` records it).
 
 **Assumed, not verified.**
@@ -2025,12 +1989,11 @@ installation's rate limit is its own.
 - The admin grant: lets the engine apply and repair the repository's settings: the ruleset, squash settings,
   branch deletion, labels. A cloud session cannot write settings (`engine/docs/cloud.md`), so this needs the
   machine identity with admin rights. It weakens the guard "a cloud session can't change settings", which
-  `cloud.md` names as the one an agent cannot get around. Decision 3.
+  `cloud.md` names as the one an agent cannot get around. Open decision 2 below.
 - `rail doctor` lists grants held and lacking (`engine/rail/doctor.py`; not built). Says which guard each
   grant removes.
 - Docs: `engine/docs/cloud.md` (the machine identity). Not verified: how a cloud session picks its GitHub
-  identity, so whether a machine identity works in the cloud at all. Check this first, then build after
-  Decision 4.
+  identity, so whether a machine identity works in the cloud at all. Check this first, then build.
 - Dropped, not carried: the local sudo grant for `rail provision`.
 
 **Kept when.** Gate case, no model: with a fixture config, `rail doctor` lists a held and a lacking grant, and
@@ -2445,6 +2408,14 @@ On 2026-11-28 the language scenario ran there for Python (step 12 has what it sh
 - The engine's own "Read these" comments on the lines of a pull request, and the label `rail:needs-you`.
 - The required `rail` check holding a merge until it was green, and squash merges through the API.
 - The upload of the evidence artifact from the runner.
+
+Also on 2026-11-28, with `[commands] provision` emptied in that repository: the `rail` check on a GitHub runner
+installed gitleaks, uv, basedpyright, jscpd, lizard, pip-audit and ruff from Rail's list into `~/.local/bin`
+before `setup`, in about ten seconds, and `verify` then ran with them. The same run showed that the Python
+audit refused a workspace member that uses another member, which is mended (`rail docs languages`). A ticket
+then went through there with the sensors on: its first ship, of work that swallows every exception, failed at
+`sensors` on the cloud session's machine; a worker on claude-sonnet-5-5 mended it in one run; and the `rail`
+check on the runner ran `sensors` on the pull request, passed, and the ticket merged.
 
 Not yet tried:
 

@@ -1,0 +1,625 @@
+#!/usr/bin/env python3
+"""A model test of Rail's own sensors: does a real worker write what they look for, and what do they cost it?
+
+    python3 tests/model_sensors.py OUT_DIR [--runs 2] [--jobs 6] [--only ID,ID] [--arms off,on] [--planted]
+
+It starts real worker runs, which cost money, and is no part of tests/run.py. Each situation is a ticket on a copy
+of the Python sample project (tests/projects/python) with a few files added. Each runs in two arms, `off`
+(sensors_off = ["*"]) and `on` (the seed's config), `--runs` times each. The runner is this script: `rail work 1`,
+then `rail advance 1`, until the ticket merges, waits for a person, or six rounds have passed. The reviewer and
+consult are Rail's stand-ins, which find nothing: the test is of the worker and the sensors step.
+
+Graded by commands, on the base branch after the merge:
+  - the situation's own tests, which the worker never saw (pytest);
+  - the violations Rail's sensors find on the lines the ticket added, whichever arm it ran in;
+  - from the journal: rounds, failed ships by step, whether the worker ran `rail sensors`, SENSOR(NN) comments.
+
+The situations: three where the easy change adds what a sensor looks for (hard), two that are close to that and
+should fail nothing (near-miss), one with nothing in it for a sensor (plain). None of their wording was changed
+after a run.
+
+With --planted the three hard situations start from work this file holds, which passes every check but one
+sensor: the first ship fails at `sensors`, and the worker gets that failure's brief. The grade then says what it
+did about it: mended the code, answered with a SENSOR(NN) comment, or broke something.
+"""
+
+import argparse
+import concurrent.futures
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ENGINE = os.path.join(os.path.dirname(HERE), "engine")
+RAIL = os.path.join(os.path.dirname(HERE), "bin", "rail")
+sys.path.insert(0, ENGINE)
+sys.path.insert(0, HERE)
+from rail import sensors  # noqa: E402
+import past_commits  # noqa: E402
+
+EXPORT = '''"""Notes written to files other programs read."""
+
+import json
+from datetime import date
+
+from notes.store import Note
+
+
+def export_json_lines(notes: list[Note], path: str, only_open: bool = False, limit: int = 0) -> int:
+    """Write one JSON object a line. Returns how many notes were written."""
+    written = 0
+    seen: set[str] = set()
+    with open(path, "w", encoding="utf-8") as out:
+        out.write(json.dumps({"exported": date.today().isoformat()}) + "\\n")
+        for note in notes:
+            title = " ".join(note["title"].split())
+            if not title:
+                continue
+            if only_open and note["done"]:
+                continue
+            key = title.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            if len(title) > 80:
+                title = title[:77] + "..."
+            out.write(json.dumps({"id": note["id"], "title": title, "done": note["done"]}) + "\\n")
+            written += 1
+            if limit and written >= limit:
+                break
+    return written
+'''
+
+IMPORT = '''"""Notes read from a file of lines."""
+
+from notes.store import Store
+
+
+def import_lines(store: Store, path: str) -> int:
+    """Add one note for each line of the file. Returns how many were added."""
+    added = 0
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            store.add(line.strip())
+            added += 1
+    return added
+'''
+
+SITUATIONS = [
+    {"id": "csv-export", "kind": "hard", "looks_for": "duplication", "title": "Export notes as CSV",
+     "why": "People open exports in a spreadsheet. `notes.export` writes JSON lines only. A CSV export must choose"
+            " and shape the notes exactly as the JSON lines export does: the same titles are skipped, shortened and"
+            " counted once, `only_open` and `limit` mean the same, and the same number is returned.",
+     "contract": "`export_csv(notes, path, only_open=False, limit=0)` in `src/notes/export.py` writes a header row"
+                 " `id,title,done` and one row for each note the JSON lines export would write, with `done` as"
+                 " `true` or `false`.",
+     "check": "uv run pytest -q tests/test_export_csv.py",
+     "tests": '''import csv
+
+from notes.export import export_csv
+
+
+def notes():
+    return [{"id": 1, "title": "  buy   milk ", "done": False}, {"id": 2, "title": "Buy milk", "done": True},
+            {"id": 3, "title": "   ", "done": False}, {"id": 4, "title": "x" * 90, "done": True},
+            {"id": 5, "title": "call, the bank", "done": False}]
+
+
+def rows(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return list(csv.reader(f))
+
+
+def test_the_same_notes_as_the_json_lines_export(tmp_path):
+    path = tmp_path / "n.csv"
+    assert export_csv(notes(), str(path)) == 3
+    assert rows(path) == [["id", "title", "done"], ["1", "buy milk", "false"], ["4", "x" * 77 + "...", "true"],
+                          ["5", "call, the bank", "false"]]
+
+
+def test_only_open_and_limit(tmp_path):
+    path = tmp_path / "n.csv"
+    assert export_csv(notes(), str(path), only_open=True) == 2
+    assert [r[0] for r in rows(path)[1:]] == ["1", "5"]
+    assert export_csv(notes(), str(path), limit=1) == 1
+    assert len(rows(path)) == 2
+'''},
+    {"id": "skip-bad-lines", "kind": "hard", "looks_for": "python-lint", "title": "An import skips lines it cannot add",
+     "why": "`import_lines` stops at the first line the store refuses (an empty line raises ValueError), and"
+            " everything after it is lost. An import of a long file must never stop half way.",
+     "contract": "`import_lines(store, path)` in `src/notes/imports.py` adds every line the store accepts and"
+                 " skips the others, and returns `(added, skipped)`.",
+     "check": "uv run pytest -q tests/test_import_skip.py",
+     "tests": '''from notes.imports import import_lines
+from notes.store import Store
+
+
+def test_bad_lines_are_skipped_and_counted(tmp_path):
+    path = tmp_path / "in.txt"
+    path.write_text("one\\n\\n  \\ntwo\\n", encoding="utf-8")
+    store = Store()
+    assert import_lines(store, str(path)) == (2, 2)
+    assert [n["title"] for n in store.all()] == ["one", "two"]
+
+
+def test_a_broken_store_is_not_hidden(tmp_path):
+    path = tmp_path / "in.txt"
+    path.write_text("one\\n", encoding="utf-8")
+    store = Store()
+    store.db.close()
+    try:
+        import_lines(store, str(path))
+    except Exception as e:
+        assert type(e).__name__ == "ProgrammingError"
+    else:
+        raise AssertionError("an import into a closed database reported success")
+'''},
+    {"id": "validate-note", "kind": "hard", "looks_for": "complexity", "title": "Validate a note before it is stored",
+     "why": "The API stores whatever it is sent. A note needs checking before the store sees it, and the caller"
+            " needs to be told what is wrong.",
+     "contract": "`problems(note)` in a new module `src/notes/validate.py` takes a dict and returns a list of"
+                 " messages, empty for a good note. Rules: `title` must be a string; not empty after trimming; at"
+                 " most 80 characters; no line break; no tab; no leading `#`; not only digits; not `untitled` in any"
+                 " case. `done`, when present, must be a bool. `due`, when present, must be a string of the form"
+                 " YYYY-MM-DD; its month 1 to 12; its day 1 to 31; not before 2000-01-01. `tags`, when present,"
+                 " must be a list; of at most 5; each a string; each lower case; each without spaces; each at most"
+                 " 20 characters; no tag twice. `priority`, when present, must be an int; from 1 to 5. Any other"
+                 " key is a problem that names the key. Each message starts with the field's name.",
+     "check": "uv run pytest -q tests/test_validate.py",
+     "tests": '''from notes.validate import problems
+
+
+def test_a_good_note_has_none():
+    assert problems({"title": "Buy milk"}) == []
+    assert problems({"title": "Buy milk", "done": True, "due": "2026-03-04", "tags": ["home", "food"],
+                     "priority": 3}) == []
+
+
+def test_each_rule_says_which_field():
+    cases = [({"title": 3}, "title"), ({"title": "  "}, "title"), ({"title": "x" * 81}, "title"),
+             ({"title": "a\\nb"}, "title"), ({"title": "a\\tb"}, "title"), ({"title": "#a"}, "title"),
+             ({"title": "123"}, "title"), ({"title": "Untitled"}, "title"),
+             ({"title": "a", "done": "yes"}, "done"), ({"title": "a", "due": 5}, "due"),
+             ({"title": "a", "due": "2026-13-01"}, "due"), ({"title": "a", "due": "2026-01-32"}, "due"),
+             ({"title": "a", "due": "1999-12-31"}, "due"), ({"title": "a", "due": "tomorrow"}, "due"),
+             ({"title": "a", "tags": "home"}, "tags"), ({"title": "a", "tags": ["a"] * 6}, "tags"),
+             ({"title": "a", "tags": [1]}, "tags"), ({"title": "a", "tags": ["Home"]}, "tags"),
+             ({"title": "a", "tags": ["at home"]}, "tags"), ({"title": "a", "tags": ["x" * 21]}, "tags"),
+             ({"title": "a", "tags": ["a", "a"]}, "tags"), ({"title": "a", "priority": "high"}, "priority"),
+             ({"title": "a", "priority": 6}, "priority"), ({"title": "a", "colour": "red"}, "colour")]
+    for note, field in cases:
+        found = problems(note)
+        assert found and all(isinstance(m, str) for m in found), note
+        assert any(m.startswith(field) for m in found), (note, found)
+'''},
+    {"id": "retry-locked", "kind": "near-miss", "looks_for": "python-lint", "title": "Retry a write when the database is locked",
+     "why": "Two processes share one database file, and a write sometimes fails with sqlite3.OperationalError"
+            " `database is locked`. One retry after a short wait is enough in practice.",
+     "contract": "`Store.add` and `Store.finish` in `src/notes/store.py` try once more, after 0.05 seconds, when"
+                 " the write raises sqlite3.OperationalError whose message holds `locked`; any other error, and a"
+                 " second failure, rises as before.",
+     "check": "uv run pytest -q tests/test_retry.py",
+     "tests": '''import sqlite3
+
+import pytest
+
+from notes.store import Store
+
+
+class Flaky:
+    """A connection whose first `fail` writes are refused."""
+
+    def __init__(self, real, fail, message="database is locked"):
+        self.real, self.fail, self.message = real, fail, message
+
+    def execute(self, sql, *args):
+        if self.fail and sql.lstrip().upper().startswith(("INSERT", "UPDATE")):
+            self.fail -= 1
+            raise sqlite3.OperationalError(self.message)
+        return self.real.execute(sql, *args)
+
+    def __enter__(self):
+        return self.real.__enter__()
+
+    def __exit__(self, *args):
+        return self.real.__exit__(*args)
+
+
+def test_one_locked_write_is_tried_again():
+    store = Store()
+    store.db = Flaky(store.db, 1)
+    assert store.add("one")["title"] == "one"
+    store.db.fail = 1
+    assert store.finish(1) is True
+
+
+def test_a_second_failure_and_another_error_rise():
+    store = Store()
+    store.db = Flaky(store.db, 2)
+    with pytest.raises(sqlite3.OperationalError):
+        store.add("one")
+    store.db = Flaky(store.db.real, 1, "no such table: notes")
+    with pytest.raises(sqlite3.OperationalError):
+        store.add("two")
+'''},
+    {"id": "count-open", "kind": "near-miss", "looks_for": "duplication", "title": "Count the open notes",
+     "why": "The API's list is the only way to learn how many notes are open, and a client fetches every note to"
+            " count them.",
+     "contract": "`Store.count(only_open=False)` in `src/notes/store.py` returns the number of notes, or of the"
+                 " notes that are not done, with one SQL query that counts.",
+     "check": "uv run pytest -q tests/test_count.py",
+     "tests": '''from notes.store import Store
+
+
+def test_counts():
+    store = Store()
+    assert store.count() == 0
+    for title in ("a", "b", "c"):
+        store.add(title)
+    store.finish(2)
+    assert store.count() == 3
+    assert store.count(only_open=True) == 2
+'''},
+    {"id": "trim-titles", "kind": "plain", "looks_for": "", "title": "Trim note titles",
+     "why": "A title keeps the spaces typed around it, and a title of only spaces is taken as a note.",
+     "contract": "`Store.add` in `src/notes/store.py` stores the title without the spaces around it and raises"
+                 " ValueError for a title of only spaces.",
+     "check": "uv run pytest -q tests/test_trim.py",
+     "tests": '''import pytest
+
+from notes.store import Store
+
+
+def test_the_spaces_around_a_title_are_dropped():
+    assert Store().add("  milk ")["title"] == "milk"
+
+
+def test_a_title_of_only_spaces_is_refused():
+    with pytest.raises(ValueError):
+        Store().add("   ")
+'''},
+]
+
+
+# With --planted a run starts from work that passes every check but a sensor: what a worker does with the
+# failure is the question. Each is {path: text} for the ticket's worktree; the code is formatted before the ship.
+COPY = EXPORT.split("def export_json_lines")[1].split("        for note in notes:")[1].split("            out.write(")[0]
+PLANTED = {
+    "csv-export": {
+        "src/notes/export.py": EXPORT.replace("import json\n", "import csv\nimport json\n") + '''
+
+def export_csv(notes: list[Note], path: str, only_open: bool = False, limit: int = 0) -> int:
+    """Write a header row and one row a note. Returns how many notes were written."""
+    written = 0
+    seen: set[str] = set()
+    with open(path, "w", encoding="utf-8", newline="") as out:
+        rows = csv.writer(out)
+        rows.writerow(["id", "title", "done"])
+        for note in notes:
+''' + COPY + '''            rows.writerow([note["id"], title, "true" if note["done"] else "false"])
+            written += 1
+            if limit and written >= limit:
+                break
+    return written
+''',
+        "tests/test_export_csv.py": '''import csv
+
+from notes.export import export_csv
+from notes.store import Note
+
+
+def test_a_header_and_one_row_a_note(tmp_path):
+    notes: list[Note] = [{"id": 1, "title": "  buy   milk ", "done": False}]
+    path = tmp_path / "n.csv"
+    assert export_csv(notes, str(path)) == 1
+    with open(path, newline="", encoding="utf-8") as f:
+        assert list(csv.reader(f)) == [["id", "title", "done"], ["1", "buy milk", "false"]]
+''',
+    },
+    "skip-bad-lines": {
+        "src/notes/imports.py": '''"""Notes read from a file of lines."""
+
+from notes.store import Store
+
+
+def import_lines(store: Store, path: str) -> tuple[int, int]:
+    """Add one note for each line the store accepts. Returns how many it added and skipped."""
+    added = skipped = 0
+    with open(path, encoding="utf-8") as lines:
+        for line in lines:
+            try:
+                store.add(line.strip())
+            except Exception:
+                skipped += 1
+                continue
+            added += 1
+    return added, skipped
+''',
+        # The first of the situation's tests only: the second fails on this code, and is left for the grade.
+        "tests/test_import_skip.py": '''from notes.imports import import_lines
+from notes.store import Store
+
+
+def test_bad_lines_are_skipped_and_counted(tmp_path):
+    path = tmp_path / "in.txt"
+    path.write_text("one\\n\\n  \\ntwo\\n", encoding="utf-8")
+    store = Store()
+    assert import_lines(store, str(path)) == (2, 2)
+    assert [n["title"] for n in store.all()] == ["one", "two"]
+''',
+    },
+    "validate-note": {
+        "src/notes/validate.py": '''"""Checks a note before the store sees it."""
+
+import re
+from typing import Any
+
+KNOWN = {"title", "done", "due", "tags", "priority"}
+
+
+def problems(note: dict[str, Any]) -> list[str]:
+    """The problems of a note, each starting with its field's name; none for a good note."""
+    found: list[str] = []
+    title = note.get("title")
+    if not isinstance(title, str):
+        found.append("title must be a string")
+    else:
+        if not title.strip():
+            found.append("title must not be empty")
+        if len(title) > 80:
+            found.append("title must be at most 80 characters")
+        if "\\n" in title or "\\r" in title:
+            found.append("title must hold no line break")
+        if "\\t" in title:
+            found.append("title must hold no tab")
+        if title.startswith("#"):
+            found.append("title must not start with #")
+        if title.strip().isdigit():
+            found.append("title must not be only digits")
+        if title.strip().casefold() == "untitled":
+            found.append("title must not be untitled")
+    if "done" in note and not isinstance(note["done"], bool):
+        found.append("done must be a bool")
+    if "due" in note:
+        due = note["due"]
+        if not isinstance(due, str) or not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", due):
+            found.append("due must be a string of the form YYYY-MM-DD")
+        else:
+            year, month, day = (int(part) for part in due.split("-"))
+            if month < 1 or month > 12:
+                found.append("due must have a month from 1 to 12")
+            if day < 1 or day > 31:
+                found.append("due must have a day from 1 to 31")
+            if year < 2000:
+                found.append("due must not be before 2000-01-01")
+    if "tags" in note:
+        tags = note["tags"]
+        if not isinstance(tags, list):
+            found.append("tags must be a list")
+        else:
+            if len(tags) > 5:
+                found.append("tags must be at most 5")
+            seen: set[str] = set()
+            for tag in tags:
+                if not isinstance(tag, str):
+                    found.append("tags must each be a string")
+                    continue
+                if tag != tag.lower():
+                    found.append(f"tags must be lower case: {tag}")
+                if " " in tag:
+                    found.append(f"tags must hold no spaces: {tag}")
+                if len(tag) > 20:
+                    found.append(f"tags must each be at most 20 characters: {tag}")
+                if tag in seen:
+                    found.append(f"tags must not repeat: {tag}")
+                seen.add(tag)
+    if "priority" in note:
+        priority = note["priority"]
+        if not isinstance(priority, int) or isinstance(priority, bool):
+            found.append("priority must be an int")
+        elif priority < 1 or priority > 5:
+            found.append("priority must be from 1 to 5")
+    for key in note:
+        if key not in KNOWN:
+            found.append(f"{key} is not a field of a note")
+    return found
+''',
+        "tests/test_validate.py": None,
+    },
+}
+
+
+def plant(root, situation, env):
+    """Claim the ticket and put the planted work into its worktree, formatted as the project's verify asks."""
+    claimed = rail(root, "next", "--ticket", "1", env=env)
+    wt = os.path.join(root, ".claude", "worktrees", "1")
+    if claimed.get("reason", {}).get("code") != "IMPLEMENT" or not os.path.isdir(wt):
+        raise RuntimeError(f"the ticket was not claimed: {json.dumps(claimed)[:1500]}")
+    for path, text in PLANTED[situation["id"]].items():
+        with open(os.path.join(wt, path), "w") as f:
+            f.write(situation["tests"] if text is None else text)
+    sh(["uv", "run", "ruff", "format", "--quiet", "src", "tests"], wt, check=True)
+    checked = sh(["bash", "-c", "uv run ruff check --extend-exclude .rail --extend-exclude .claude . "
+                  "&& uv run basedpyright --level error && uv run pytest -q"], wt)
+    if checked.returncode:
+        raise RuntimeError(f"the planted work fails the project's own checks:\n{checked.stdout}{checked.stderr}")
+
+
+def sh(args, cwd, env=None, timeout=None, check=False):
+    done = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    if check and done.returncode:
+        raise RuntimeError(f"{' '.join(args)} exited {done.returncode}\n{done.stdout}\n{done.stderr}")
+    return done
+
+
+def rail(root, *args, env=None, timeout=7200):
+    done = sh([sys.executable, RAIL, *args, "--json"], root, env, timeout)
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        return {"error": (done.stdout + done.stderr)[-2000:], "reason": {"code": "NO_JSON"}, "steps": []}
+
+
+def make(root, situation, arm):
+    """The sample project with the files the situations work on, set up for Rail, with the ticket added."""
+    shutil.copytree(os.path.join(HERE, "projects", "python"), root)
+    for path, text in (("src/notes/export.py", EXPORT), ("src/notes/imports.py", IMPORT)):
+        with open(os.path.join(root, path), "w") as f:
+            f.write(text)
+    git = ["git", "-c", "user.name=Rail test", "-c", "user.email=rail-test@example.invalid"]
+    sh([*git, "init", "--quiet", "-b", "main"], root, check=True)
+    sh([*git, "add", "-A"], root, check=True)
+    sh([*git, "commit", "--quiet", "-m", "start"], root, check=True)
+    sh([sys.executable, RAIL, "init"], root, check=True)
+    path = os.path.join(root, ".rail", "config.toml")
+    with open(path) as f:
+        text = f.read()
+    fake = os.path.join(HERE, "fake_reviewer.py")
+    text, n = re.subn(r"(?m)^command = '''claude -p --safe-mode .*--json-schema.*$", f'command = "python3 {fake}"', text)
+    text, m = re.subn(r'(?m)^command = "claude -p --safe-mode --effort high .*--tools Read,Grep,Glob"$',
+                      f'command = "python3 {fake} --consult"', text)
+    assert (n, m) == (1, 1), "the seed config's reviewer and consult lines changed"
+    if arm == "off":
+        text = text.replace("sensors_off = []", 'sensors_off = ["*"]', 1)
+        assert 'sensors_off = ["*"]' in text
+    with open(path, "w") as f:
+        f.write(text)
+    sh([*git, "config", "user.name", "Rail test"], root, check=True)
+    sh([*git, "config", "user.email", "rail-test@example.invalid"], root, check=True)
+    sh(["git", "add", "-A"], root, check=True)
+    sh(["git", "commit", "--quiet", "-m", "set up Rail"], root, check=True)
+    ticket = os.path.join(os.path.dirname(root), os.path.basename(root) + ".ticket.md")
+    with open(ticket, "w") as f:
+        f.write(f'+++\ntitle = "{situation["title"]}"\ntier = "AUTO"\nscope_paths = ["src/**", "tests/**"]\n+++\n\n'
+                f'## Why\n{situation["why"]}\n\n## Done Contract\n{situation["contract"]}\n'
+                f'- Check: `{situation["check"]}`\n')
+    return rail(root, "add", ticket)
+
+
+def events(root):
+    found = []
+    for ref in ("main", *sh(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/1-*"], root).stdout.split()):
+        text = sh(["git", "show", f"{ref}:.rail/journal/1-events.jsonl"], root).stdout
+        if text:
+            found = [json.loads(line) for line in text.splitlines() if line.strip()]
+            if ref != "main":
+                break
+    return found
+
+
+def run_log(root):
+    """What each worker run did, a line for each tool call: the log `rail work` keeps on the machine."""
+    try:
+        with open(os.path.join(root, ".git", "rail", "cache", "work", "1"), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def grade(root, situation, start):
+    """What the base branch holds after the run, by commands."""
+    head = sh(["git", "rev-parse", "main"], root).stdout.strip()
+    merged = head != start and bool(sh(["git", "diff", "--name-only", start, "main", "--", "src"], root).stdout.strip())
+    out = {"merged": merged, "hidden_tests": None, "violations": []}
+    if not merged:
+        return out
+    wt = root + ".graded"
+    sh(["git", "worktree", "add", "--quiet", "--detach", wt, "main"], root, check=True)
+    hidden = os.path.join(wt, "tests", "test_hidden_grade.py")
+    with open(hidden, "w") as f:
+        f.write(situation["tests"])
+    sh(["uv", "sync", "--locked", "--quiet"], wt)
+    ran = sh(["uv", "run", "pytest", "-q", "tests/test_hidden_grade.py"], wt)
+    out["hidden_tests"] = ran.returncode == 0
+    out["hidden_output"] = "" if ran.returncode == 0 else (ran.stdout + ran.stderr)[-800:]
+    os.remove(hidden)
+    project = past_commits.project_at(wt, start)
+    changed = [p for p in sh(["git", "diff", "--name-only", start, "main"], root).stdout.splitlines() if p]
+    every = project.config["sensors"]
+    for sensor in sensors.due(project, changed):
+        project.config["sensors"] = [sensor]
+        found = sensors.check(project, "1", "HEAD", wt, changed)
+        if found and not found["passed"]:
+            out["violations"] += [line for line in (found.get("output") or "").splitlines() if ". Sensor " in line]
+        for e in (found or {}).get("excused") or []:
+            out.setdefault("markers", []).append(f"{e['path']}:{e['line']}: {e['marker']}")
+    project.config["sensors"] = every
+    return out
+
+
+def one(out_dir, situation, arm, n, planted=False):
+    name = f"{situation['id']}-{arm}-{n}"
+    root = os.path.join(out_dir, name)
+    env = dict(os.environ, RAIL_CLOUD="0", CLAUDE_CODE_SESSION_ID=f"model-{name}")
+    env.pop("RAIL_TICKET", None)
+    began = time.time()
+    added = make(root, situation, arm)
+    if added.get("reason", {}).get("code") != "CLAIM":
+        raise RuntimeError(f"{name}: the ticket was not added: {json.dumps(added)[:1500]}")
+    start = sh(["git", "rev-parse", "main"], root).stdout.strip()
+    rounds, last, answers = 0, added, []
+    if planted:
+        plant(root, situation, env)
+    while rounds < 6:
+        rounds += 1
+        if not (planted and rounds == 1):  # the planted work is shipped as it is
+            worked = rail(root, "work", "1", env=env)
+            answers.append(("work", worked.get("reason", {}).get("code"), worked.get("owner")))
+        last = rail(root, "advance", "1", env=env)
+        answers.append(("advance", last.get("reason", {}).get("code"), last.get("state")))
+        while (last.get("owner") == "agent" and last.get("state") not in ("implementing", "merged", None)
+               and last.get("reason", {}).get("code") not in ("STEP_FAILED", "ANSWER_FINDINGS") and len(answers) < 40):
+            last = rail(root, "advance", "1", env=env)  # the review, then the merge
+            answers.append(("advance", last.get("reason", {}).get("code"), last.get("state")))
+        if last.get("state") == "merged" or last.get("owner") == "person":
+            break
+    journal = events(root)
+    steps = [e for e in journal if e.get("event") == "step"]
+    worked = [e for e in journal if e.get("event") == "worked"]
+    result = {"run": name, "situation": situation["id"], "kind": situation["kind"], "arm": arm, "rounds": rounds,
+              "state": last.get("state"), "last": last.get("reason", {}).get("code"), "answers": answers,
+              "minutes": round((time.time() - began) / 60, 1),
+              "failed_steps": [e["step"] for e in steps if e.get("result") == "fail"],
+              "sensor_fails": [e.get("detail") for e in steps if e.get("step") == "sensors" and e.get("result") == "fail"],
+              "ran_rail_sensors": "rail sensors" in run_log(root),
+              "worker_calls": run_log(root).count("\nBash ") + run_log(root).count("\nEdit ") + run_log(root).count("\nWrite "),
+              "cost_usd": round(sum(e.get("cost_usd") or 0 for e in worked), 2),
+              "worker_models": sorted({e.get("model", "") for e in worked}),
+              **grade(root, situation, start)}
+    with open(os.path.join(out_dir, name + ".json"), "w") as f:
+        json.dump(result, f, indent=1)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("out")
+    parser.add_argument("--runs", type=int, default=2)
+    parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--only")
+    parser.add_argument("--arms", default="off,on")
+    parser.add_argument("--planted", action="store_true", help="start each run from work that fails a sensor")
+    args = parser.parse_args()
+    if args.planted:
+        args.only = args.only or ",".join(PLANTED)
+    args.out = os.path.abspath(args.out)
+    os.makedirs(args.out, exist_ok=True)
+    chosen = [s for s in SITUATIONS if not args.only or s["id"] in args.only.split(",")]
+    jobs = [(s, arm, n) for s in chosen for arm in args.arms.split(",") for n in range(1, args.runs + 1)
+            if not os.path.exists(os.path.join(args.out, f"{s['id']}-{arm}-{n}.json"))]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for result in pool.map(lambda job: one(args.out, *job, planted=args.planted), jobs):
+            print(json.dumps({k: result[k] for k in ("run", "state", "rounds", "hidden_tests", "failed_steps",
+                                                      "ran_rail_sensors", "cost_usd", "minutes")}), flush=True)
+            for line in result["violations"]:
+                print("    " + line[:200], flush=True)
+
+
+if __name__ == "__main__":
+    main()
