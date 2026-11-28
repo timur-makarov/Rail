@@ -1,0 +1,145 @@
+"""The Rust profile's gates with the real tools: the rust-lint sensor (clippy with Rail's set, and rustc's unused
+code) and the fix step (clippy's machine-applicable fixes, then cargo fmt), on a copy of tests/projects/rust, a
+Cargo workspace whose crates/notes is a member. Skipped where cargo is missing, unless RAIL_LANGUAGES is set
+(tests/run.py --languages), where that fails."""
+
+import os
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from railtest import Fixture, RailTest  # noqa: E402
+from test_languages import STRICT, card, edit, read, stand_ins  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIB = "crates/notes/src/lib.rs"
+TESTS = "#[cfg(test)]\n"  # the unit tests' module, at the end of lib.rs: new code goes above it
+
+# One finding of each family of the set, each on a line of its own, with the lint that has to name it.
+FAMILIES = {
+    "clippy::unwrap_used": "pub fn parsed(text: &str) -> u32 {\n    text.parse().unwrap()\n}\n",
+    "clippy::dbg_macro": "pub fn shown(x: u8) -> u8 {\n    dbg!(x)\n}\n",
+    "clippy::cast_lossless": "pub fn widened(x: u8) -> u64 {\n    x as u64\n}\n",
+    "clippy::redundant_clone": "pub fn copied(name: &str) -> String {\n    let copy = name.to_owned();\n"
+                               "    copy.clone()\n}\n",
+    "clippy::len_zero": "pub fn none(items: &[u8]) -> bool {\n    items.len() == 0\n}\n",
+    "unsafe_code": "pub fn first(items: &[u8]) -> u8 {\n    unsafe { *items.as_ptr() }\n}\n",
+    "dead_code": "fn helper() -> u8 {\n    1\n}\n",
+}
+# A suppression hides nothing: the unwrap under #[allow] and the dbg! under #[expect] are still reported.
+SUPPRESSED = ("#[allow(clippy::unwrap_used)]\npub fn parsed_quietly(text: &str) -> u32 {\n    text.parse().unwrap()\n}\n\n"
+              "#[expect(clippy::dbg_macro, reason = \"a check\")]\npub fn shown_quietly(x: u8) -> u8 {\n    dbg!(x)\n}\n")
+# The lints the set records and does not block on: none of them may fire.
+RECORDED = ("pub fn picked(items: &[u8], text: &str) -> u8 {\n    let n: u8 = text.parse().expect(\"a number\");\n"
+            "    if n == 0 {\n        panic!(\"zero\");\n    }\n    items[usize::from(n)] + 1\n}\n")
+CLEAN_CODE = "pub fn doubled(x: u32) -> Option<u32> {\n    x.checked_mul(2)\n}\n"
+
+
+def line_of(root, path, text):
+    """The number of the line of `path` that holds `text`."""
+    return read(os.path.join(root, path)).splitlines().index(text) + 1
+
+
+class RustGates(RailTest):
+    def setUp(self):
+        super().setUp()
+        if not shutil.which("cargo"):
+            self.fail("cargo is not on this machine") if STRICT else self.skipTest("cargo is not on this machine")
+
+    def claimed(self, base=None):
+        """The sample, set up with Rail, its other sensors off, and ticket 1 claimed. `base` adds files or text to
+        files on the base branch first: {path: text}, added at the end of a file it holds or as a new file."""
+        p = Fixture(os.path.join(self.tmp, "rust"), tree=os.path.join(HERE, "projects", "rust"), init=False)
+        for path, text in (base or {}).items():
+            edit(p.root, path, TESTS if path == LIB else "", text + TESTS if path == LIB else text)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        p.rail("init")
+        text = stand_ins(read(p.path(".rail/config.toml")))
+        self.assertIn("\nsensors_off = []", text)
+        p.write(".rail/config.toml", text.replace("\nsensors_off = []", '\nsensors_off = ["duplication", "complexity"]', 1))
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "set up Rail")
+        p.add(card("Add helpers", ("crates/**",), "cargo test --locked -p notes", "The notes need a few helpers."))
+        claimed = p.rail("next")
+        self.assertEqual(claimed["ticket"], "1", claimed)
+        return p, p.worktree("1")
+
+    def sensed(self, p, expect):
+        """`rail sensors 1`: the brief's text when it fails, "" when it passes."""
+        found = p.rail("sensors", "1", expect=expect)
+        return found["action"]["brief"] if expect else ""
+
+    def test_each_family_on_an_added_line_fails_and_names_its_lint_and_a_suppression_hides_nothing(self):
+        p, work = self.claimed()
+        edit(work, LIB, TESTS, "\n".join(FAMILIES.values()) + "\n" + SUPPRESSED + "\n" + RECORDED + "\n" + TESTS)
+        brief = self.sensed(p, 3)
+        for lint in FAMILIES:
+            self.assertIn(f"({lint}). Sensor rust-lint", brief)
+        quiet = line_of(work, LIB, "pub fn parsed_quietly(text: &str) -> u32 {") + 1
+        self.assertIn(f"{LIB}:{quiet}: used `unwrap()` on a `Result` value (clippy::unwrap_used)", brief)
+        self.assertIn(f"{LIB}:{quiet - 2}: #[allow] attribute found (clippy::allow_attributes)", brief)
+        quiet = line_of(work, LIB, "pub fn shown_quietly(x: u8) -> u8 {") + 1
+        self.assertIn(f"{LIB}:{quiet}: the `dbg!` macro is intended as a debugging tool (clippy::dbg_macro)", brief)
+        for lint in ("expect_used", "clippy::panic)", "indexing_slicing", "arithmetic_side_effects",
+                     "as_conversions"):
+            self.assertNotIn(lint, brief)
+
+        # The same change with clean code in its place passes.
+        subprocess.run(["git", "checkout", "--quiet", "--", "."], cwd=work, check=True)
+        edit(work, LIB, TESTS, CLEAN_CODE + "\n" + TESTS)
+        self.assertEqual(self.sensed(p, 0), "")
+
+    def test_old_code_and_tests_fail_nothing_and_code_that_does_not_build_is_no_clean_result(self):
+        p, work = self.claimed(base={LIB: FAMILIES["clippy::unwrap_used"] + "\n"})
+        edit(work, LIB, TESTS, CLEAN_CODE + "\n" + TESTS)
+        # A unit test and an integration test may unwrap, print and panic.
+        edit(work, LIB, "    #[test]\n    fn finishing_marks_one_note() {\n",
+             "    #[test]\n    fn a_number_parses() {\n        assert_eq!(\"7\".parse::<u8>().unwrap(), 7);\n"
+             "        println!(\"seven\");\n    }\n\n    #[test]\n    fn finishing_marks_one_note() {\n")
+        edit(work, "crates/notes/tests/numbers.rs", "",
+             "#[test]\nfn a_number_parses() {\n    assert_eq!(\"7\".parse::<u8>().unwrap(), 7);\n}\n")
+        self.assertEqual(self.sensed(p, 0), "")
+
+        edit(work, LIB, CLEAN_CODE, CLEAN_CODE.replace("x.checked_mul(2)", "x.checked_mul(\"2\")"))
+        found = p.rail("sensors", "1", expect=None)
+        shown = found["action"]["brief"]
+        self.assertIn("cargo clippy did not build the package, so nothing was checked", shown)
+        self.assertIn("mismatched types", shown)
+        self.assertIn("Nothing was checked: the sensor's command ended with an exit code", shown)
+
+    def test_the_fix_step_commits_the_safe_fixes_and_leaves_the_others(self):
+        p, work = self.claimed()
+        # `return` and the cast have machine-applicable fixes; `&mut` that is never written through has none.
+        edit(work, LIB, TESTS, "pub fn widened(x: u8) -> u64 {\n    return x as u64;\n}\n\n"
+                               "fn size(items: &mut [u8]) -> usize {\n    items.len()\n}\n\n"
+                               "pub fn total(mut items: Vec<u8>) -> usize {\n    size(&mut items)\n}\n\n" + TESTS)
+        shipped = p.rail("advance", "1", expect=3)
+        fixed = [s for s in shipped["steps"] if s["step"] == "fix"]
+        self.assertEqual(fixed[-1]["detail"], f"changed and committed {LIB}", shipped["steps"])
+        self.assertEqual([s["step"].split(":")[0] for s in shipped["steps"] if s.get("result") == "fail"],
+                         ["sensors"], shipped["steps"])
+        text = p.git("show", "HEAD:" + LIB, cwd=work)
+        self.assertIn("pub fn widened(x: u8) -> u64 {\n    u64::from(x)\n}\n", text)
+        self.assertIn("fn size(items: &mut [u8]) -> usize {", text)
+        self.assertIn("1: formatter and safe fixes", p.git("log", "--format=%s", "main..HEAD", cwd=work))
+        self.assertIn("(clippy::needless_pass_by_ref_mut). Sensor rust-lint", shipped["action"]["brief"])
+
+    def test_a_fix_whose_result_fails_the_projects_lint_is_undone(self):
+        # The project's own clippy.toml forbids what the fix would write: `sort` on numbers becomes `sort_unstable`.
+        p, work = self.claimed(base={"clippy.toml": 'disallowed-methods = ["slice::sort_unstable"]\n'})
+        edit(work, LIB, TESTS, "pub fn sorted(mut items: Vec<u8>) -> Vec<u8> {\n    items.sort();\n    items\n}\n\n"
+                               "pub fn widened(x: u8) -> u64 {\n    return x as u64;\n}\n\n" + TESTS)
+        p.git("add", "-A", cwd=work)
+        p.git("commit", "--quiet", "-m", "helpers", cwd=work)
+        shipped = p.rail("advance", "1", expect=3)
+        fixed = [s for s in shipped["steps"] if s["step"] == "fix"]
+        self.assertIn("cargo clippy --fix was undone", fixed[-1]["detail"], shipped["steps"])
+        self.assertIn("sort_unstable", fixed[-1]["detail"])
+        text = read(os.path.join(work, LIB))
+        self.assertIn("    items.sort();\n", text)
+        self.assertIn("    return x as u64;\n", text)
+        # verify fails for the `return` the change wrote, which clippy's lint part reports
+        self.assertEqual([s["step"] for s in shipped["steps"] if s.get("result") == "fail"], ["verify:crates/notes"])
+

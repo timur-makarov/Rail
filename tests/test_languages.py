@@ -308,7 +308,9 @@ class Defaults(RailTest):
                          " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' &&"
                          " pnpm exec oxlint --deny-warnings && pnpm test && { git diff"
                          """ --quiet "$RAIL_BASE"...HEAD -- ':(top)pnpm-lock.yaml' || pnpm audit; }""")
-        self.assertEqual(found["root-rust"]["fix"], [{"tool": "rustfmt", "files": ["*.rs"], "run": "cargo fmt"}])
+        self.assertEqual(found["root-rust"]["fix"], [
+            {"tool": "cargo-clippy", "files": ["*.rs"], "run": 'python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix'},
+            {"tool": "rustfmt", "files": ["*.rs"], "run": "cargo fmt"}])
 
     def test_a_requirements_file_with_no_lockfile_picks_pip_and_its_commands_name_the_file(self):
         [found] = tree("requirements-dev.txt", "src/app.py").values()
