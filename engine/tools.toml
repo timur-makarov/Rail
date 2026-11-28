@@ -60,6 +60,15 @@ npm = "oxlint"
 [oxfmt]
 version = "0.80.0"
 npm = "oxfmt"
+# What runs oxlint's rules that need types. oxlint starts the `tsgolint` it finds on PATH.
+[oxlint-tsgolint]
+version = "7.0.2009"
+npm = "oxlint-tsgolint"
+probe = "command -v tsgolint"
+# The TypeScript sensor for dead exports, unused dependencies and import cycles.
+[fallow]
+version = "3.50.0"
+npm = "fallow"
 
 [rustfmt]
 rustup = "rustfmt"
@@ -92,6 +101,17 @@ darwin-x86_64 = ["darwin-amd64", "767b899a28285e88ded2823d5dcc4bc5ef681173eb2d80
 version = "1.10.0"
 go = "golang.org/x/vuln/cmd/govulncheck"
 
+# Dead code: vulture for Python, deadcode for Go (rail docs sensors).
+[vulture]
+version = "2.16"
+uv = "vulture"
+[deadcode]
+version = "0.53.0"
+go = "golang.org/x/tools/cmd/deadcode"
+# Security patterns in every language, with Semgrep's rules, which Rail fetches and never holds (rail docs sensors).
+[semgrep]
+version = "1.187.0"
+uv = "semgrep"
 [lizard]
 version = "1.26.1"
 uv = "lizard"

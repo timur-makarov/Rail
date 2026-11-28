@@ -5,8 +5,9 @@ Every test builds its own project in a temporary folder, so tests don't touch ea
 parallel mode, so this splits the tests across worker processes and prints the output of any worker that
 fails. `python3 -m unittest discover -s tests` still runs them one after another.
 
---languages runs only the language tests (tests/test_languages.py), which take one small real project per
-supported language (tests/projects/) from rail init to a merged ticket with that language's own toolchain. A
+--languages runs only the language tests: tests/test_languages.py, which takes one small real project per
+supported language (tests/projects/) from rail init to a merged ticket with that language's own toolchain, and
+tests/test_gates_LANGUAGE.py, which plants a violation for each of a language's sensors and its fix step. A
 plain run skips a language whose toolchain this machine lacks; with --languages that is a failure, so a pass
 means all four ran. It ends with the parts of a profile's verify that were left out because their tool is
 missing here: those lines of the profile are still unchecked.
@@ -48,7 +49,7 @@ def main():
         return 1
     env, report = dict(os.environ), None
     if args.languages:
-        names = [n for n in names if n.startswith("test_languages.")]
+        names = [n for n in names if n.startswith(("test_languages.", "test_gates_"))]
         report = tempfile.NamedTemporaryFile(prefix="rail-languages-", suffix=".txt", delete=False).name
         env.update(RAIL_LANGUAGES="1", RAIL_LANGUAGES_REPORT=report)
     if args.text:

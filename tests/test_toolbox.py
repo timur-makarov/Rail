@@ -147,7 +147,7 @@ class TheList(unittest.TestCase):
             ways = [k for k in self.toolbox.KINDS if k in entry]
             self.assertEqual(len(ways), 1, name)
             if ways[0] != "rustup":
-                self.assertRegex(entry["version"], r"^\d+\.\d+\.\d+$", name)
+                self.assertRegex(entry["version"], r"^\d+\.\d+(\.\d+)?$", name)
             if ways[0] == "file":
                 self.assertIn("linux-x86_64", entry["assets"], name)
                 for asset, digest in entry["assets"].values():

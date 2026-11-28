@@ -26,6 +26,7 @@ case " $FAIL " in *" $me "*) echo "$me: no network"; exit 1 ;; esac
 [ "$me" = curl ] && { echo "curl: no network" >&2; exit 22; }
 for last; do :; done
 name=$(basename "${last%@*}"); name=${name%%==*}
+[ "$name" = oxlint-tsgolint ] && name=tsgolint  # the one package whose program has another name
 [ "$me" = rustup ] && { : > "$here/$name.component"; exit 0; }
 printf '#!/bin/sh\n' > "$here/$name" && chmod +x "$here/$name"
 """
