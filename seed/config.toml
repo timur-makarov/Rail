@@ -10,6 +10,8 @@ person_paths = [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/s
 migration_paths = ["**/migrations/**"]    # the kind data-loss; tickets touching them need reversibility and rollback
 approve_contract = []                     # reader: add, next and amend. Kind ids (rail docs kinds): a PERSON ticket of one
                                           # waits for a person to approve its contract before the build. Empty: none does
+sensors_off = []                          # reader: ship and CI. Ids of Rail's own sensors to turn off (rail docs sensors):
+                                          # duplication, complexity, python-lint, typescript-lint, rust-lint, go-lint; "*" is all
 
 [kinds]                                   # reader: add, amend and ship. A ticket whose scope or changed files match is
                                           # PERSON. Each key is a kind's id (rail docs kinds), each value its paths here
@@ -156,12 +158,13 @@ setup = ".claude/skills/rail-verify/SKILL.md"
 # ci = false                              # true: a test or dev key that a pull request's run may be given
 
 # [[sensors]]                             # reader: ship and CI, last; a tool whose output lines fail the ship when
-# id = "duplication"                      # they are on lines the change adds (rail docs sensors). None is on by default
-# paths = ["src/**"]                      # runs only when the change touches these
-# command = 'jscpd --config "$RAIL_SENSORS/jscpd.json" --reporters xcode .'   # RAIL_SENSORS: the base branch's .rail/sensors/
+# id = "words"                            # they are on lines the change adds (rail docs sensors). Rail's own sensors
+# paths = ["src/**"]                      # are on without an entry; one with the id of one of them takes its place
+# command = 'python3 "$RAIL_SENSORS/find.py" src'   # RAIL_SENSORS: the base branch's .rail/sensors/
 # ok_exit = [0]                           # no violations
 # violations_exit = [1]                   # violations printed, one a line: path:line: message
-# fix = "Call the code that already does this, or move both copies into one function."
+# tests = true                            # false: a violation in a test file fails nothing
+# fix = "Say it another way."
 
 # [product]                               # reader: ship and CI, the product step, and doctor (rail docs product)
 # start = "scripts/start.sh"              # starts the product in the ticket's worktree and returns; RAIL_TICKET is set

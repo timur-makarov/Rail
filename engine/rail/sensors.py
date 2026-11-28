@@ -1,11 +1,15 @@
 """Sensors: ship steps backed by a tool (rail docs sensors).
 
-A sensor is a `[[sensors]]` entry: a command and the exit codes that mean clean and violations. A violation is one
-line of its output, `path:line: message`. Only a violation on a line the change adds fails the step, so old code
-never fails, and a line git shows as moved is not new. The tool reads its config from the base branch's copy of
-.rail/sensors/, so a ticket can't loosen the sensor of its own ship.
+A sensor is a command and the exit codes that mean clean and violations. A violation is one line of its output,
+`path:line: message`. Only a violation on a line the change adds fails the step, so old code never fails, and a
+line git shows as moved is not new. Rail brings sensors of its own, on in every project: those of
+engine/sensors/sensors.toml, and those of the language profile of each project. A `[[sensors]]` entry of the
+config is the project's own. A project's sensor reads its config from the base branch's copy of .rail/sensors/, so
+a ticket can't loosen the sensor of its own ship.
 """
 
+import fnmatch
+import functools
 import os
 import re
 import tempfile
@@ -16,6 +20,7 @@ from .project import PRODUCT_SPEC
 from .util import could_not_run, match_any, run_shell, tail
 
 FOLDER = ".rail/sensors"
+ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # RAIL_ENGINE: where Rail's own sensors live
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 # path:line: message, as compilers and linters print it; a range (12-18) and a column (12:5) are read too.
 LINE = re.compile(r"^(?P<path>[^\s:][^:]*):(?P<start>\d+)(?:-(?P<end>\d+))?(?::\d+)?:\s*(?P<message>\S.*)$")
@@ -79,16 +84,19 @@ def marked(cwd, path, start, end, cache):
                  if n <= len(lines) and MARK.search(lines[n - 1])), None)
 
 
-def new(project, found, added, cwd, excused=None):
+def new(project, found, added, cwd, excused=None, tests=True):
     """The violations that fail the step: on a line the change adds that git doesn't show as moved, in a file the
     size count would count, with no SENSOR(NN) marker. Those a marker answers go into `excused`, each as (path,
-    start, end, message, the marker's line number, the marker's line)."""
+    start, end, message, the marker's line number, the marker's line). Without `tests`, one in a test file fails
+    nothing."""
     kept, cache = [], {}
     for path, start, end, message in found:
         lines = added.get(path) or {}
         if not any(n in lines and not lines[n] for n in range(start, end + 1)):
             continue
         if os.path.basename(path) in rules.LOCKFILES or match_any(project.config["size"]["exclude"], path):
+            continue
+        if not tests and match_any(project.config["tests"]["paths"], path):
             continue
         mark = marked(cwd, path, start, end, cache)
         if mark:
@@ -121,9 +129,30 @@ def base_files(project):
         yield {"RAIL_SENSORS": folder, "RAIL_MAP": atlas}
 
 
+@functools.lru_cache(maxsize=None)
+def _own_file():
+    import tomllib
+    with open(os.path.join(ENGINE, "sensors", "sensors.toml"), "rb") as f:
+        return tomllib.load(f).get("sensors") or []
+
+
+def merged(own, of_profiles, off):
+    """The sensors of a project: Rail's own, then those of its projects' profiles, less the ids `sensors_off`
+    names and the ids the config's own entries take over; then the config's own."""
+    taken = {s["id"] for s in own}
+    rails = [dict(s) for s in [*_own_file(), *of_profiles]
+             if s["id"] not in taken and not any(fnmatch.fnmatchcase(s["id"], glob) for glob in off)]
+    return rails + list(own)
+
+
+def every(project, ref=None):
+    """Every sensor of the repository."""
+    return list(project.config["sensors"])
+
+
 def due(project, changed):
     """The sensors whose paths the change touches."""
-    return [s for s in project.config["sensors"] if any(match_any(s.get("paths") or ["**"], p) for p in changed)]
+    return [s for s in every(project) if any(match_any(s.get("paths") or ["**"], p) for p in changed)]
 
 
 def untracked(project, cwd):
@@ -151,7 +180,13 @@ def check(project, nn, ref, cwd, changed, loose=False):
     added, kept, excused, ms_all = None, [], [], 0
     with base_files(project) as env:
         for sensor in sensors:
-            code, output, ms = run_shell(sensor["command"], cwd, dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref),
+            # A profile's sensor runs in its project's folder, and names files from there.
+            folder = sensor.get("folder") or ""
+            there = os.path.join(cwd, folder) if folder else cwd
+            if not os.path.isdir(there):
+                continue  # the change removes the project
+            code, output, ms = run_shell(sensor["command"], there,
+                                         dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref, RAIL_ENGINE=ENGINE),
                                          configmod.timeout(project.config, "sensors"))
             ms_all += ms
             if code in (sensor.get("ok_exit") or [0]):
@@ -169,7 +204,12 @@ def check(project, nn, ref, cwd, changed, loose=False):
                 if loose:
                     added.update(untracked(project, cwd))
             held = []
-            kept += [(sensor, v) for v in new(project, violations(output, cwd), added, cwd, held)]
+            named = sensor.get("named_from", folder) or ""
+            found = [(os.path.normpath(os.path.join(named, path)).replace(os.sep, "/"), start, end, message)
+                     for path, start, end, message in violations(output, os.path.join(cwd, named) if named else cwd)]
+            # A workspace's root and its member may both report a line: once is enough.
+            kept += [(sensor, v) for v in new(project, found, added, cwd, held, sensor.get("tests", True))
+                     if (sensor["id"], v) not in [(s["id"], seen) for s, seen in kept]]
             excused += [{"sensor": sensor["id"], "path": path, "line": start, "message": message, "marker_line": at,
                          "marker": text} for path, start, end, message, at, text in held]
     if not kept:
@@ -209,6 +249,8 @@ def tools(project):
     found = {}
     for sensor in project.config["sensors"]:
         words = [w for w in re.split(r"\s+", sensor["command"].strip()) if w and "=" not in w.split("/")[0]]
-        if words:
+        if sensor.get("tools"):
+            found[sensor["id"]] = sensor["tools"][0]  # one of Rail's own names what its script starts
+        elif words:
             found[sensor["id"]] = words[0].strip("\"'")
     return found

@@ -196,8 +196,11 @@ cd /path/to/project && rail init
 adds a `## Rail` section to `AGENTS.md`, merges hooks and guard rules into `.claude/settings.json`, and adds
 the `rail` workflow. It never overwrites a file of yours. Then open Claude Code in the project and ask it to
 run `rail next`: the first answer is the init task, which proposes the project's checks, its map and its
-`[kinds]` for you to confirm. On your own machine Rail installs nothing: you install the tools the checks
-need, and the guard asks before `sudo` and other commands that could hurt your machine.
+`[kinds]` for you to confirm. Rail installs the tools its own commands name (linters, type checkers, audit
+tools, the secret scan), pinned and with no root, into `~/.local/bin`, on your machine as in a cloud session. It
+installs no language toolchain: Python, Node, Rust and Go are yours to install, and `rail doctor` names what is
+missing. On your own machine nothing runs as root, and the guard asks before `sudo` and other commands that
+could hurt your machine.
 
 ## Use it
 

@@ -1,0 +1,198 @@
+"""The tools Rail's commands name get onto the machine by themselves (rail docs languages)."""
+
+import hashlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from railtest import CONFIG, ENGINE, RailTest, engine, ticket
+
+# The project's checks call a tool no machine has, and the list names where it comes from.
+VERIFY = CONFIG.replace('verify = "python3 -m py_compile src/calc.py"',
+                        'verify = "python3 -m py_compile src/calc.py && faketool check"')
+
+
+def by_step(answer):
+    return {s["step"]: s for s in answer["steps"]}
+
+
+class Listed(RailTest):
+    def listed(self, sha256=None, name="faketool"):
+        """A list of one tool: a release archive on this disk, with the sha256 its publisher gives."""
+        archive = os.path.join(self.tmp, "faketool-1.2.3-any.tar.gz")
+        script = f"#!/bin/sh\necho \"$@\" >> {self.tmp}/faketool.log\n".encode()
+        with tarfile.open(archive, "w:gz") as tar:
+            info = tarfile.TarInfo("faketool-1.2.3/faketool")
+            info.size, info.mode = len(script), 0o755
+            tar.addfile(info, io.BytesIO(script))
+        with open(archive, "rb") as f:
+            real = hashlib.sha256(f.read()).hexdigest()
+        engine()
+        from rail import toolbox
+        path = os.path.join(self.tmp, "tools.toml")
+        with open(path, "w") as f:
+            f.write(f'[{name}]\nversion = "1.2.3"\nfile = "file://{self.tmp}/faketool-{{version}}-{{asset}}.tar.gz"\n'
+                    f'member = "faketool-{{version}}/faketool"\n[{name}.assets]\n'
+                    f'{toolbox.machine()} = ["any", "{sha256 or real}"]\n')
+        self.where = os.path.join(self.tmp, "tools")
+        return {"RAIL_TOOLS_FILE": path, "RAIL_TOOLS_DIR": self.where}
+
+    def test_provision_installs_a_listed_tool_on_a_persons_own_machine_and_runs_no_line_of_the_project(self):
+        log = os.path.join(self.tmp, "provisioned.log")
+        p = self.fixture(config=VERIFY.replace("[commands]", f'[commands]\nprovision = "echo ran >> {log}"'))
+        env = self.listed()
+        missing = by_step(p.rail("doctor", env_extra=env, expect=None))["tools"]
+        self.assertEqual(missing["result"], "fail")
+        self.assertIn("not on this machine: faketool 1.2.3", missing["detail"])
+        self.assertIn("rail provision does it now", missing["detail"])
+
+        told = p.rail("provision", env_extra=env)
+        self.assertEqual((told["owner"], told["reason"]["code"]), ("person", "PROVISION_LOCAL"))
+        self.assertEqual(by_step(told)["tools"]["result"], "pass")
+        self.assertIn("installed faketool 1.2.3 into", told["action"]["brief"])
+        self.assertTrue(os.access(os.path.join(self.where, "bin", "faketool"), os.X_OK))
+        self.assertFalse(os.path.exists(log))  # [commands] provision is root's, on a machine made for the work
+        self.assertIn("echo ran", told["action"]["brief"])
+
+        self.assertEqual(by_step(p.rail("doctor", env_extra=env, expect=None))["tools"]["result"], "pass")
+        again = p.rail("provision", env_extra=env)
+        self.assertEqual(again["steps"], [])
+        self.assertIn("Every tool Rail lists", again["action"]["brief"])
+
+    def test_an_archive_whose_sha256_is_not_the_lists_installs_nothing(self):
+        p = self.fixture(config=VERIFY)
+        env = self.listed(sha256="0" * 64)
+        failed = p.rail("provision", env_extra=env, expect=3)
+        self.assertEqual(failed["reason"]["code"], "PROVISION_FAILED")
+        self.assertIn("the list expects " + "0" * 64, failed["action"]["brief"])
+        self.assertFalse(os.path.exists(os.path.join(self.where, "bin", "faketool")))
+
+    def test_a_claim_installs_what_the_checks_name_and_the_ship_runs_it(self):
+        p = self.fixture(config=VERIFY)
+        env = self.listed()
+        p.add(ticket(), env_extra=env)
+        claimed = p.rail("next", env_extra=env)
+        self.assertEqual(claimed["reason"]["code"], "IMPLEMENT")
+        self.assertIn("installed faketool 1.2.3", by_step(claimed)["tools"]["detail"])
+        p.fix_calc("1")
+        shipped = p.rail("advance", "1", env_extra=env)
+        self.assertEqual(by_step(shipped)["verify"]["result"], "pass")
+        self.assertNotIn("tools", by_step(shipped))  # nothing was missing by then
+        with open(os.path.join(self.tmp, "faketool.log")) as f:
+            self.assertEqual(f.read(), "check\n")  # the engine found it in the tools folder, which is not on PATH
+
+    def test_a_ship_installs_a_tool_that_is_missing_by_then(self):
+        p = self.fixture(config=VERIFY)
+        env = self.listed()
+        p.add(ticket(), env_extra=env)
+        p.rail("next", env_extra=env)
+        os.remove(os.path.join(self.where, "bin", "faketool"))  # another machine takes the ticket up
+        p.fix_calc("1")
+        shipped = p.rail("advance", "1", env_extra=env)
+        self.assertIn("installed faketool 1.2.3", by_step(shipped)["tools"]["detail"])
+        self.assertEqual(by_step(shipped)["verify"]["result"], "pass")
+
+    def test_a_runner_installs_the_tools_with_no_provision_line(self):
+        p = self.fixture(config=VERIFY)
+        env = {**self.listed(), "HOME": os.path.join(self.tmp, "runner-home"), "GITHUB_ACTIONS": "true",
+               "RAIL_BRANCH": "a-persons-branch"}
+        ci = p.rail("ci", env_extra=env)
+        self.assertEqual([s["step"] for s in ci["steps"]][:2], ["tools", "verify"])
+        self.assertEqual([s["result"] for s in ci["steps"]][:2], ["pass", "pass"])
+
+    def test_a_tool_that_cannot_be_installed_shows_as_the_check_that_could_not_run(self):
+        p = self.fixture(config=VERIFY)
+        env = self.listed(sha256="0" * 64)
+        p.add(ticket(), env_extra=env)
+        claimed = p.rail("next", env_extra=env)
+        self.assertEqual(by_step(claimed)["tools"]["status"], "unavailable")
+        self.assertIn("the list expects", by_step(claimed)["tools"]["detail"])
+        p.fix_calc("1")
+        failed = p.rail("advance", "1", env_extra=env, expect=3)
+        self.assertEqual(by_step(failed)["verify"]["status"], "could_not_run")
+        self.assertIn("rail doctor says which tool or toolchain is missing", failed["action"]["brief"])
+
+
+class TheList(unittest.TestCase):
+    def setUp(self):
+        engine()
+        from rail import toolbox
+        self.toolbox = toolbox
+        toolbox.catalog.cache_clear()
+        os.environ.pop("RAIL_TOOLS_FILE", None)
+
+    def test_every_entry_has_one_way_in_and_a_release_for_each_kind_of_machine_it_names(self):
+        for name, entry in self.toolbox.catalog().items():
+            ways = [k for k in self.toolbox.KINDS if k in entry]
+            self.assertEqual(len(ways), 1, name)
+            if ways[0] != "rustup":
+                self.assertRegex(entry["version"], r"^\d+\.\d+\.\d+$", name)
+            if ways[0] == "file":
+                self.assertIn("linux-x86_64", entry["assets"], name)
+                for asset, digest in entry["assets"].values():
+                    self.assertRegex(digest, r"^[0-9a-f]{64}$", name)
+                    self.assertTrue(entry["file"].startswith("https://"), name)
+
+    def test_every_tool_a_profiles_commands_name_is_listed_a_toolchains_or_the_projects_own(self):
+        import tomllib
+        own = {"pytest", "oxlint", "tsc"}  # a project's own dependencies, run through its package manager
+        chains = set(self.toolbox.TOOLCHAIN_OF) | {"poetry", "yarn", "bun"}
+        profiles = os.path.join(ENGINE, "profiles")
+        for folder in sorted(os.listdir(profiles)):
+            with open(os.path.join(profiles, folder, "profile.toml"), "rb") as f:
+                profile = tomllib.load(f)
+            parts = [profile["secrets"]] if "secrets" in profile else []
+            for manager in profile.get("managers", []):
+                parts += manager["verify"]
+                self.assertIn(manager["name"], set(self.toolbox.catalog()) | chains, folder)
+            for part in parts:
+                self.assertIn(part["tool"], set(self.toolbox.catalog()) | chains | own, f"{folder}: {part['run']}")
+
+    def test_the_install_lines(self):
+        os.environ["RAIL_TOOLS_DIR"] = "/t"
+        try:
+            self.assertEqual(self.toolbox.line("ruff"), "UV_TOOL_DIR=/t/share/uv/tools UV_TOOL_BIN_DIR=/t/bin uv tool"
+                                                        " install --force ruff==0.16.9")
+            self.assertEqual(self.toolbox.line("pnpm"), "npm install -g --prefix /t pnpm@10.28.0")
+            self.assertEqual(self.toolbox.line("govulncheck"),
+                             "GOBIN=/t/bin go install golang.org/x/vuln/cmd/govulncheck@v1.10.0")
+            self.assertEqual(self.toolbox.line("cargo-clippy"), "rustup component add clippy")
+        finally:
+            del os.environ["RAIL_TOOLS_DIR"]
+
+
+@unittest.skipUnless(os.environ.get("RAIL_LANGUAGES"), "installs every listed tool for real: tests/run.py --languages")
+class Real(unittest.TestCase):
+    def test_every_listed_tool_installs_into_an_empty_folder_and_starts(self):
+        engine()
+        from rail import toolbox
+        toolbox.catalog.cache_clear()
+        keep = [os.path.dirname(found) for found in map(shutil.which, (
+            "python3", "node", "npm", "go", "cargo", "rustup", "curl", "bash", "git", "tar")) if found]
+        before = dict(os.environ)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ.update(RAIL_TOOLS_DIR=tmp, PATH=os.pathsep.join(dict.fromkeys(keep + ["/usr/bin", "/bin"])))
+            os.environ.pop("RAIL_TOOLS_FILE", None)
+            try:
+                names = sorted(toolbox.catalog(), key=lambda n: (toolbox.VIA[toolbox.kind(n)] in toolbox.catalog(), n))
+                for name in names:
+                    ok, output = toolbox.install(name, 600)
+                    self.assertTrue(ok, f"{name}: {output}")
+                    if toolbox.kind(name) != "rustup":
+                        program = os.path.join(tmp, "bin", name)
+                        flag = "version" if name in ("gitleaks",) else "-version" if name == "govulncheck" else "--version"
+                        ran = subprocess.run([program, flag], capture_output=True, text=True)
+                        self.assertEqual(ran.returncode, 0, f"{name}: {ran.stdout}{ran.stderr}")
+            finally:
+                os.environ.clear()
+                os.environ.update(before)
+
+
+if __name__ == "__main__":
+    unittest.main()

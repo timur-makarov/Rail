@@ -36,6 +36,11 @@ def read(path):
         return f.read()
 
 
+def sensors_tool(name):
+    """The tool the profile's sensor starts."""
+    return profile(name)["sensors"][0]["tools"][0]
+
+
 def step(answer, name):
     return [s for s in answer["steps"] if s["step"] == name][-1]
 
@@ -381,6 +386,10 @@ PROJECTS = {
             ("types", "basedpyright"): ("src/notes/store.py", "", '\n\nCOUNT: int = "three"\n'),
             ("tests", "pytest"): ("src/notes/store.py", '"done": False}', '"done": True}'),
         },
+        # What every part of verify passes and the profile's sensor does not (rail docs sensors).
+        "sensor": ("python-lint", "BLE001", "src/notes/store.py", "",
+                   "\n\ndef as_number(text: str) -> int:\n    try:\n        return int(text)\n"
+                   "    except Exception:\n        return 0\n"),
         "ticket": {
             "scope": ("src/**", "tests/**"),
             "check": "uv run pytest -q tests/test_trim.py",
@@ -407,6 +416,9 @@ class TrimTest(unittest.TestCase):
             ("types", "tsc"): ("src/notes.ts", "", '\nexport const count: number = "three";\n'),
             ("tests", "pnpm"): ("src/notes.ts", "title, done: false };", "title, done: true };"),
         },
+        "sensor": ("typescript-lint", "no-empty", "src/notes.ts", "",
+                   "\nexport function parsed(text: string): unknown {\n  try {\n    return JSON.parse(text);\n"
+                   "  } catch {}\n  return undefined;\n}\n"),
         "ticket": {
             "scope": ("src/**", "test/**"),
             "check": "node --test test/trim.test.ts",
@@ -434,6 +446,8 @@ test("a title of only spaces is refused", () => {
                                        "\npub fn none(notes: &Notes) -> bool {\n    notes.all().len() == 0\n}\n"),
             ("tests", "cargo"): ("crates/notes/src/lib.rs", "            done: false,\n", "            done: true,\n"),
         },
+        "sensor": ("rust-lint", "unwrap()", "crates/notes/src/lib.rs", "#[cfg(test)]\n",
+                   "pub fn as_number(text: &str) -> u32 {\n    text.parse().unwrap()\n}\n\n#[cfg(test)]\n"),
         "ticket": {
             "scope": ("crates/**",),
             "check": "cargo test --locked -p notes --test trim",
@@ -463,6 +477,8 @@ fn a_title_of_only_spaces_is_refused() {
             ("lint", "golangci-lint"): ("internal/notes/store.go", "", "\nfunc two() int { return 2 }\n"),
             ("tests", "go"): ("internal/notes/store.go", "Title: title}", "Title: title, Done: true}"),
         },
+        "sensor": ("go-lint", "forcetypeassert", "internal/notes/store.go", "",
+                   "\n// Text is the value as a string.\nfunc Text(v any) string {\n\treturn v.(string)\n}\n"),
         "ticket": {
             "scope": ("internal/**",),
             "check": "go test -run TestTitleSpacesAreDropped -v ./internal/notes | grep '^--- PASS'",
@@ -917,6 +933,18 @@ class Projects(RailTest):
             self.assertNotEqual(code, 127, f"{name} {part['part']}: the command could not run:\n{output}")
         code, output = run_all()
         self.assertEqual(code, 0, output)  # every mistake is gone again
+
+        # The profile's sensor: a line every part of verify passes, which `rail sensors` reports before any ship.
+        sensor, said, *mistake = spec["sensor"]
+        if have(sensors_tool(name)):
+            self.assertEqual(p.rail("sensors", "1")["steps"][-1].get("result", "pass"), "pass")
+            edit(work, *mistake)
+            code, output = run_all()
+            self.assertEqual(code, 0, f"verify fails the line planted for the sensor:\n{output}")
+            found = p.rail("sensors", "1", expect=3)
+            self.assertIn(f"Sensor {sensor}", found["action"]["brief"])
+            self.assertIn(said, found["action"]["brief"])
+            subprocess.run("git checkout --quiet -- . && git clean --quiet -fd", shell=True, cwd=work, check=True)
 
         # The ticket: its test alone fails a project's verify, through Rail; with the fix it is reviewed and merged.
         edit(work, change["test"][0], "", change["test"][1])
