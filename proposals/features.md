@@ -585,74 +585,247 @@ set up to run through Rail. The owner allowed model runs for the sensors on 2026
 - That ten failures of each sensor read by hand would find at least eight real: the failures were read while
   the rules were tuned, and no count was kept for `complexity` or the language sensors.
 
-#### Further sensors for each language
+#### What the built-in sensors leave open
 
-Size: L.
+Size: S each.
 
-**What it does.** Adds, to the one linter sensor each language has (`rail docs sensors`), the kinds it does
-not cover: dependencies nothing uses, boundaries between areas, and the rules that need types. A sensor that
-checks what a tool can check keeps the next agent's change honest where annotations alone did not (a blocking
-type checker raised correct outcomes from 1 to 11 of 12 seeded bugs in one study; type hints with no checker
-made no difference in 766 runs in another; reported).
+**What it does.** Each language now has its stricter lint, its type options, dead code and Semgrep as sensors
+with Rail's settings, and a fix step (`rail docs sensors`, `rail docs languages`). These are the holes that
+work found and left, each small and each its own change.
 
 **How.**
 
-- Each is a `[[sensors]]` entry of the language's profile (`engine/profiles/LANG/profile.toml`), with its
-  settings in `engine/sensors/` and its tool in `engine/tools.toml`, so a project gets it with no line in its
-  config and Rail installs the tool.
-- What is built, and what is left:
-
-| | Built | Left |
+| Language | Left open | What closing it takes |
 |---|---|---|
-| Python | Ruff F401, F841, S110, BLE001, E722 | deptry DEP001-DEP004; import-linter |
-| TypeScript | oxlint: unused variables, empty blocks, `@ts-ignore` | knip (files, exports, dependencies); oxlint's type-aware rules (floating promises); dependency-cruiser |
-| Rust | Clippy: `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `dbg_macro` outside tests | cargo-shear; `let_underscore_must_use`, `map_err_ignore`; cargo-deny bans |
-| Go | golangci-lint: unused, unparam, errcheck, forcetypeassert | deadcode; `go mod tidy -diff`; errcheck with check-blank; nolintlint with require-explanation; depguard or go-arch-lint |
+| Go | An old `//nolint:X` above a declaration hides X's findings on new lines inside it: golangci-lint has no switch that ignores the comment | Run the linter on a copy of the tree with the comments taken out |
+| Go | The fix step applies nothing when a touched folder's only Go files are behind a build tag | Give golangci-lint the build tags of the files |
+| Rust | An attribute hides `dead_code` (forcing it makes a binary's `main` read as dead under the test harness); an unused `pub` item is seen by nobody | Build the non-test targets apart and force the lint there |
+| Rust | The `cargo` group's findings have no line and are dropped | Report them on the manifest's line of the dependency |
+| Python | `python-types` reads added lines only, so a caller that a changed signature breaks is seen by `verify`'s errors alone | `compare = "base"` for the sensor, once its run on a base with no environment is settled |
+| Python | No Poetry or pip project goes through a gate test | A gate test for each, on a machine with Poetry |
+| TypeScript | Not run: Yarn PnP, the workspaces of npm, Yarn and Bun, a `tsconfig.json` made only of `references` | A fixture for each |
+| TypeScript | `verbatimModuleSyntax` reports every import in a package with no `"type": "module"` | Leave the option out where the package is CommonJS |
+| All | Semgrep's rules ran over past commits once; no rule was taken out by hand | Read the failures of each rule that fails often, and leave out the ones that are taste |
 
-- The boundary sensor runs its tool on the rules the project keeps in that tool's own config (import-linter
-  contracts, dependency-cruiser rules, a depguard list). Rail holds no map of which area may use which, and a
-  project with no such config gets no boundary sensor.
-- Types are a part of each language's `verify` already (basedpyright, tsc, the compilers), so no sensor
-  repeats them.
-- Tool facts checked on primary sources 2026-11-24 and 2026-11-25 (reported): Ruff has no baseline mode;
-  oxlint has an undocumented bulk-suppression file; Clippy reads `clippy.toml` from `CLIPPY_CONF_DIR` first
-  and calls the file unstable; Clippy thresholds can't be set in `Cargo.toml`. Rail needs no baseline mode,
-  because it keeps only violations on added lines.
-- Trend values, not sensors, for the measures in the thresholds table of **Trend numbers**.
-- Candidate rule sets, checked 2026-11-25 on their repositories. Each enters a profile only through the
-  past-commit test, rule by rule, with the same bar as any sensor:
+- Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
+  tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
+- Candidate rule sets, checked 2026-11-25 on their repositories and not built. Each would enter a profile only
+  through the past-commit test, rule by rule:
 
 | Rule set | What it is | Use in Rail |
 |---|---|---|
-| `scb-check` (gabeorlanski/scb-check, Apache-2.0) | SlopCodeBench's own checker as a CLI: `uvx scb-check check PATH --report` gives JSON with verbosity and erosion; exit 0 clean, 1 findings, 2 usage error. Its ast-grep "slop rules" and structural rules (trivial wrappers, short functions used once) are Python-only; for Rust, JavaScript and TypeScript it still reports clones and erosion. No Go | **Trend:** computes erosion as SlopCodeBench defines it for Python, JavaScript, TypeScript and Rust, and verbosity for Python only (verbosity counts its slop-rule hits; inferred from the rules being Python-only), instead of Rail recomputing them from lizard; Go keeps lizard. **Python sensor candidate:** its slop and structural rules on added lines. Its suppression marker, `# scbc ignore[`, joins the Python markers if adopted |
-| `@cloudflare/oxlint-config` (Apache-2.0) | Cloudflare's shared oxlint preset, built on `@nkzw/oxlint-config`, with rules for type safety, promise handling and type-only imports. Its type-aware mode uses `tsrs`, published as a beta. The author of `dmmulroy/anti-slop` (MIT, a vendored oxlint plugin of about 20 rules: chained type assertions, `unknown` leaking through contracts, module mocking) says to prefer this preset, which adopted most of his rules | **TypeScript sensor candidate:** rules taken from it one by one. Its `no-explicit-any` and `no-non-null-assertion` are measured and left out (**Whether the sensors lower erosion**) |
-| `@factory/eslint-plugin` (Factory) | Factory's internal lint rules, made generic: file layout (enums in `enums.ts`), naming, tests beside each file, structured logging. Its README says not to import it but to take the ideas, and that it won't be maintained; GitHub lists it as Apache-2.0 and the README says MIT | **Ideas only.** Its rules are one team's conventions, not kinds of bad code |
+| `scb-check` (gabeorlanski/scb-check, Apache-2.0) | SlopCodeBench's own checker as a CLI: `uvx scb-check check PATH --report` gives JSON with verbosity and erosion; exit 0 clean, 1 findings, 2 usage error. Its ast-grep "slop rules" and structural rules (trivial wrappers, short functions used once) are Python-only; for Rust, JavaScript and TypeScript it still reports clones and erosion. No Go | **Trend:** computes erosion as SlopCodeBench defines it for Python, JavaScript, TypeScript and Rust, and verbosity for Python only, instead of Rail recomputing them from lizard; Go keeps lizard. **Python sensor candidate:** its slop and structural rules on added lines. Its suppression marker, `# scbc ignore[`, joins the Python markers if adopted |
+| `@cloudflare/oxlint-config` (Apache-2.0) | Cloudflare's shared oxlint preset, built on `@nkzw/oxlint-config`, with rules for type safety, promise handling and type-only imports | **TypeScript sensor candidate:** rules taken from it one by one, where Rail's set lacks them |
 
-- Left out: a model-judged fork of anti-slop (K-Mistele/anti-slop, MIT; "middle man", "feature envy", an
-  `integrity` script): a model call per rule per ship costs more than Rail's one review, and the reviewer
-  already looks for "a check weakened, skipped or deleted so that it passes". Semgrep's rules (their licence
-  bars use in products and SaaS), CodeScene (paid), in-crate layering tools for Rust (young), per-language
-  prose pages (models know the idioms; each sensor's `fix` line carries the advice). Newer models have
-  regressed on some patterns, such as Python's `%` formatting in place of f-strings (reported): a lint rule
-  catches that, and a prompt can't keep up with each model.
-- One pull request for each language. Files: the profile, `engine/sensors/`, `engine/tools.toml`,
-  `engine/docs/sensors.md`, `CHANGELOG.md`.
+**Kept when.** Gate cases, no model, for each: the planted case fails where it passed before, and the same
+change without it passes. Past commits, no model (`tests/past_commits.py`), for a rule that is taken out or
+put in.
 
-**Kept when.** Gate cases, no model, for each sensor: a planted violation fails; a clean change passes; a
-violation in a test file fails nothing; and for a boundary sensor, a new directory with a new rule passes.
-Past commits, no model (`tests/past_commits.py`): on the last 200 commits of the two projects of its language,
-a rule stays when it fails at most 5% of commits, the failures read by hand are real instances of its kind,
-and the sensor runs in under a third of `timeout_secs` (900).
-
-**Waits for.** Nothing for the gate cases and the past commits.
+**Waits for.** Nothing.
 
 **Assumed, not verified.**
-- That `scb-check` reports each finding with a path and a line, so its rules can be kept to added lines like
-  any sensor (its README shows the JSON totals and source context, not a line format).
-- That `tsrs`, the beta type-aware backend `@cloudflare/oxlint-config` uses, is stable enough for a default;
-  oxlint's type-aware mode is young.
-- The names and values of the rules that are left: read on the tools' docs or source by a research agent, not
-  run.
+- That `scb-check` reports each finding with a path and a line.
+- That golangci-lint on a copy with `//nolint` comments removed reports the same lines as on the tree.
+
+#### A write outside the ticket's scope is refused when it is made
+
+Size: S.
+
+**What it does.** `scope` is a ship step, so a worker learns at the end that a file it worked on was not its
+to change. A hook refuses the write when it is made, and says which paths are in scope.
+
+**How.**
+
+- A PreToolUse hook on the edit tools, in the settings `rail init` merges: it reads the ticket of the worktree
+  the write is in and denies a path outside its `scope_paths`, with the reason and the paths that are in
+  scope.
+- A Bash command that writes a file is not seen, so the ship step stays as it is.
+- Files that change: `engine/rail/hook.py`, `seed/settings.json`, `engine/docs/guards.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model: a write inside the scope passes, one outside is denied with the scope's
+paths in the reason, and a write in a checkout with no ticket is left alone. The denial's wording is read by a
+model and is marked as not tested until a model run shows the worker then writes elsewhere.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** That a denial with a reason makes a headless worker write elsewhere and go on: a
+proposal's author reported it for Claude Code 2.1.332; it was not run in Rail.
+
+#### One ship gives every fact it can
+
+Size: M.
+
+**What it does.** The ship stops at its first failing step. A change with a lint error, a failing test and a
+missing check costs three ships and three attempts. The steps that do not depend on each other all run, and
+the brief holds every failure.
+
+**How.**
+
+- `verify`'s parts stop being joined with `&&`: each is run and reported under its own name. The sensors run
+  whether `verify` passed or not.
+- What does depend stays in order: nothing runs after a failed `setup`, and the triage and the review still
+  wait for a clean ship.
+- The retry budget counts ships, so one ship with three failures is one attempt where it was three. The
+  signatures that tell "the same failure again" apart (`rail docs retries`) are made to hold for a set of
+  failures.
+- Files that change: `engine/rail/steps.py`, `engine/rail/layout.py`, `engine/rail/retries.py`,
+  `engine/docs/loop.md`, `engine/docs/retries.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model: a change with three independent failures gets all three in one brief
+and one attempt; a failed `setup` still stops the ship; the same set of failures twice in a row is "the same
+failure again", and a set that lost one failure is not.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** That a worker mends several failures from one brief as well as one at a time: no
+model run.
+
+#### The tests that ran are counted
+
+Size: M.
+
+**What it does.** "The tests passed" is true of a run that collected none. A changed test config, a wrong
+path or a typo in a marker can skip most of a suite with exit 0. The engine reads how many tests passed,
+failed and were skipped.
+
+**How.**
+
+- The test part of each profile's `verify` writes a result file, and a reader for each shape counts: JUnit
+  XML from pytest and vitest, the events of `go test -json`, the `test result:` lines of `cargo test`.
+- No test at all is a failure. A count lower than the base's, where the change deletes no test, raises a
+  triage question.
+- Files that change: the four profiles, `engine/rail/steps.py`, `engine/rail/triage.py`,
+  `engine/docs/languages.md`, `engine/docs/triage.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases with the real tools, for each language: a suite that collects nothing fails, a
+change that makes half the suite skip raises the question, and a change that deletes a test with its code
+raises nothing.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** The result files' shapes were read in the tools' docs, not run in Rail.
+
+#### A new test is run against the old code
+
+Size: M.
+
+**What it does.** A test that passes on the code as it was before the change does not show the change. Rail
+runs old tests against new code already (`old-test`, `rail docs triage`); this is the other direction.
+
+**How.**
+
+- At ship the engine checks out the base's version of the files that are not tests, runs the test files the
+  change adds or edits, and records for each whether it failed.
+- A ticket whose new tests all pass on the old code gets that as a fact in the reviewer's brief. It is no
+  failure by itself, since a ticket that only moves code adds tests that pass on both: the triage question
+  `tests-prove` asks a fresh run whether the ticket changes behaviour, and the answer that it does returns the
+  ticket.
+- Files that change: `engine/rail/steps.py`, `engine/rail/triage.py`, `engine/docs/triage.md`,
+  `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model: a new test that fails on the base raises nothing; a ticket whose every
+new test passes on the base raises the question once; a ticket with no test file raises nothing. The
+question's wording is marked as not tested until a model run answers it right on both kinds of ticket.
+
+**Waits for.** Nothing for the fact; the owner restarting the model tests for the wording.
+
+**Assumed, not verified.** That one more run of the changed test files costs little: not measured.
+
+#### A test runs each added line
+
+Size: M.
+
+**What it does.** Lists the lines a change adds that no test ran, from the coverage the test run writes. An
+uncovered added line blocks unless the ticket's `not tested: X, because Y` line names it (`rail docs
+tickets`). No share of covered lines is a setting: the fact is about the lines of this change.
+
+**How.**
+
+- The test part of `verify` also writes coverage (lcov; Go's coverprofile), and a reader keeps the added
+  lines that did not run.
+- The reader handles what a proposal's runs found: Go's profile counts blocks, so a blank or comment line is
+  in a block's range and a line with one run block counts as run; a coverage file whose paths start from
+  another folder matches nothing and would look like full coverage, so no match at all is an error; an
+  untracked file is in no diff.
+- Files that change: the four profiles, a reader in `engine/sensors/`, `engine/docs/sensors.md`,
+  `CHANGELOG.md`.
+
+**Kept when.** Gate cases with the real tools, for each language: an added line no test runs fails and is
+named; the same line with a test passes; a `not tested:` line that names it passes; a coverage file with
+foreign paths is "could not run". Past commits, for how often a change people merged leaves an added line
+unrun.
+
+**Waits for.** Nothing. **Mutation score on changed lines**, below, is the stronger fact and costs more time.
+
+**Assumed, not verified.** The reader of 60 lines that agreed with `diff-cover` on every case is a
+proposal's, not Rail's.
+
+#### A new dependency is looked up
+
+Size: M.
+
+**What it does.** A model sometimes names a package that does not exist, and a name that does not exist can
+be registered by someone who waited for it. When a change adds a dependency to a manifest, the engine looks
+it up before anything installs it.
+
+**How.**
+
+- The engine asks the public registry record (deps.dev) whether the package exists, when its first version
+  and the pinned version were published, and what its licence is. A package that does not exist blocks. A
+  version younger than the cooldown blocks. A new dependency is already the kind `licence`, so a person
+  merges it; the facts go on the pull request.
+- `rail init` writes the package manager's own cooldown where it has one: npm `min-release-age`, pnpm
+  `minimumReleaseAge`, Yarn `npmMinimalAgeGate`, Bun `install.minimumReleaseAge`, uv `exclude-newer`, pip
+  `--uploaded-prior-to`, Cargo `registry.global-min-publish-age`. Go has none.
+- Files that change: `engine/rail/steps.py`, a module for the lookup, `engine/rail/init.py`,
+  `engine/docs/kinds.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model, with a stand-in for the registry: a name that does not exist blocks; a
+version published yesterday blocks; a package ten years old passes and its facts are on the pull request; a
+machine that cannot reach the registry is "could not run", not a pass.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** The managers' cooldown settings were read, not run. One HTTP call for each new
+dependency goes to a host the machine must reach.
+
+#### The tools Rail installs are checked against a hash
+
+Size: S.
+
+**What it does.** A tool Rail installs from a release archive is checked against the sha256 its list holds
+(`rail docs languages`). A tool installed with `uv tool install NAME==VERSION` or `npm install -g
+NAME@VERSION` is not: the version of the tool is pinned, the versions of what it depends on are whatever the
+registry serves that day, and no hash of Rail's is compared. `go install` checks Go's checksum database, and
+a repository fetched at a commit is named by its content.
+
+**How.**
+
+- For each tool of kind `uv`: a requirements file with hashes beside the list, made by `uv pip compile
+  --generate-hashes`, and the install reads it. For each of kind `npm`: a lockfile Rail holds, and `npm ci`.
+- A ticket that moves a pin regenerates the file, and a test checks that each tool of the list has one.
+- Files that change: `engine/tools.toml`, `engine/rail/toolbox.py`, `tests/test_toolbox.py`,
+  `engine/docs/languages.md`, `CHANGELOG.md`.
+
+**Kept when.** A test on a machine with the network: each tool installs from its locked file and prints its
+version; a file whose hash was changed by hand installs nothing.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** That `uv tool install` takes a requirements file with hashes for the tool's own
+environment.
+
+#### A run on macOS
+
+Size: S.
+
+**What it does.** Nothing of Rail's tools was run on macOS: the list has release files for it, with checksums
+read from each release's own file, and the language tests ran on Linux x86-64 only. One run of `python3
+tests/run.py --languages` on a Mac, with what it finds mended.
+
+**Kept when.** The run passes on macOS on ARM, or each failure has a line here.
+
+**Waits for.** A Mac.
 
 #### Mutation score on changed lines
 
@@ -1026,7 +1199,8 @@ ownership sentence added to the brief, on the same worker models. Work: SlopCode
 with `scb-check`), one multi-ticket project per other language graded with lizard and jscpd, and a project's
 own merged tickets once replay exists (a replay arm can't add engine code, so arms B to E run as replay arms
 only once their parts are in the project's engine behind a config key). Arms A and B are those of **Whether
-the sensors lower erosion**, and arm C is B plus **Further sensors for each language**. Measured per arm: erosion and
+the sensors lower erosion**, and arm C is B plus each language's lint, types, dead code and Semgrep (`rail docs
+sensors`). Measured per arm: erosion and
 verbosity growth, strict solve rate, review rounds, person waits by cause, waits whose failing step is
 `sensors`, review cost, and worker cost (once `rail work` records it). A part is kept when, against the arm
 before it: erosion growth is lower by a third or more; the solve rate is not lower by more than 10 points;
@@ -1034,7 +1208,7 @@ person waits are not higher; and no ticket waits for a person because of `sensor
 kept on the same rule, and when it adds no more scope amends or split offers than arm D.
 
 **Waits for.** The sensors, which are built and report the numbers this wording has to move (`rail docs
-sensors`); **Further sensors for each language** (arm C); the owner restarting the paused model
+sensors`); the owner restarting the paused model
 tests; and **`rail replay`** for replay arms (set aside by the owner). The arm E
 part reads what the sweep gathers from merged tickets, which is built (`rail docs sweep`).
 
@@ -2478,6 +2652,10 @@ Stated here once, as facts the features rest on.
   held back until the wording is frozen (2026-11-27).
 - A check that produces a fact is built before wording that asks a model for the same behaviour. The wording
   is added only when a model test shows it moves the number that check reports (2026-11-27).
+- Rail's sensors hold new lines to strict settings of Rail's own, and old code is adopted by hand: nothing is
+  built that adopts it. A project switches a sensor off or replaces its entry; there is no switch for one
+  rule, no effect between "blocks" and "off", and no count for each rule in `rail stats`. What is not built in
+  is a page of entries a project copies (`proposals/tools-to-add.md`), not a feature (2026-11-28).
 
 ## Dropped
 

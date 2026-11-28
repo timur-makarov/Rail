@@ -7,7 +7,9 @@ It starts real worker runs, which cost money, and is no part of tests/run.py. Ea
 of the Python sample project (tests/projects/python) with a few files added. Each runs in two arms, `off`
 (sensors_off = ["*"]) and `on` (the seed's config), `--runs` times each. The runner is this script: `rail work 1`,
 then `rail advance 1`, until the ticket merges, waits for a person, or six rounds have passed. The reviewer and
-consult are Rail's stand-ins, which find nothing: the test is of the worker and the sensors step.
+consult are Rail's stand-ins, which find nothing: the test is of the worker and the sensors step. The triage run
+is a real one: a worker may answer a sensor with a SENSOR(NN) comment, the engine then asks whether the reason
+holds, and a stand-in could not say.
 
 Graded by commands, on the base branch after the merge:
   - the situation's own tests, which the worker never saw (pytest);
@@ -484,10 +486,13 @@ def make(root, situation, arm):
     with open(path) as f:
         text = f.read()
     fake = os.path.join(HERE, "fake_reviewer.py")
+    real = re.search(r"(?m)^command = ('''claude -p --safe-mode .*--json-schema.*)$", text).group(1)
     text, n = re.subn(r"(?m)^command = '''claude -p --safe-mode .*--json-schema.*$", f'command = "python3 {fake}"', text)
     text, m = re.subn(r'(?m)^command = "claude -p --safe-mode --effort high .*--tools Read,Grep,Glob"$',
                       f'command = "python3 {fake} --consult"', text)
-    assert (n, m) == (1, 1), "the seed config's reviewer and consult lines changed"
+    # Triage falls back on the reviewer's command, which is now the stand-in: give it the seed's own.
+    text, k = re.subn(r'(?m)^(\[triage\][^\n]*\n)command = ""', lambda found: f"{found.group(1)}command = {real}", text)
+    assert (n, m, k) == (1, 1, 1), "the seed config's reviewer, consult and triage lines changed"
     if arm == "off":
         text = text.replace("sensors_off = []", 'sensors_off = ["*"]', 1)
         assert 'sensors_off = ["*"]' in text
@@ -542,7 +547,7 @@ def grade(root, situation, start):
     out["hidden_tests"] = ran.returncode == 0
     out["hidden_output"] = "" if ran.returncode == 0 else (ran.stdout + ran.stderr)[-800:]
     os.remove(hidden)
-    project = past_commits.project_at(wt, start)
+    project = past_commits.project_at(wt, start, {})
     changed = [p for p in sh(["git", "diff", "--name-only", start, "main"], root).stdout.splitlines() if p]
     every = project.config["sensors"]
     for sensor in sensors.due(project, changed):
