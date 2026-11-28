@@ -188,7 +188,7 @@ class Reach(ShopTest):
         p.queue_reviews(clean())
         self.assertEqual(ran(p.rail("advance", nn), "verify"), ["lib-python", "api"])
         called = self.calls()  # the lockfile changed, so each member's audit runs
-        for line in ("uv lib: export --locked --no-emit-project --format requirements-txt",
+        for line in ("uv lib: export --locked --no-emit-workspace --format requirements-txt",
                      "pip-audit lib: --disable-pip --no-deps -r /dev/stdin", "pip-audit api: --disable-pip --no-deps -r /dev/stdin"):
             self.assertIn(line, called)
         self.assertEqual([line for line in called if line.startswith("pnpm")], [])
@@ -396,7 +396,7 @@ class Uncovered(ShopTest):
                          " --extend-exclude .rail --extend-exclude .claude . && uv run ruff check --extend-exclude .rail"
                          " --extend-exclude .claude . && env -u GITHUB_ACTIONS uv run basedpyright --level error"
                          " && uv run pytest -q && { git diff"
-                         " --quiet \"$RAIL_BASE\"...HEAD -- ':(top)uv.lock' || uv export --locked --no-emit-project --format"
+                         " --quiet \"$RAIL_BASE\"...HEAD -- ':(top)uv.lock' || uv export --locked --no-emit-workspace --format"
                          " requirements-txt | pip-audit --disable-pip --no-deps -r /dev/stdin; }")
         self.assertEqual(found["project web"]["detail"], "typescript, pnpm, a member of the workspace at the root, changed"
                          " by its [[projects]] entry; paths web/**; uses api, lib-typescript; setup: pnpm install"
