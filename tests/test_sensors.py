@@ -277,6 +277,20 @@ class Sensors(RailTest):
         self.assertIn("the tool crashed, or its command or config is wrong", later)
         self.assertNotIn("install it here", later)
 
+    def test_the_exit_code_of_violations_with_no_line_that_names_a_file_is_not_read_as_clean(self):
+        # Many tools exit 1 for a setting they do not know, as they do for findings.
+        silent = SENSOR.replace("command = 'python3 \"$RAIL_SENSORS/find.py\"'",
+                                "command = 'echo \"error: unknown option --strict\"; exit 1'")
+        p = self.claimed(self.project(sensor=silent))
+        p.write("src/calc.py", FIXED, base=p.worktree("1"))
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(step(failed, "sensors"), {
+            "step": "sensors", "status": "could_not_run", "result": "fail",
+            "detail": "words: exit 1 and no line of the form path:line: message"})
+        brief = failed["action"]["brief"]
+        self.assertIn("error: unknown option --strict", brief)
+        self.assertIn("printed no line of the form path:line: message", brief)
+
     def test_a_sensor_whose_tool_is_missing_could_not_run_and_doctor_says_so_first(self):
         missing = SENSOR.replace("command = 'python3 \"$RAIL_SENSORS/find.py\"'", "command = 'no-such-linter --all src'")
         p = self.claimed(self.project(sensor=missing))

@@ -38,6 +38,13 @@ HELP = ("Nothing was checked: the sensor's command ended with an exit code it de
         " nor as violations (violations_exit), so the tool crashed, or its command or config is wrong. If your change"
         " broke what the tool reads, fix that. Otherwise the sensor is the project's to repair: [[sensors]] in"
         " .rail/config.toml and the files under .rail/sensors/ are a person's to change, so open a ticket for it.")
+# Not tested with a model run.
+UNREAD = ("Nothing was checked: the sensor's command ended with the exit code it declares for violations and printed"
+          " no line of the form path:line: message, so the tool failed in a way it reports with that same code (a"
+          " setting it does not know, a file it could not read), or it prints its findings in another form. If your"
+          " change broke what the tool reads, fix that. Otherwise the sensor is the project's to repair: [[sensors]]"
+          " in .rail/config.toml and the files under .rail/sensors/ are a person's to change, so open a ticket for"
+          " it.")
 
 
 def added_lines(project, ref, cwd):
@@ -139,6 +146,8 @@ def at_base(project, sensor, ref, cwd, env):
             found = []
         elif code in (sensor.get("violations_exit") or [1]):
             found = [(p, message) for p, _, _, message in _located(sensor, output, path)]
+            if not found:
+                return None, ms  # as in check: the exit code of violations with nothing readable is a tool that failed
         else:
             return None, ms
     project.cache_write("sensor-base", key.hexdigest()[:32], json.dumps(found))
@@ -257,6 +266,11 @@ def check(project, nn, ref, cwd, changed, loose=False):
                     added.update(untracked(project, cwd))
             held = []
             found = _located(sensor, output, cwd)
+            if not found:
+                # The exit code of violations and not one line that names a file: many tools exit 1 for a bad
+                # setting or a crash too, and that must not read as clean.
+                return {"passed": False, "detail": f"{sensor['id']}: exit {code} and no line of the form path:line: message",
+                        "ms": ms_all, "status": "could_not_run", "output": f"{shown}\n\n{UNREAD}"}
             if sensor.get("compare") == "base":
                 base, ms = at_base(project, sensor, ref, cwd, env_all)
                 ms_all += ms

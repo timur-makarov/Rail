@@ -145,7 +145,7 @@ after them read the base once. With `compare = "tool"` the tool made the compari
 `$RAIL_BASE` does, and every finding it prints counts. A file that is renamed has its old findings counted as
 new. A `SENSOR(NN)` comment answers a finding of such a sensor as it answers any other.
 
-**Exit codes.** An exit in `ok_exit` passes. An exit in `violations_exit` has its output read. Any other exit
+**Exit codes.** An exit in `ok_exit` passes. An exit in `violations_exit` has its output read; when no line of it has the form `path:line: message`, nothing was checked and the step could not run, since many tools exit 1 for a setting they do not know as they do for findings. Any other exit
 is `could_not_run`: nothing was checked, and it counts as an attempt. The brief then tells two cases apart.
 For exit 127 or 126 the tool is missing, and the brief says to install it. For any other exit the tool
 crashed, or its command or config is wrong, and the brief says so: a change that broke what the tool reads is
