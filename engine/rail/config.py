@@ -43,7 +43,7 @@ DEFAULTS = {
     "worker": {"ladder": ["claude-sonnet-5-5:medium", "claude-sonnet-5-5:high", "claude-opus-5-5:medium"],
                "person_ladder": ["claude-opus-5-5:medium", "claude-opus-5-5:high"],
                "contract": "claude-opus-5-5:high", "command": WORKER_COMMAND, "timeout_minutes": 90,
-               "ticket_usd": 40.0, "daily_usd": 0.0},
+               "mend_rounds": 2, "ticket_usd": 40.0, "daily_usd": 0.0},
     "sweep": {"after": 20, "every": 20},
     "stats": {"held_days": 14},
     "map": {"depth": 1, "ignore": []},

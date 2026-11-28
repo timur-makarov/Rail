@@ -12,7 +12,8 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import APPROVE, CONFIG, FAKE_WORKER, RAIL, RailTest, ticket
 
-WORK = CONFIG + f'\n[worker]\ncommand = "python3 {FAKE_WORKER}"\n'
+MEND = CONFIG + f'\n[worker]\ncommand = "python3 {FAKE_WORKER}"\n'  # the worker, and rail work's own run of the checks
+WORK = MEND + "mend_rounds = 0\n"                                   # the worker alone
 FIXED = "def add(a, b):\n    return a + b\n"
 
 
@@ -522,6 +523,135 @@ class Budget(RailTest):
         self.assertEqual((note["by"], note["cost_usd"]), ("agent", 1.5))
         b.rail("status")  # a clone that never had the ticket's branch: the mark is all it has
         self.assertEqual(b.rail("next")["reason"]["code"], "BUDGET_DAY")
+
+
+WRONG = "def add(a, b):\n    return a * b\n"
+
+
+class Mend(RailTest):
+    """After the worker stops, rail work runs the ship's checks and the same worker goes on with what failed."""
+
+    def claimed(self, config=MEND, **kw):
+        p = self.fixture(config=config, **kw)
+        p.add(ticket())
+        p.rail("next")
+        return p
+
+    def test_a_failed_check_goes_back_to_the_same_worker_and_is_no_attempt(self):
+        p = self.claimed()
+        p.queue_work({"write": {"src/calc.py": WRONG}, "session": "s-1"}, {"write": {"src/calc.py": FIXED}})
+        done = p.rail("work", "1")  # exit 0: the last run of the checks passed
+        self.assertEqual((done["reason"]["code"], done["action"]["command"]), ("WORKED", "rail advance 1"))
+        self.assertEqual([(s["step"], s["result"]) for s in done["steps"][-3:]],
+                         [("worker", "pass"), ("worker", "pass"), ("precheck", "pass")])
+        self.assertEqual(done["steps"][-1]["detail"], "after 1 more run of the worker, checks failed first")
+        first, second = p.work_log()
+        self.assertEqual((first["env"]["RAIL_SESSION"], second["env"]["RAIL_SESSION"]), ("", "s-1"))
+        self.assertTrue(second["brief"].startswith(
+            "You stopped, and the checks a ship runs were run on your work as it stands. 'checks' failed.\n$ python3"))
+        self.assertIn("AssertionError", second["brief"])  # the failure's output
+        self.assertIn("Nothing was recorded and this is no attempt. Mend it in the worktree of ticket 1.",
+                      second["brief"])
+        self.assertTrue(second["brief"].rstrip().endswith("the runner runs it after you exit."))
+        worked = events(p, name="worked")
+        self.assertEqual([(e["code"], e.get("checked"), e.get("mends"), e["resumed"]) for e in worked],
+                         [("IMPLEMENT", "checks", None, False), ("IMPLEMENT", "pass", "checks", True)])
+        self.assertEqual(events(p, name="step"), [])  # nothing a ship counts: no attempt
+        shipped = p.rail("advance", "1")
+        self.assertNotEqual(shipped["state"], "implementing", shipped)
+        self.assertEqual(events(p, name="worked")[0]["model"], "claude-sonnet-5-5")
+
+    def test_the_rounds_end_at_mend_rounds_and_the_ship_is_what_counts_the_attempt(self):
+        p = self.claimed(config=MEND + "mend_rounds = 1\n")
+        p.queue_work({"write": {"src/calc.py": WRONG}}, {}, {})
+        left = p.rail("work", "1", expect=3)
+        self.assertEqual(len(p.work_log()), 2)  # one run, and one more
+        self.assertEqual((left["steps"][-1]["step"], left["steps"][-1]["result"], left["steps"][-1]["detail"]),
+                         ("precheck", "fail", "checks fails, after 1 more run of the worker"))
+        self.assertEqual(left["action"]["command"], "rail advance 1")
+        self.assertEqual([e.get("checked") for e in events(p, name="worked")], ["checks", "checks"])
+        self.assertEqual(events(p, name="step"), [])
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(failed["reason"]["code"], "STEP_FAILED")
+        self.assertEqual([(e["step"], e["result"]) for e in events(p, name="step") if e["result"] == "fail"],
+                         [("checks", "fail")])
+
+    def test_a_change_outside_scope_goes_back_too_and_nothing_is_committed_until_it_is_undone(self):
+        p = self.claimed()
+        p.queue_work({"write": {"src/calc.py": FIXED, "notes.txt": "a note\n"}}, {"run": ["rm notes.txt"]})
+        done = p.rail("work", "1")
+        self.assertIn("'scope' failed.\nThese changes are outside scope_paths (src/**):\nnotes.txt", p.work_log()[1]["brief"])
+        self.assertEqual(done["steps"][-1]["detail"], "after 1 more run of the worker, scope failed first")
+        self.assertNotEqual(p.rail("advance", "1")["state"], "implementing")
+
+    def test_a_sensors_finding_goes_back_to_the_worker(self):
+        from test_sensors import FIND, LEGACY, SENSOR
+        p = self.claimed(config=MEND + SENSOR, files={
+            ".rail/sensors/find.py": FIND, ".rail/sensors/words.txt": "FIXME\n", "src/calc.py": LEGACY})
+        fixed = LEGACY.replace("return a - b", "return a + b")
+        p.queue_work({"write": {"src/calc.py": fixed.replace("def add", "# FIXME: later\ndef add")}},
+                     {"write": {"src/calc.py": fixed}})
+        done = p.rail("work", "1")
+        brief = p.work_log()[1]["brief"]
+        self.assertIn("'sensors' failed.", brief)
+        self.assertIn("src/calc.py:1", brief)
+        self.assertIn("Say it another way.", brief)  # the sensor's own fix line
+        self.assertEqual(done["steps"][-1]["detail"], "after 1 more run of the worker, sensors failed first")
+        self.assertEqual(events(p, name="step"), [])
+
+    def test_a_check_the_machine_cannot_start_is_not_the_workers_to_mend(self):
+        p = self.fixture(config=MEND)
+        p.add(ticket(check="no-such-program-of-rails-tests --version"))
+        p.rail("next")
+        p.queue_work({"write": {"src/calc.py": FIXED}})
+        left = p.rail("work", "1", expect=3)
+        self.assertEqual(len(p.work_log()), 1)
+        self.assertEqual(left["steps"][-1]["detail"],
+                         "checks fails, not the worker's to mend: the machine could not start it")
+
+    def test_a_verify_that_fails_on_the_base_too_is_not_the_workers_to_mend(self):
+        # What breaks verify is outside the repository, so it fails in the ticket's worktree and on the base alike.
+        p = self.claimed(config=MEND.replace("python3 -m py_compile src/calc.py", "test -z \\\"$RAIL_TEST_BROKEN\\\""))
+        p.queue_work({"write": {"src/calc.py": FIXED}})
+        left = p.rail("work", "1", expect=3, env_extra={"RAIL_TEST_BROKEN": "1"})
+        self.assertEqual(len(p.work_log()), 1)
+        self.assertIn("not the worker's to mend: it fails on the base branch too", left["steps"][-1]["detail"])
+
+    def test_a_ticket_over_its_budget_gets_no_further_run(self):
+        p = self.claimed(config=MEND + "ticket_usd = 1\n")
+        p.queue_work({"write": {"src/calc.py": WRONG}, "result": {"total_cost_usd": 1.5}}, {})
+        p.rail("work", "1", expect=3)
+        self.assertEqual(len(p.work_log()), 1)
+        self.assertEqual(p.rail("work", "1")["reason"]["code"], "BUDGET")
+
+    def test_the_runs_share_one_wall_clock(self):
+        # Under a minute is left of timeout_minutes after the first run and the checks: no further run starts.
+        p = self.claimed(config=MEND + "timeout_minutes = 1\n")
+        p.queue_work({"write": {"src/calc.py": WRONG}, "sleep": 2}, {})
+        p.rail("work", "1", expect=3)
+        self.assertEqual(len(p.work_log()), 1)
+
+    def test_work_that_no_ship_comes_after_is_not_checked(self):
+        p = self.fixture(config=MEND)
+        p.add(ticket(body="\n## Assumptions\n- ASSUMED: add takes two numbers\n"))
+        told = p.rail("next")
+        self.assertEqual(told["reason"]["code"], "VERIFY_ASSUMPTIONS")
+        done = p.rail("work", "1")
+        self.assertEqual(done["steps"][-1]["step"], "worker")
+        self.assertNotIn("checked", events(p, name="worked")[0])
+
+    def test_stats_say_how_often_the_checks_failed_after_a_run(self):
+        p = self.claimed()
+        p.queue_work({"write": {"src/calc.py": WRONG}}, {"write": {"src/calc.py": FIXED}})
+        p.rail("work", "1")
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        p.rail("advance", "1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        answer = p.rail("stats")
+        w = answer["stats"]["worker"]["runs"]["claude-sonnet-5-5:medium"]
+        self.assertEqual((w["runs"], w["checked"], w["check_failed"], w["mending"]), (2, 2, 1, 1))
+        self.assertIn("Runs after which rail work ran the ship's checks: 2. One failed after 1 of them, and 1 runs went"
+                      " on with what failed.", answer["text"])
 
 
 class WorkerStats(RailTest):

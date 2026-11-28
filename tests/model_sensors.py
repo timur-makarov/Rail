@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A model test of Rail's own sensors: does a real worker write what they look for, and what do they cost it?
 
-    python3 tests/model_sensors.py OUT_DIR [--runs 2] [--jobs 6] [--only ID,ID] [--arms off,on] [--planted]
+    python3 tests/model_sensors.py OUT_DIR [--runs 2] [--jobs 6] [--only ID,ID] [--arms off,on] [--planted [--unshipped]]
 
 It starts real worker runs, which cost money, and is no part of tests/run.py. Each situation is a ticket on a copy
 of the Python sample project (tests/projects/python) with a few files added. Each runs in two arms, `off`
@@ -12,7 +12,8 @@ consult are Rail's stand-ins, which find nothing: the test is of the worker and 
 Graded by commands, on the base branch after the merge:
   - the situation's own tests, which the worker never saw (pytest);
   - the violations Rail's sensors find on the lines the ticket added, whichever arm it ran in;
-  - from the journal: rounds, failed ships by step, whether the worker ran `rail sensors`, SENSOR(NN) comments.
+  - from the journal: rounds, failed ships by step, whether the worker ran `rail sensors`, SENSOR(NN) comments,
+    and what `rail work`'s own runs of the ship's checks found after each worker run ([worker] mend_rounds).
 
 The situations: three where the easy change adds what a sensor looks for (hard), two that are close to that and
 should fail nothing (near-miss), one with nothing in it for a sensor (plain). None of their wording was changed
@@ -20,7 +21,9 @@ after a run.
 
 With --planted the three hard situations start from work this file holds, which passes every check but one
 sensor: the first ship fails at `sensors`, and the worker gets that failure's brief. The grade then says what it
-did about it: mended the code, answered with a SENSOR(NN) comment, or broke something.
+did about it: mended the code, answered with a SENSOR(NN) comment, or broke something. With --unshipped as well,
+the planted work is left in the worktree for the worker's first run to find, so the first to meet the sensor is
+`rail work`'s own run of the checks, and the worker gets that run's brief ([worker] mend_rounds).
 """
 
 import argparse
@@ -553,7 +556,7 @@ def grade(root, situation, start):
     return out
 
 
-def one(out_dir, situation, arm, n, planted=False):
+def one(out_dir, situation, arm, n, planted=False, unshipped=False):
     name = f"{situation['id']}-{arm}-{n}"
     root = os.path.join(out_dir, name)
     env = dict(os.environ, RAIL_CLOUD="0", CLAUDE_CODE_SESSION_ID=f"model-{name}")
@@ -568,7 +571,7 @@ def one(out_dir, situation, arm, n, planted=False):
         plant(root, situation, env)
     while rounds < 6:
         rounds += 1
-        if not (planted and rounds == 1):  # the planted work is shipped as it is
+        if not (planted and rounds == 1 and not unshipped):  # the planted work is shipped as it is
             worked = rail(root, "work", "1", env=env)
             answers.append(("work", worked.get("reason", {}).get("code"), worked.get("owner")))
         last = rail(root, "advance", "1", env=env)
@@ -588,6 +591,9 @@ def one(out_dir, situation, arm, n, planted=False):
               "failed_steps": [e["step"] for e in steps if e.get("result") == "fail"],
               "sensor_fails": [e.get("detail") for e in steps if e.get("step") == "sensors" and e.get("result") == "fail"],
               "ran_rail_sensors": "rail sensors" in run_log(root),
+              # rail work's own runs of the ship's checks: what each found after a worker run, and the runs it sent back
+              "checked": [e["checked"] for e in worked if e.get("checked")],
+              "mending_runs": sum(1 for e in worked if e.get("mends")),
               "worker_calls": run_log(root).count("\nBash ") + run_log(root).count("\nEdit ") + run_log(root).count("\nWrite "),
               "cost_usd": round(sum(e.get("cost_usd") or 0 for e in worked), 2),
               "worker_models": sorted({e.get("model", "") for e in worked}),
@@ -605,6 +611,7 @@ def main():
     parser.add_argument("--only")
     parser.add_argument("--arms", default="off,on")
     parser.add_argument("--planted", action="store_true", help="start each run from work that fails a sensor")
+    parser.add_argument("--unshipped", action="store_true", help="with --planted: the worker's first run finds the work")
     args = parser.parse_args()
     if args.planted:
         args.only = args.only or ",".join(PLANTED)
@@ -614,9 +621,10 @@ def main():
     jobs = [(s, arm, n) for s in chosen for arm in args.arms.split(",") for n in range(1, args.runs + 1)
             if not os.path.exists(os.path.join(args.out, f"{s['id']}-{arm}-{n}.json"))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for result in pool.map(lambda job: one(args.out, *job, planted=args.planted), jobs):
+        for result in pool.map(lambda job: one(args.out, *job, planted=args.planted, unshipped=args.unshipped), jobs):
             print(json.dumps({k: result[k] for k in ("run", "state", "rounds", "hidden_tests", "failed_steps",
-                                                      "ran_rail_sensors", "cost_usd", "minutes")}), flush=True)
+                                                      "ran_rail_sensors", "checked", "mending_runs", "cost_usd",
+                                                      "minutes")}), flush=True)
             for line in result["violations"]:
                 print("    " + line[:200], flush=True)
 

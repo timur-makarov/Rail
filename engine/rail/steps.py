@@ -350,11 +350,12 @@ def _stop(run, step):
     return None
 
 
-def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, offer=False, again=False):
+def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, offer=False, again=False, drive=True):
     """The checks ship and CI share, in order, stopping at the first failure.
 
     Returns the tier the change needs (it may rise), or None when a check failed or, with `offer`, when an AUTO change
-    over [size] cap is offered a split (a split_offered event, and no failure).
+    over [size] cap is offered a split (a split_offered event, and no failure). Without `drive` the product is not
+    started: the checks end after the sensors.
     """
     errors = lint(ticket, expect_id=nn)
     if accepted and not errors:
@@ -440,7 +441,7 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
     if not sensors.step(project, nn, ref, cwd, run, patch_id, changed):
         return _stop(run, "sensors")
     # Last: starting the product and driving it is the dearest check, so everything cheaper has passed.
-    if not product.step(project, nn, ref, cwd, run, patch_id, changed):
+    if drive and not product.step(project, nn, ref, cwd, run, patch_id, changed):
         return None
     return tier
 
@@ -576,6 +577,34 @@ def ship(project, f, run):
     head = gitx.rev(ref, project.root)
     run.events.append(event(t.id, "shipped", patch_id=patch_id, head=head[:12], tier=tier, size=run.size))
     return run
+
+
+def precheck(project, f):
+    """The ship's checks on a ticket's committed work, for `rail work`, which runs them after its worker stops. It
+    leaves out the rebase, the split offer, the second run that names a flake, the product and the triage, and it
+    writes no event, so it is no attempt: the ship's own run is the one that counts. Returns (the step that failed or
+    None, its output, why the failure is not the worker's to mend or None)."""
+    t, ref = f.t, f.t.ref
+    run = Run(project, t)
+    project.use_trees(ref)
+    install_tools(project, ref, run)
+    text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
+    check(project, t.id, Ticket(text or ""), ref, t.worktree, f.tier, run, project.patch_id(ref), accepted=f.accepted,
+          drive=False)
+    if not run.failure:
+        return None, "", None
+    step, output = run.failure
+    failed = [s for s in run.steps if s.get("result") == "fail"][-1]
+    # What a ship does not count as an attempt is not the worker's to mend either.
+    if failed["status"] == "could_not_run":
+        return step, output, "the machine could not start it"
+    if family(step) in ("verify", "checks", "sensors"):
+        down = tools.down(project)
+        if down:
+            return step, output, f"a tool the project declares is out of reach ({tools.down_said(down)})"
+    if family(step) == "verify" and base_fails_verify(project, step):
+        return step, output, "it fails on the base branch too"
+    return step, output, None
 
 
 def ship_failed_brief(t, run):

@@ -68,8 +68,11 @@ contract = "claude-opus-5-5:high"         # writing a ticket's contract (TICKET_
 # --autocompact 400000 makes the worker summarise its context before it reaches 400,000 tokens, not near the model's
 # full window (the reviewer's command has the same flag)
 command = '''claude -p --output-format stream-json --verbose ${RAIL_MODEL:+--model "$RAIL_MODEL"} ${RAIL_EFFORT:+--effort "$RAIL_EFFORT"} --permission-mode auto --permission-prompts none --max-turns 300 --max-budget-usd 15 --autocompact 400000 ${RAIL_SESSION:+--resume "$RAIL_SESSION"}'''
-timeout_minutes = 90                      # reader: work; one worker run, wall clock. Keep it under the Bash tool's
-                                          # BASH_MAX_TIMEOUT_MS in .claude/settings.json
+timeout_minutes = 90                      # reader: work; the worker runs of one rail work, wall clock. Keep it under
+                                          # the Bash tool's BASH_MAX_TIMEOUT_MS in .claude/settings.json
+mend_rounds = 2                           # reader: work; after a run that a ship comes after, rail work runs the ship's
+                                          # checks itself and the same worker goes on with what failed, at most
+                                          # this many times, as no attempt. The runs share timeout_minutes. 0: off
 ticket_usd = 40                           # reader: next; dollars the runs of one ticket (worker and review) may report
                                           # since a person last acted before it waits for a person. 0: off
 daily_usd = 0                             # reader: next, work; dollars the runs of every ticket may report in 24 hours

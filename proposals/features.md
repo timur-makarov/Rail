@@ -406,10 +406,6 @@ number. The run cost 448 calls to GitHub's REST API, 64 for each merged ticket.
   Rust sample). The Terraform folder of a rooted sample asks nothing.
 
 **Left.**
-- **A clone that fetches one branch** (`git clone --depth 1`, as some cloud machines make) has no tracking
-  branch for a ticket's branch after its push, so no pull request is opened at the claim and `rail doctor`
-  says nothing. Seen in this run. A line in doctor would say it; `rail next --ticket NN` opens the pull
-  request once the clone fetches every branch.
 - **Once with a model**, when the owner restarts the model tests: the same run with a real worker, reviewer and
   triage run, two runs for each language. This is the only place where the wording of every brief is read by a
   model in the order a real ticket meets it. Kept when at least six of the eight runs end the same way; a step
@@ -554,8 +550,16 @@ erosion.
   Exception` became `except ValueError`, which also mended a fault the unseen test looks for. All 30 runs cost
   about 5 dollars.
 - In none of the 30 runs did the worker run `rail sensors`, which the build guide asks for, and 14 runs failed
-  a ship at `verify` that running the checks first would have caught. The ship is what holds; the sentence is
-  not followed by this model at this effort (`rail docs guides`).
+  a ship at `verify` that running the checks first would have caught. The sentence is not followed by this
+  model at this effort (`rail docs guides`).
+- So `rail work` now runs the ship's checks itself after its worker stops, and the same session goes on with
+  what failed (`[worker] mend_rounds`, `rail docs loop`). The six tickets again with the sensors on, two runs
+  each: the checks failed after the first run in 8 of 12, each at `verify`, each was mended in one more run,
+  and no ship failed, where 7 of the same 12 had a failed ship before. Worker runs went from 21 to 20, their
+  cost from 2.16 to 2.28 dollars, and the time from 11.6 to 9.7 minutes. Then the three hard tickets with the
+  planted work left in the worktree for the worker to find, two runs each: five met `sensors` in those checks
+  and were mended in the next run with no `SENSOR(NN)` comment, and no ship failed. All 18 runs merged and
+  passed the unseen tests, for about 3.6 dollars.
 
 **How.** Arm A is Rail with `sensors_off = ["*"]`; arm B is Rail as it is. Work: SlopCodeBench problems
 (Python, graded with its `scb-check`), one multi-ticket project for each other language graded with lizard and
