@@ -102,6 +102,38 @@ def toolchains(project, ref=None):
     return {name: TOOLCHAIN_OF[name] for name in sorted(filter(None, names)) if name in TOOLCHAIN_OF and not which(name)}
 
 
+# A tool a project runs through its package manager, from its own dependencies: Rail installs none of them, since
+# each has to stand beside the project's code. {tool: the package that brings it}.
+OWN = {"pytest": "pytest", "oxlint": "oxlint", "tsc": "typescript"}
+ADD = {"uv": "uv add --dev {}", "poetry": "poetry add --group dev {}", "pip": "pip install {} (and add it to the"
+       " requirements file)", "pnpm": "pnpm add -D {}", "npm": "npm install -D {}", "yarn": "yarn add -D {}",
+       "bun": "bun add -d {}"}
+DECLARED_IN = ("pyproject.toml", "uv.lock", "poetry.lock", "requirements.txt", "requirements-dev.txt", "package.json")
+
+
+def own(project):
+    """[(project, tool, the command that adds it)] for each tool a project's verify runs from the project's own
+    dependencies that is neither declared in its manifests nor on this machine."""
+    lacking = []
+    for p in project.layout(None).projects:
+        if p["folder"] is None:
+            continue
+        for tool in sorted({part["tool"] for part in p["parts"]} & set(OWN)):
+            package, folders = OWN[tool], {p["folder"], ""}
+            there = which(tool) or any(
+                os.path.exists(os.path.join(project.root, folder, env, tool))
+                for folder in folders for env in (".venv/bin", "node_modules/.bin"))
+            for folder in folders:
+                for manifest in DECLARED_IN:
+                    path = os.path.join(project.root, folder, manifest)
+                    if not there and os.path.exists(path):
+                        with open(path, errors="replace") as f:
+                            there = bool(re.search(rf"(?<![\w-]){re.escape(package)}(?![\w-])", f.read()))
+            if not there:
+                lacking.append((p["name"], tool, ADD.get(p["manager"], "add {} to its dependencies").format(package)))
+    return lacking
+
+
 def ensure(project, ref=None, timeout=None):
     """Install each listed tool the tree's commands name and this machine lacks. Returns (the names installed,
     [(name, why not)] for those that could not be)."""

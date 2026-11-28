@@ -171,6 +171,7 @@ def listed_tools(project):
     from . import toolbox
     try:
         names, gone, chains = toolbox.needed(project), toolbox.missing(project), toolbox.toolchains(project)
+        own = toolbox.own(project)
     except Exception as e:
         return [("tools", False, f"the list of tools can't be read: {e}")]
     found = []
@@ -182,6 +183,11 @@ def listed_tools(project):
         found.append(("toolchains", False, "; ".join(f"{program} is not on this machine: install {what}"
                                                      for program, what in chains.items())
                       + ". Rail installs no toolchain"))
+    if own:
+        found.append(("project tools", False, "; ".join(
+            f"project {name} runs {tool} from its own dependencies, and it is neither among them nor on this"
+            f" machine: {add}" for name, tool, add in own) + ". Rail installs no tool that has to stand beside a"
+            " project's code"))
     return found
 
 

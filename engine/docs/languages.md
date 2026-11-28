@@ -120,7 +120,8 @@ tests ran and one way to install it with no root:
 - **What Rail does not install.** A language's own toolchain: Python, Node, Rust (with rustup), Go. Nor the other
   package managers (`poetry`, `yarn`, `bun`), nor curl. `rail doctor` names each one a project's commands need
   and the machine lacks. Tools a project runs from its own dependencies come with its `setup`: `pytest`,
-  `oxlint`, `tsc`.
+  `oxlint`, `tsc`. `rail doctor` names one that a project neither declares nor finds on the machine, with the
+  command that adds it.
 - **When an install fails**, the `tools` receipt says why, and the check that needed the tool is recorded as
   could not run (`rail docs retries`), as is any command the shell can't find.
 

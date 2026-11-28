@@ -65,6 +65,21 @@ class Listed(RailTest):
         self.assertEqual(again["steps"], [])
         self.assertIn("Every tool Rail lists", again["action"]["brief"])
 
+    def test_doctor_names_a_tool_a_project_runs_from_its_own_dependencies_and_never_declared(self):
+        manifest = '[project]\nname = "notes"\nversion = "0.1.0"\ndependencies = []\n'
+        p = self.fixture(files={"pyproject.toml": manifest, "uv.lock": "version = 1\n", "notes.py": "X = 1\n"})
+        # No pytest on PATH, as on a machine made for the work: the project has to bring its own.
+        path = os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep)
+                               if not os.path.exists(os.path.join(d, "pytest")))
+        env = dict(self.listed(), PATH=path)
+        told = by_step(p.rail("doctor", env_extra=env, expect=None))["project tools"]
+        self.assertEqual(told["result"], "fail")
+        self.assertIn("runs pytest from its own dependencies", told["detail"])
+        self.assertIn("uv add --dev pytest", told["detail"])
+
+        p.write("pyproject.toml", manifest + '\n[dependency-groups]\ndev = ["pytest>=8"]\n')
+        self.assertNotIn("project tools", by_step(p.rail("doctor", env_extra=env, expect=None)))
+
     def test_an_archive_whose_sha256_is_not_the_lists_installs_nothing(self):
         p = self.fixture(config=VERIFY)
         env = self.listed(sha256="0" * 64)
@@ -141,7 +156,7 @@ class TheList(unittest.TestCase):
 
     def test_every_tool_a_profiles_commands_name_is_listed_a_toolchains_or_the_projects_own(self):
         import tomllib
-        own = {"pytest", "oxlint", "tsc"}  # a project's own dependencies, run through its package manager
+        own = set(self.toolbox.OWN)  # a project's own dependencies, run through its package manager
         chains = set(self.toolbox.TOOLCHAIN_OF) | {"poetry", "yarn", "bun"}
         profiles = os.path.join(ENGINE, "profiles")
         for folder in sorted(os.listdir(profiles)):
