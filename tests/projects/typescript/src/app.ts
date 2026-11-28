@@ -22,12 +22,14 @@ function page(notes: Notes): Response {
 }
 
 async function create(notes: Notes, request: Request): Promise<Response> {
-  let title: unknown;
+  let body: unknown;
   try {
-    title = ((await request.json()) as { title?: unknown }).title;
+    body = await request.json();
   } catch {
     return json(400, { error: "the body is not JSON" });
   }
+  const title =
+    typeof body === "object" && body !== null && "title" in body ? body.title : undefined;
   if (typeof title !== "string" || title === "") {
     return json(400, { error: "a note needs a title" });
   }

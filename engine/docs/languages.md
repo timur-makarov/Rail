@@ -41,8 +41,8 @@ besides, applied to the project's paths:
 - its migration folders, as `migration_paths` holds them (the kind `data-loss`);
 - its generated files, left out of the size count as `[size] exclude` leaves files out;
 - its test files, as `[tests] paths` holds them;
-- its sensor, run in the project's folder at ship: `python-lint`, `typescript-lint`, `rust-lint` or `go-lint`
-  (`rail docs sensors`).
+- its sensors, run in the project's folder at ship: the language's stricter lint, and with it the type options,
+  the dead code and Semgrep's rules the language has (`rail docs sensors`).
 
 None of this is written into `.rail/config.toml`: it is added to what the config holds each time the config is
 read, so a Python rule holds in `api/**` when `api/` is the Python project and nowhere else.
@@ -50,8 +50,8 @@ read, so a Python rule holds in `api/**` when `api/` is the Python project and n
 | Profile | Suppression markers, in these files | Migration paths | Generated files |
 |---|---|---|---|
 | `python` | `# type: ignore`, `# pyright: ignore`, `@pytest.mark.skip`, `@pytest.mark.xfail` in `**/*.py` | `**/alembic/versions/**` | `**/*_pb2.py`, `**/*_pb2_grpc.py` |
-| `typescript` | `@ts-expect-error`, `@ts-nocheck`, `oxlint-disable`, `biome-ignore`, `.only(` in `**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}` | `**/drizzle/**` | none |
-| `rust` | `#[allow(`, `#![allow(`, `#[ignore` in `**/*.rs` | none | none |
+| `typescript` | `@ts-expect-error`, `@ts-nocheck`, `oxlint-disable`, `biome-ignore`, `fallow-ignore`, `@expected-unused`, `.only(` in `**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}` | `**/drizzle/**` | none |
+| `rust` | `#[allow(`, `#![allow(`, `#[expect(`, `#![expect(`, `#[ignore` in `**/*.rs` | none | none |
 | `go` | `//nolint`, `t.Skip(` in `**/*.go` | none | `**/*.pb.go` |
 
 The seed's own `no-new-suppressions` rule stays, on every file.
@@ -103,14 +103,29 @@ The other managers of a profile run the same parts through their own runner. How
 
 Before the checks run on a change, Rail runs each project's `fix` on the files the change touches and commits
 what that changed, as a commit of its own on the ticket's branch (`NN: formatter and safe fixes`). An agent
-then spends no attempt on a line break, and `verify` meets code the formatter has been over.
+then spends no attempt on a line break or on what a tool can write, and `verify` meets code the formatter has
+been over.
 
-| Profile | `fix` | On the touched files named |
+| Profile | `fix`, in order | On the touched files named |
 |---|---|---|
 | `python` | `uv run ruff format --force-exclude {files}` | `*.py`, `*.pyi` |
-| `typescript` | `oxfmt --no-error-on-unmatched-pattern {files}` | `*.ts`, `*.tsx`, `*.mts`, `*.cts`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs` |
-| `rust` | `cargo fmt`, or `cargo fmt -p {name}` for a member of a workspace | `*.rs` |
-| `go` | `golangci-lint fmt --no-config -E gofumpt {files}` | `*.go` |
+| `typescript` | `python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}`, then `oxfmt --no-error-on-unmatched-pattern {files}` | `*.ts`, `*.tsx`, `*.mts`, `*.cts`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs` |
+| `rust` | `python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix`, then `cargo fmt`; for a member of a workspace `python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix -p {name}`, then `cargo fmt -p {name}` | `*.rs` |
+| `go` | `python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}`, then `golangci-lint fmt --no-config -E gofumpt {files}` | `*.go` |
+
+What the first step of a language writes, and what it leaves to the agent:
+
+- **TypeScript.** oxlint's `--fix` with the rules of the `typescript-lint` sensor that need no types, from
+  Rail's list and not from the project's dependencies. Never `--fix-suggestions` or `--fix-dangerously`, which
+  may change what the program does: an `==` stays for the agent.
+- **Rust.** The fixes clippy marks machine-applicable, for the lints of the `rust-lint` sensor, repeated until
+  they change nothing (three times at most): one pass can leave code the next lint rewrites. When the result
+  fails the project's own `cargo clippy ... -D warnings` and the code before it did not, every file is put back
+  and the step is named in the `fix` receipt.
+- **Go.** The fixes of six linters and no others: `modernize`, `staticcheck`, `usetesting`, `canonicalheader`,
+  `copyloopvar`, `nolintlint` (`sensors/golangci-fix.yml`). golangci-lint is given the folders of the touched
+  files, never the files: files it takes for a package outside the module, and `modernize` then writes code the
+  module's `go` line does not allow.
 
 - **When.** At a ship (`rail advance`), after the rebase and before the first check. And in `rail work`, before
   the checks it runs when its worker stops (`rail docs loop`). `rail ci` and `rail sensors NN` run no fix: they
@@ -119,9 +134,10 @@ then spends no attempt on a line break, and `verify` meets code the formatter ha
   the step's `files`. `{files}` is replaced with their paths from the project's folder, where the command
   runs. A command with no `{files}` runs as it is when one such file is touched.
 - **Never outside the change.** A file the fix changed that the change does not touch is put back, and a file
-  it left behind is removed. `cargo fmt` formats a whole package, and only the change's files stay formatted.
-- **The same formatter as `verify`.** The fix runs the formatter that the `format` part checks with, through
-  the same runner, so the two can't disagree.
+  it left behind is removed. `cargo fmt`, clippy and golangci-lint take a whole package, and only the change's
+  files stay changed.
+- **The same formatter as `verify`, last.** The fix ends with the formatter that the `format` part checks
+  with, through the same runner, so the two can't disagree, and a line a fix wrote is formatted too.
 - **A fix fails no ship.** A command that exits with an error or runs out of time is named in the `fix`
   receipt, and the checks that follow say what is wrong. The receipt is there only when the fix changed a file
   or a command failed.

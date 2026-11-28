@@ -284,7 +284,8 @@ class Defaults(RailTest):
                           ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
             "tools/lint": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),
                            ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
-            "web": [("oxfmt", "oxfmt --no-error-on-unmatched-pattern {files}")]})
+            "web": [("oxlint", 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}'),
+                    ("oxfmt", "oxfmt --no-error-on-unmatched-pattern {files}")]})
         self.assertIn("poetry run pytest -q", found["api"]["verify"])
         self.assertIn("npx --no-install tsc --noEmit", found["web"]["verify"])
         # An audit runs only on a change that touches the project's lockfile, wherever the command runs.
@@ -619,6 +620,7 @@ class CountTest(unittest.TestCase):
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": "./src/report.ts",
   "scripts": {
     "test": "node --test \\"test/**/*.test.ts\\""
   },

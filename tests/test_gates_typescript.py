@@ -1,0 +1,309 @@
+"""The TypeScript profile's sensors and its fix step, with the real tools: oxlint with tsgolint (typescript-lint),
+the project's tsc with the stricter options (typescript-types), fallow (typescript-deps), and oxlint's safe fixes
+before oxfmt. Each test plants code in a small project and runs `rail sensors`, or ships it for the fix step. A test
+skips where a tool is missing, and `python3 tests/run.py --languages` fails there instead."""
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from railtest import ENGINE, FAKE, RailTest, ticket  # noqa: E402
+
+STRICT = os.environ.get("RAIL_LANGUAGES") == "1"
+TOOLS = ("node", "pnpm", "tsc", "oxlint", "tsgolint", "oxfmt", "fallow")
+SENSORS = os.path.join(ENGINE, "sensors")
+
+CONFIG = f"""sensors_off = ["duplication", "complexity"]
+
+[commands]
+verify = ""
+timeout_secs = 120
+
+[review]
+command = "python3 {FAKE}"
+
+[consult]
+command = "python3 {FAKE} --consult"
+"""
+
+TSCONFIG = {"compilerOptions": {
+    "target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext", "lib": ["ES2023"], "types": [],
+    "strict": True, "noEmit": True, "allowImportingTsExtensions": True, "erasableSyntaxOnly": True,
+    "verbatimModuleSyntax": True}, "include": ["src"]}
+
+# A project with old code in it: in legacy.ts, an `==`, an index read with no check, and an export nobody imports.
+# Each would fail a change that wrote it; the change does not, so none of them fails anything.
+TREE = {
+    ".gitignore": "node_modules/\n.claude/worktrees/\n",
+    "ARCHITECTURE.md": "# Architecture\n\n## Areas\n| Area | Paths | Holds |\n|---|---|---|\n| shapes | src/** | the"
+                       " shapes |\n| tests | test/** | the tests |\n",
+    "package.json": json.dumps({"name": "shapes", "version": "0.1.0", "private": True, "type": "module",
+                                "exports": "./src/main.ts", "scripts": {
+                                    "report": "node scripts/report.ts", "test": 'node --test "test/**/*.test.ts"'},
+                                "engines": {"node": ">=22.18"}}, indent=2) + "\n",
+    "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false"
+                      "\n\nimporters:\n\n  .: {}\n",
+    "tsconfig.json": json.dumps(TSCONFIG, indent=2) + "\n",
+    "src/shapes.ts": "export function area(width: number, height: number): number {\n  return width * height;\n}\n\n"
+                     "export function perimeter(width: number, height: number): number {\n"
+                     "  return 2 * (width + height);\n}\n",
+    "src/legacy.ts": "export function same(a: number, b: number): boolean {\n  return a == b;\n}\n\n"
+                     "export function first(xs: number[]): number {\n  return xs[0] + 1;\n}\n\n"
+                     "export function forgotten(): number {\n  return 0;\n}\n",
+    "src/main.ts": 'import { same } from "./legacy.ts";\nimport { area, perimeter } from "./shapes.ts";\n\n'
+                   "export function describe(width: number, height: number): string {\n"
+                   "  return `${area(width, height)} ${perimeter(width, height)} ${same(width, height)}`;\n}\n",
+    "test/main.test.ts": 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+                         'import { describe } from "../src/main.ts";\n\n'
+                         'test("a square", () => {\n  assert.equal(describe(2, 2), "4 8 true");\n});\n',
+}
+
+
+def tool_missing():
+    return [tool for tool in TOOLS if shutil.which(tool) is None]
+
+
+class Gates(RailTest):
+    def setUp(self):
+        super().setUp()
+        missing = tool_missing()
+        if missing:
+            said = f"the TypeScript gates need {', '.join(missing)} on this machine"
+            self.fail(said) if STRICT else self.skipTest(said)
+
+    def claimed(self, **changed):
+        """A project of TREE with `changed` files over it, set up with rail init and a claimed ticket. Returns (the
+        fixture, its worktree)."""
+        tree = os.path.join(self.tmp, "tree")
+        for path, text in {**TREE, **changed}.items():
+            if text is None:
+                continue
+            os.makedirs(os.path.dirname(os.path.join(tree, path)), exist_ok=True)
+            with open(os.path.join(tree, path), "w") as f:
+                f.write(text)
+        p = self.fixture(tree=tree, config=CONFIG, sensors=True)
+        p.add(ticket(title="Shapes", scope=("src/**", "test/**", "scripts/**", "package.json"),
+                     check="node --test test/main.test.ts"))
+        claimed = p.rail("next")
+        self.assertEqual(claimed["reason"]["code"], "IMPLEMENT", claimed)
+        return p, p.worktree("1")
+
+    def sensors(self, p, *expected, gone=()):
+        """`rail sensors 1` on the worktree as it is: it fails with each of `expected` in the brief and none of
+        `gone`, or passes when nothing is expected."""
+        env = {"XDG_CACHE_HOME": os.path.join(self.tmp, "cache")}
+        if not expected:
+            answer = p.rail("sensors", "1", env_extra=env, expect=None)
+            self.assertEqual(answer["steps"][-1].get("result", "pass"), "pass", answer)
+            return ""
+        brief = p.rail("sensors", "1", env_extra=env, expect=3)["action"]["brief"]
+        for text in expected:
+            self.assertIn(text, brief)
+        for text in gone:
+            self.assertNotIn(text, brief)
+        return brief
+
+    def write(self, work, path, text):
+        os.makedirs(os.path.dirname(os.path.join(work, path)), exist_ok=True)
+        with open(os.path.join(work, path), "w") as f:
+            f.write(text)
+
+    def edit(self, work, path, old, new):
+        with open(os.path.join(work, path)) as f:
+            text = f.read()
+        self.assertIn(old, text)
+        self.write(work, path, text.replace(old, new, 1))
+
+    def append(self, work, path, text):
+        with open(os.path.join(work, path), "a") as f:
+            f.write(text)
+
+    def reset(self, work):
+        subprocess.run("git checkout --quiet -- . && git clean --quiet -fd", shell=True, cwd=work, check=True)
+
+    def test_lint_fails_new_code_in_each_family_and_nothing_old(self):
+        p, work = self.claimed()
+        self.sensors(p)  # the old `==` in legacy.ts fails nothing
+        self.edit(work, "src/legacy.ts", "return 0;", "return 1;")
+        self.sensors(p)  # nor does a change to the same file
+        cases = [
+            # A rule that needs types, in a file the tsconfig takes in.
+            ("src/main.ts", "\nexport async function later(): Promise<number> {\n  return 1;\n}\n\n"
+                            "export function start(): void {\n  later();\n}\n", "no-floating-promises"),
+            ("src/main.ts", "\nexport function loose(value: any): number {\n  return value.size;\n}\n",
+             "no-explicit-any"),
+            ("src/main.ts", "\nexport function equal(a: number, b: number): boolean {\n  return a == b;\n}\n",
+             "eqeqeq"),
+            ("src/main.ts", "\nexport function parsed(text: string): unknown {\n  try {\n    return JSON.parse(text);"
+                            "\n  } catch {}\n  return undefined;\n}\n", "no-empty"),
+            ("src/main.ts", "\nexport function run(code: string): unknown {\n  return eval(code);\n}\n", "no-eval"),
+            ("src/main.ts", '\n// @ts-ignore\nexport const wrong: number = "one";\n', "ban-ts-comment"),
+        ]
+        for path, code, rule in cases:
+            with self.subTest(rule):
+                self.append(work, path, code)
+                self.sensors(p, f"({rule})]. Sensor typescript-lint")
+                self.reset(work)
+
+    def test_an_eslint_disable_comment_hides_nothing_and_a_rule_left_off_does_not_fire(self):
+        p, work = self.claimed()
+        self.append(work, "src/main.ts", "\nexport function equal(a: number, b: number): boolean {\n"
+                                         "  // eslint-disable-next-line eqeqeq\n  return a == b;\n}\n")
+        self.sensors(p, "(eqeqeq)]. Sensor typescript-lint")
+        self.reset(work)
+        # Off: unbound-method (its findings were meant), and the rule whose fix deletes the `export {}` a file needs
+        # to be a module (a script the package runs, outside the tsconfig).
+        self.append(work, "src/main.ts", "\nexport function unbound(xs: number[]): () => string {\n"
+                                         "  return xs.toString;\n}\n")
+        self.write(work, "scripts/report.ts", "const local = [1];\nlocal.push(2);\nexport {};\n")
+        self.sensors(p)
+
+    def test_the_rules_that_need_types_run_only_on_files_a_tsconfig_takes_in(self):
+        # scripts/ is outside the tsconfig's `include`: there an import the project's settings resolve has no type,
+        # so the rules that need types stay quiet, and the others still run.
+        p, work = self.claimed()
+        self.write(work, "scripts/report.ts", 'import { area } from "../src/shapes.ts";\n\n'
+                                              "export async function later(): Promise<number> {\n  return area(1, 2);"
+                                              "\n}\n\nexport function start(): void {\n  later();\n}\n")
+        self.sensors(p)
+        self.append(work, "scripts/report.ts", "\nexport function equal(a: number, b: number): boolean {\n"
+                                               "  return a == b;\n}\n")
+        self.sensors(p, "scripts/report.ts:12:", "(eqeqeq)]", gone=("no-floating-promises",))
+
+    def test_with_no_tsconfig_the_lint_runs_its_rules_that_need_no_types_and_tsc_checks_nothing(self):
+        p, work = self.claimed(**{"tsconfig.json": None})
+        self.append(work, "src/main.ts", "\nexport async function later(): Promise<number> {\n  return 1;\n}\n\n"
+                                         "export function start(): void {\n  later();\n}\n\n"
+                                         "export function at(xs: number[]): number {\n  return xs[0] + 1;\n}\n")
+        self.sensors(p)
+        self.append(work, "src/main.ts", "\nexport function equal(a: number, b: number): boolean {\n"
+                                         "  return a == b;\n}\n")
+        self.sensors(p, "(eqeqeq)]", gone=("typescript-types", "no-floating-promises"))
+
+    def test_types_fail_new_code_under_the_stricter_options_which_the_tsconfig_cannot_loosen(self):
+        loose = dict(TSCONFIG, compilerOptions=dict(TSCONFIG["compilerOptions"], noUncheckedIndexedAccess=False,
+                                                    erasableSyntaxOnly=False, noImplicitReturns=False))
+        p, work = self.claimed(**{"tsconfig.json": json.dumps(loose, indent=2) + "\n"})
+        self.edit(work, "src/legacy.ts", "return 0;", "return 1;")
+        self.sensors(p)  # `xs[0] + 1` in legacy.ts is old
+        cases = [
+            ("\nexport function at(xs: number[]): number {\n  return xs[0] + 1;\n}\n", "(TS2532)"),
+            ("\nexport enum Kind {\n  Square,\n}\n", "(TS1294)"),
+            ("\nexport function sign(n: number) {\n  if (n > 0) {\n    return 1;\n  }\n}\n", "(TS7030)"),
+            ("\nexport function sized(o: { [key: string]: number }): number {\n  return o.size ?? 0;\n}\n",
+             "(TS4111)"),
+        ]
+        for code, said in cases:
+            with self.subTest(said):
+                self.append(work, "src/main.ts", code)
+                self.sensors(p, said, "Sensor typescript-types")
+                self.reset(work)
+
+    def test_deps_fail_a_dead_export_a_dead_file_an_unused_dependency_and_a_cycle_the_change_makes(self):
+        p, work = self.claimed()
+        self.append(work, "src/legacy.ts", "\nexport function noted(a: number): number {\n  return a + 1;\n}\n")
+        self.append(work, "src/main.ts", 'import { noted } from "./legacy.ts";\n\nexport const eleven = noted(10);\n')
+        self.sensors(p)  # `forgotten` in legacy.ts was dead before the change
+        self.reset(work)
+        manifest = json.loads(TREE["package.json"])
+        cases = [
+            ({"src/shapes.ts": TREE["src/shapes.ts"] + "\nexport function volume(n: number): number {\n"
+                                                       "  return n * n * n;\n}\n"},
+             ["src/shapes.ts:9: export volume is imported nowhere (fallow unused-exports)"]),
+            # The change removes the last import of `perimeter`: the export is on a line it did not touch.
+            ({"src/main.ts": TREE["src/main.ts"].replace("import { area, perimeter }", "import { area }")
+                                                .replace(" ${perimeter(width, height)}", "")},
+             ["src/shapes.ts:5: export perimeter is imported nowhere (fallow unused-exports)"]),
+            ({"src/lonely.ts": "export const lonely = 1;\n"},
+             ["src/lonely.ts:1: no module imports this file, so its exports are dead (fallow unused-files)"]),
+            ({"package.json": json.dumps(dict(manifest, dependencies={"left-pad": "1.3.0"}), indent=2) + "\n"},
+             ["package.json:", "dependency left-pad is imported nowhere (fallow unused-dependencies)"]),
+            ({"src/shapes.ts": 'import { describe } from "./main.ts";\n\n' + TREE["src/shapes.ts"]
+              + "\nexport function shown(): string {\n  return describe(1, 1);\n}\n"},
+             ["import cycle: src/", "(fallow circular-dependencies)"]),
+        ]
+        for files, said in cases:
+            with self.subTest(said[-1]):
+                for path, text in files.items():
+                    self.write(work, path, text)
+                self.sensors(p, *said, "Sensor typescript-deps")
+                self.reset(work)
+
+    def test_deps_leave_duplication_and_complexity_to_their_own_sensors_and_a_jsdoc_tag_keeps_no_export(self):
+        p, work = self.claimed()
+        branches = "".join(f"  if (n === {i}) {{\n    return {i};\n  }}\n" for i in range(30))
+        self.append(work, "src/main.ts", f"\nexport function big(n: number): number {{\n{branches}  return -1;\n}}\n"
+                                         f"\nexport function big2(n: number): number {{\n{branches}  return -1;\n}}\n")
+        self.sensors(p)  # entry exports, a complex function and its copy: no finding of fallow's
+        self.reset(work)
+        self.append(work, "src/shapes.ts", "\n/** @public */\nexport function volume(n: number): number {\n"
+                                           "  return n * n * n;\n}\n")
+        self.sensors(p, "export volume is imported nowhere")
+
+    def test_the_project_tsc_is_used_and_an_option_it_does_not_know_is_left_out(self):
+        # A pnpm workspace whose member finds the tsc installed at the workspace's root. That tsc does not know
+        # --erasableSyntaxOnly, as a TypeScript before 5.8 does not.
+        root = os.path.join(self.tmp, "ws")
+        member = os.path.join(root, "packages", "shapes")
+        os.makedirs(os.path.join(member, "src"))
+        subprocess.run(["git", "init", "--quiet", "-b", "main"], cwd=root, check=True)
+        for path, text in (("pnpm-workspace.yaml", "packages:\n  - packages/*\n"),
+                           ("packages/shapes/tsconfig.json", TREE["tsconfig.json"]),
+                           ("packages/shapes/src/a.ts", "export function at(xs: number[]): number {\n"
+                                                        "  return xs[0] + 1;\n}\n")):
+            self.write(root, path, text)
+        shim = os.path.join(root, "node_modules", ".bin", "tsc")
+        self.write(root, "node_modules/.bin/tsc", f"""#!/bin/sh
+case " $* " in
+  *" --version "*) echo "Version 5.7.0-shim"; exit 0 ;;
+  *" --erasableSyntaxOnly "*) echo "error TS5023: Unknown compiler option '--erasableSyntaxOnly'."; exit 1 ;;
+esac
+exec {shutil.which("tsc")} "$@"
+""")
+        os.chmod(shim, os.stat(shim).st_mode | stat.S_IEXEC)
+        done = subprocess.run([sys.executable, os.path.join(SENSORS, "tsc.py")], cwd=member, capture_output=True,
+                              text=True)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("Version 5.7.0-shim does not know --erasableSyntaxOnly, so it is left out", done.stdout)
+        self.assertIn("src/a.ts:2: Object is possibly 'undefined'. (TS2532)", done.stdout)
+
+    def test_the_fix_step_applies_safe_fixes_and_leaves_the_rest_and_verify_still_passes(self):
+        # module: preserve lets tsc guess whether a file is a module: one whose only module syntax is `export {}`
+        # shares its names with every other such file when that line goes, and the project's own tsc then fails.
+        guess = dict(TSCONFIG, compilerOptions=dict(TSCONFIG["compilerOptions"], module="preserve",
+                                                    moduleResolution="bundler"))
+        p, work = self.claimed(**{"tsconfig.json": json.dumps(guess, indent=2) + "\n"})
+        self.write(work, "src/main.ts", TREE["src/main.ts"].replace(
+            'import { area, perimeter } from "./shapes.ts";',
+            'import { area as area, perimeter } from "./shapes.ts";') +   # safe: the rename goes
+            "\nexport function equal(a: number, b: number): boolean {\n  return a == b;\n}\n")  # unsafe: it stays
+        for name, value in (("one", 1), ("two", 2)):
+            self.write(work, f"src/{name}.ts", f"const local = [{value}];\nlocal.push(0);\nexport {{}};\n")
+        self.append(work, "src/main.ts", 'import "./one.ts";\nimport "./two.ts";\n')
+        subprocess.run("git add -A && git commit --quiet -m 'the change'", shell=True, cwd=work, check=True)
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", "1", expect=3,
+                         env_extra={"XDG_CACHE_HOME": os.path.join(self.tmp, "cache")})
+        fixed = [s for s in shipped["steps"] if s["step"] == "fix"]
+        self.assertEqual(fixed[0]["detail"], "changed and committed src/main.ts", shipped["steps"])
+        verified = [s["result"] for s in shipped["steps"] if s["step"].startswith("verify:")]
+        self.assertEqual(verified, ["pass"], shipped["steps"])
+        with open(os.path.join(work, "src/main.ts")) as f:
+            text = f.read()
+        self.assertIn('import { area, perimeter } from "./shapes.ts";', text)
+        self.assertIn("return a == b;", text)
+        for name in ("one", "two"):
+            with open(os.path.join(work, f"src/{name}.ts")) as f:
+                self.assertIn("export {};", f.read())
+        self.assertIn("1: formatter and safe fixes", subprocess.run(["git", "log", "--format=%s"], cwd=work,
+                                                                    capture_output=True, text=True).stdout)
+        self.assertIn("(eqeqeq)]. Sensor typescript-lint", shipped["action"]["brief"])
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

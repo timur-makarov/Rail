@@ -1,4 +1,4 @@
-import { total } from "../../lib/src/money.ts";
+import { total } from "shop-lib-js";
 
 /** What the cart page shows as its total. */
 export function shown(prices: number[]): string {
