@@ -7,7 +7,7 @@ tools that do it with their settings, which tests count, and what is then left f
 sweep. Status: written 2026-11-28. A line marked (run) was tried that day on real repositories with the
 versions named; (read) comes from a tool's or a model's own documentation; (reported) is someone else's
 measurement, with its source named. Everything else was not tried. `proposals/licensed-tools.md` covers the
-tools Rail leaves out because of their terms.
+tools whose terms ask something of a project: which Rail fetches and switches on, and which a project adds.
 
 ## The aim
 
@@ -445,6 +445,9 @@ Versions are the ones run. "Blocks" and "recorded" are a rule's effect once it h
 | Links and anchors in docs | lychee 0.24.2 `--offline --include-fragments` | blocks | It exits 0 after a crash on a missing input, so the engine checks that it printed its summary |
 | Spelling | typos | recorded, on added doc lines | About 1 in 10 real |
 | Infrastructure files | trivy `config --skip-check-update` | recorded | Pin it by hash (part 17) |
+| Security patterns, every language | Semgrep or Opengrep, with Semgrep's rules fetched at one commit when the machine is set up | blocks, once the rules have their count | The rules have terms (`proposals/licensed-tools.md`). Tried on planted files only, not over past commits |
+| Secrets, a second set of patterns | TruffleHog `--no-verification` | blocks; `secret` question | Not run. What it finds beyond gitleaks is not known |
+| Data that flows across files to a dangerous call | GitHub's code scanning (CodeQL), for a public repository | a red required check returns the ticket | It answers at the pull request, not during the work. `rail doctor` would say when it is off |
 
 ### Python
 
@@ -799,9 +802,10 @@ unused_rounding use_self volatile_composites cargo_common_metadata multiple_crat
   caused most of it and is out. Two repositories is a small base for the set that remains.
 ## What no tool does yet
 
-- **Data that flows from an input to a dangerous call across files**, for TypeScript and Rust, in a tool whose
-  rules Rail may ship. The linters above see one file. This stays the security seat's work
-  (`proposals/licensed-tools.md` has the tools with terms).
+- **Data that flows from an input to a dangerous call across files**, during the work. The linters see one
+  file, and so does Semgrep's free engine. GitHub's code scanning follows the flow, for a public repository
+  and at the pull request only (`proposals/licensed-tools.md`). For a private one this stays the security
+  seat's work.
 - **Dead code in Python** with few false reports. Recorded only.
 - **A weakened test**, told apart from a moved one. Four tools published for it this year were tried or read;
   the one with numbers had three findings in 300 pull requests, all wrong (reported). So it is a fact for the
@@ -837,7 +841,7 @@ Each step is useful without the next, and the first two need no wording a model 
    step (5). Test counts (9). Characters nobody sees (12). The scope hook (1).
 2. **The sensors' plumbing.** Formats and rule ids (6). Compared with the base (7). The profiles' settings and
    sensors, with the past-commit run for each rule as that profile's test (16). Pinned versions (17). The
-   general tools table.
+   general tools table, Semgrep's rules among them once they have had that run.
 3. **The tests.** New tests on old code (8). Coverage of added lines (10). Surviving changes (11). The
    weakened-test facts (12). The new-dependency check (13).
 4. **Wording, which needs runs with a model.** The Stop hook's reason (3). The review's lines and `about`
@@ -870,5 +874,7 @@ Each step is useful without the next, and the first two need no wording a model 
 - The hook runs used the smallest model. A larger one may act on added context after an edit.
 - No wording proposed here was tried with a model.
 - The reported numbers come from the sources named and were not reproduced. Several are a vendor's own.
+- Semgrep's rules were run on planted files only. How often they fire on real commits, and how often they are
+  right, is not known for any language.
 - deps.dev's answer for a package that does not exist, and its coverage of each registry, were read and not
   called.
