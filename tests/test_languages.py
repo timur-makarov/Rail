@@ -279,7 +279,8 @@ class Defaults(RailTest):
             "golangci-lint fmt --no-config -E gofumpt --diff ./... && go vet ./..."))
         # The fix step ends with the formatter that verify's format part checks with, through the same runner.
         self.assertEqual({name: [(s["tool"], s["run"]) for s in p["fix"]] for name, p in found.items()}, {
-            "api": [("ruff", "poetry run ruff format --force-exclude {files}")],
+            "api": [("ruff", 'python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}'),
+                    ("ruff", "poetry run ruff format --force-exclude {files}")],
             "tools/gen": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),
                           ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
             "tools/lint": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),

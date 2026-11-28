@@ -108,13 +108,18 @@ been over.
 
 | Profile | `fix`, in order | On the touched files named |
 |---|---|---|
-| `python` | `uv run ruff format --force-exclude {files}` | `*.py`, `*.pyi` |
+| `python` | `python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}`, then `uv run ruff format --force-exclude {files}` | `*.py`, `*.pyi` |
 | `typescript` | `python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}`, then `oxfmt --no-error-on-unmatched-pattern {files}` | `*.ts`, `*.tsx`, `*.mts`, `*.cts`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs` |
 | `rust` | `python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix`, then `cargo fmt`; for a member of a workspace `python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix -p {name}`, then `cargo fmt -p {name}` | `*.rs` |
 | `go` | `python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}`, then `golangci-lint fmt --no-config -E gofumpt {files}` | `*.go` |
 
 What the first step of a language writes, and what it leaves to the agent:
 
+- **Python.** ruff's safe fixes (`--fix-only`, never `--unsafe-fixes`) for the rules of `sensors/ruff-fix.toml`,
+  with ruff from Rail's list: the set names rules by their codes, which an older ruff of the project's may not
+  know. It is given the lowest Python version the project declares, so it writes no syntax that version lacks,
+  and the project's own line length. Import order, and the removal of a `# noqa` the set cannot judge, are left
+  out: the project's own `ruff check` could ask for the opposite. The formatter after it is the project's own.
 - **TypeScript.** oxlint's `--fix` with the rules of the `typescript-lint` sensor that need no types, from
   Rail's list and not from the project's dependencies. Never `--fix-suggestions` or `--fix-dangerously`, which
   may change what the program does: an `==` stays for the agent.

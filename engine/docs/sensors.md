@@ -13,7 +13,8 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 |---|---|---|
 | `duplication` | the worktree | code that stands somewhere else in the tree too: 50 tokens and 10 lines or more, found by jscpd in source files of the languages it reads. A copy counts when more than half of its lines are new: two old copies fail nothing, nor does a line edited inside one |
 | `complexity` | the worktree | a function the change takes over a cyclomatic complexity of 25: a new one, or one that was at or under 25 before. One that was over it already fails only when the change adds 5 or more. lizard counts |
-| `python-lint` | each Python project's folder | an unused import or local (F401, F841), an exception swallowed (S110, E722) or caught as `Exception` (BLE001). ruff, with none of the project's settings |
+| `python-lint` | each Python project's folder | what ruff reports with Rail's settings (`sensors/ruff-report.toml`) and none of the project's: every rule but those of layout, naming, docstrings and taste, for the lowest Python version the project declares. A `# noqa` hides nothing. Test files are read too, without the security rules |
+| `python-types` | each Python project's folder | what basedpyright reports in its `all` mode less the rules `sensors/basedpyright.json` turns off: a type that is unknown or `Any`, a missing annotation, an override not marked. Imports are resolved from the project's environment, which its `setup` made, and the project's own settings loosen nothing. A `# type: ignore` hides nothing, and a `# pyright:` comment that turns a rule down is a finding of its own. Test files are read too |
 | `typescript-lint` | each TypeScript project's folder | what oxlint reports with Rail's settings (`sensors/oxlint.json`) and none of the project's: its correctness, suspicious and pedantic rules less those of taste, and the rules that need types (`any` that spreads, a promise nobody awaits, an assertion that narrows nothing) on the files the project's `tsconfig.json` takes in. An `oxlint-disable` comment hides nothing |
 | `typescript-types` | each TypeScript project's folder that tracks a `tsconfig.json` | a type error under `strict` and sixteen options more (`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `verbatimModuleSyntax` and others), given to the project's own tsc on the command line, where they win over the project's file. An option that tsc does not know is left out and named |
 | `typescript-deps` | each TypeScript project's folder | an export, a type or a file it leaves with no importer, or with only tests importing it; a dependency it adds and never imports; an import cycle it closes. fallow, which compares with the base itself, so a finding counts on a line the change did not touch |
@@ -23,8 +24,10 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 | `go-dead` | each Go module's folder | a function that no main package and no test reaches, or leaves one so. deadcode, compared with the base |
 | `python-semgrep`, `typescript-semgrep`, `go-semgrep`, `rust-semgrep` | each project's folder | a line that one of Semgrep's own rules for the language reports (Semgrep's rules, below) |
 
-- A violation in a test file fails none of the first six, nor `python-dead` (`[tests] paths`, and each profile's
-  test files).
+- A violation in a test file (`[tests] paths`, and each profile's test files) fails none of `duplication`,
+  `complexity`, `typescript-lint`, `typescript-types`, `rust-lint`, `go-lint` and `python-dead`. The others read
+  test files too: `python-lint` without its security rules, `python-types`, `typescript-deps`, `go-dead` and the
+  Semgrep sensors.
 - `sensors_off = ["complexity"]`, first in `.rail/config.toml`, turns one off by its id; `["*"]` turns all of
   them off.
 - A `[[sensors]]` entry of the config with the same id takes the sensor's place. With it a project sets its own

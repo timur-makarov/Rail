@@ -53,13 +53,14 @@ SHOP = {
 # the folder from the checkout's root. A test run fails where a file of the folder says BROKEN, and a format check
 # where a line of a file ends in a space. A formatter that writes, which is what the fix step runs, takes those
 # spaces out of the files it is given, and its calls are written down apart, in $SHOP_LOG.fix. oxfmt's check is not
-# written down.
+# written down. The linters whose safe fixes the fix step runs first (ruff, oxlint) change nothing here and are
+# not written down: the real ones would mend what these tests plant for the formatter.
 TOOL = """\
 #!/bin/sh
 top=$(git rev-parse --show-toplevel)
 here=$(pwd -P)
 case "$here" in "$top") at=. ;; *) at=${here#"$top"/} ;; esac
-case "$(basename "$0")" in uv) kind='*.py' ;; *) kind='*.ts' ;; esac
+case "$(basename "$0")" in ruff|oxlint) exit 0 ;; uv) kind='*.py' ;; *) kind='*.ts' ;; esac
 case "$(basename "$0") $*" in
   "uv run ruff format --force-exclude "*|"oxfmt --no-error-on-unmatched-pattern "*)
     echo "$(basename "$0") $at: $*" >> "$SHOP_LOG.fix"
@@ -112,7 +113,7 @@ class ShopTest(RailTest):
                 f.write(text)
         tools = os.path.join(self.tmp, "tools")
         os.makedirs(tools)
-        for name in ("uv", "pnpm", "pip-audit", "oxfmt"):
+        for name in ("uv", "pnpm", "pip-audit", "oxfmt", "ruff", "oxlint"):
             with open(os.path.join(tools, name), "w") as f:
                 f.write(TOOL)
             os.chmod(os.path.join(tools, name), stat.S_IRWXU)

@@ -1,0 +1,382 @@
+"""The Python profile's gates, with the real tools: the sensors `python-lint` (ruff) and `python-types`
+(basedpyright), each with Rail's settings and none of the project's, and the fix step's safe fixes. A sensor test
+plants violations on lines a change adds and runs `rail sensors`; the fix step's test ships a change. A test is
+skipped where a tool is missing, and fails there under `python3 tests/run.py --languages`."""
+
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from railtest import ENGINE, Fixture, RailTest  # noqa: E402
+from test_languages import STRICT, have, read, stand_ins  # noqa: E402
+
+sys.path.insert(0, os.path.join(ENGINE, "sensors"))
+import ruff_check  # noqa: E402
+
+TOOLS = ("uv", "ruff", "basedpyright")
+
+# A project that runs on Python 3.8, with ruff settings of its own: a style Rail's fixes must keep (one import a
+# line), and E501 answered by a `noqa` comment.
+PYPROJECT = """[project]
+name = "shapes"
+version = "0.1.0"
+requires-python = ">=3.8"
+dependencies = []
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+"""
+LOCK = """version = 1
+revision = 3
+requires-python = ">=3.8"
+
+[[package]]
+name = "shapes"
+version = "0.1.0"
+source = { virtual = "." }
+"""
+AREA = '''"""Areas of shapes."""
+
+
+def square(side: int) -> int:
+    """The area of a square."""
+    return side * side
+'''
+TEST_AREA = """import unittest
+
+from shapes.area import square
+
+
+class AreaTest(unittest.TestCase):
+    def test_a_square_of_three_is_nine(self) -> None:
+        self.assertEqual(square(3), 9)
+"""
+FILES = {"pyproject.toml": PYPROJECT, "uv.lock": LOCK,
+         ".gitignore": ".venv/\n__pycache__/\n.ruff_cache/\n.claude/worktrees/\n",
+         "src/shapes/__init__.py": '"""Shapes."""\n', "src/shapes/area.py": AREA, "tests/test_area.py": TEST_AREA}
+
+# One rule of each family of the report set ruff runs, by code, and the line that breaks it. The first entries
+# are written as a module, in this order.
+LINT = '''import datetime
+import importlib
+import logging
+import os
+
+LOG = logging.getLogger(__name__)
+
+
+class Box:
+    names: list = []
+
+
+def load(name, seen=[]):
+    seen.append(name)
+    return importlib.import_module(name)
+
+
+def run(text):
+    try:
+        return eval(text)  # noqa: S307
+    except:
+        return None
+
+
+def number(text):
+    try:
+        return int(text)
+    except Exception:
+        LOG.error(f"not a number: {text}")
+        return 0
+
+
+def stamp():
+    return datetime.datetime.now()
+
+
+def pairs(a, b):
+    return list(zip(a, b))
+
+
+def first(items):
+    return list(items)[0]
+
+
+def size(items):
+    return len(items)  # type: ignore
+'''
+FAMILIES = {  # code: what it stands for
+    "F401": "pyflakes: an unused import",
+    "B006": "bugbear: a mutable default",
+    "TID251": "tidy imports: an import whose name is computed",
+    "S307": "bandit: eval, with a `noqa` that hides nothing",
+    "E722": "pycodestyle: a bare except",
+    "BLE001": "blind except: `except Exception`",
+    "G004": "logging: an f-string",
+    "TRY400": "tryceratops: error() in an except",
+    "DTZ005": "datetimez: now() with no time zone",
+    "RUF015": "ruff: the first item of a whole list",
+    "PGH003": "pygrep hooks: a blanket `type: ignore`",
+}
+LINT_CLEAN = '''import logging
+
+LOG = logging.getLogger(__name__)
+
+
+def number(text: str) -> int:
+    try:
+        return int(text)
+    except ValueError:
+        LOG.exception("not a number: %s", text)
+        return 0
+'''
+
+# One rule of each family basedpyright reports, and a value from the project's environment used wrongly.
+TYPES = '''import json
+from http.server import BaseHTTPRequestHandler
+from typing import override
+
+from measure import scale
+
+
+def parse(text: str) -> object:
+    found = json.loads(text)
+    return found
+
+
+def double(value):
+    return value * 2
+
+
+def count(text: str) -> int:
+    return len(text) + "1"  # type: ignore
+
+
+class Quiet(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+def doubled() -> int:
+    int("3")
+    return scale("2")
+
+
+def width(text: str) -> int:
+    return len(text.split())  # pyright: ignore[reportAny]
+
+
+
+@override
+def __str__() -> str:
+    return "typed"
+'''
+TYPE_RULES = {  # rule: what it stands for
+    "reportAny": "the `any` rules: a value of type Any",
+    "reportMissingParameterType": "the unknown-type rules: a parameter with no annotation",
+    "reportOperatorIssue": "a plain type error, with a `type: ignore` that hides nothing",
+    "reportImplicitOverride": "an override that does not say so",
+    "reportArgumentType": "a function of the project's environment called wrongly",
+    "pyright-comment": "a `# pyright:` comment, which basedpyright can't be told to ignore",
+    "reportAttributeAccessIssue": "a name the Python the project declares lacks: override is 3.12's",
+}
+TYPES_CLEAN = '''from measure import scale
+
+
+def doubled(value: int) -> int:
+    int("3")
+    return scale(value) * 2
+'''
+MEASURE = "def scale(value: int) -> int:\n    return value * 10\n"
+
+
+def found(brief, sensor):
+    """{(path, the rule's code or name)} of a sensor's lines in a brief."""
+    seen = set()
+    for line in brief.splitlines():
+        if f". Sensor {sensor}" not in line:
+            continue
+        m = re.match(r"^(\S+?):\d+(?:-\d+)?: (?:([A-Z]+[0-9]+) |.*\(([\w-]+)\)\. Sensor)", line)
+        if m:
+            seen.add((m.group(1), m.group(2) or m.group(3)))
+    return seen
+
+
+class Gates(RailTest):
+    def setUp(self):
+        super().setUp()
+        missing = [tool for tool in TOOLS if not have(tool)]
+        if missing:
+            said = f"the Python gates need {', '.join(missing)} on this machine"
+            self.fail(said) if STRICT else self.skipTest(said)
+
+    def claimed(self, files=None, scope=("src/**", "tests/**"), check="uv run pytest -q"):
+        """The project, set up for Rail with only the Python sensors on, and ticket 1 claimed: (fixture, worktree)."""
+        source = os.path.join(self.tmp, "source")
+        for path, text in {**FILES, **(files or {})}.items():
+            os.makedirs(os.path.dirname(os.path.join(source, path)), exist_ok=True)
+            with open(os.path.join(source, path), "w") as f:
+                f.write(text)
+        p = Fixture(os.path.join(self.tmp, "shapes"), tree=source, init=False)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        p.rail("init")
+        text = stand_ins(read(p.path(".rail/config.toml")))
+        text = text.replace("\nsensors_off = []", '\nsensors_off = ["duplication", "complexity"]', 1)
+        p.write(".rail/config.toml", text)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "set up Rail")
+        listed = ", ".join(f'"{s}"' for s in scope)
+        p.add(f'+++\ntitle = "Shapes"\ntier = "AUTO"\nscope_paths = [{listed}]\n+++\n\n## Why\nShapes.\n\n'
+              f"## Done Contract\n- Check: `{check}`\n")
+        claimed = p.rail("next")
+        self.assertEqual(claimed["reason"]["code"], "IMPLEMENT", claimed)
+        return p, p.worktree("1")
+
+    def sensors(self, p, expect):
+        answer = p.rail("sensors", "1", expect=expect)
+        return answer["action"]["brief"] if expect else ""
+
+    def test_lint_fails_a_rule_of_each_family_on_added_lines_and_a_noqa_hides_nothing(self):
+        p, work = self.claimed()
+        p.write("src/shapes/bad.py", LINT, base=work)
+        # In a test file the security rules are off and the others are not.
+        p.write("tests/test_bad.py", "import os\n\n\ndef test_eval() -> None:\n    assert eval('1') == 1\n", base=work)
+        brief = self.sensors(p, 3)
+        lint = found(brief, "python-lint")
+        for code, what in FAMILIES.items():
+            self.assertIn(("src/shapes/bad.py", code), lint, what)
+        self.assertIn(("tests/test_bad.py", "F401"), lint)
+        self.assertNotIn(("tests/test_bad.py", "S307"), lint)
+        # Recorded only: a mutable class default (RUF012). For a project on 3.8, zip() has no `strict=` (B905).
+        self.assertNotIn("RUF012", brief)
+        self.assertNotIn("B905", brief)
+        self.assertIn("Sensor python-lint: Change the code so that the rule no longer applies", brief)
+        # The same change without them passes.
+        os.remove(os.path.join(work, "tests/test_bad.py"))
+        p.write("src/shapes/bad.py", LINT_CLEAN, base=work)
+        self.sensors(p, 0)
+
+    def test_a_file_level_noqa_hides_nothing_and_the_project_settings_loosen_nothing(self):
+        p, work = self.claimed()
+        p.write("pyproject.toml", PYPROJECT + '\n[tool.ruff.lint.per-file-ignores]\n"src/**" = ["S"]\n', base=work)
+        p.write("ruff.toml", 'extend-exclude = ["src"]\n', base=work)
+        p.write("src/shapes/calc.py", "# ruff: noqa\n\n\ndef run(text: str) -> object:\n    return eval(text)\n",
+                base=work)
+        self.assertIn(("src/shapes/calc.py", "S307"), found(self.sensors(p, 3), "python-lint"))
+
+    def test_lint_runs_with_the_python_version_the_project_declares(self):
+        p, work = self.claimed()
+        p.write("pyproject.toml", PYPROJECT.replace(">=3.8", ">=3.10"), base=work)
+        p.write("src/shapes/pairs.py", "def pairs(a: list[int], b: list[int]) -> object:\n    return list(zip(a, b))\n",
+                base=work)
+        self.assertIn(("src/shapes/pairs.py", "B905"), found(self.sensors(p, 3), "python-lint"))
+
+    def test_types_fail_a_rule_of_each_family_on_added_lines_whatever_the_project_says(self):
+        p, work = self.claimed()
+        # The project's own settings turn the check off: they are not read.
+        p.write("pyproject.toml", PYPROJECT + '\n[tool.basedpyright]\ntypeCheckingMode = "off"\nreportAny = false\n',
+                base=work)
+        # A package of the project's environment, which its setup made.
+        [packages] = glob.glob(os.path.join(work, ".venv", "lib", "python*", "site-packages"))
+        os.makedirs(os.path.join(packages, "measure"))
+        with open(os.path.join(packages, "measure", "__init__.py"), "w") as f:
+            f.write(MEASURE)
+        p.write("src/shapes/typed.py", TYPES, base=work)
+        p.write("src/shapes/loose.py", "# pyright: basic\n\n\ndef half(value):\n    return value / 2\n", base=work)
+        brief = self.sensors(p, 3)
+        types = found(brief, "python-types")
+        for rule, what in TYPE_RULES.items():
+            self.assertIn(("src/shapes/typed.py", rule), types, what)
+        # The comment lowers the file to basedpyright's `basic` mode, which wants no annotation, so the comment
+        # itself is the finding.
+        self.assertIn(("src/shapes/loose.py", "pyright-comment"), types)
+        self.assertNotIn("reportMissingImports", brief)  # the environment's package is found
+        self.assertNotIn("reportUnusedCallResult", brief)  # a rule the set turns off
+        self.assertIn("Sensor python-types: Make every type known", brief)
+        # Nothing is written into the project: its settings go to a folder of their own.
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=work,
+                                capture_output=True, text=True).stdout.split("\n")
+        self.assertEqual(sorted(line[3:] for line in status if line),
+                         ["pyproject.toml", "src/shapes/loose.py", "src/shapes/typed.py"])
+        # The same change without them passes.
+        os.remove(os.path.join(work, "src/shapes/loose.py"))
+        p.write("src/shapes/typed.py", TYPES_CLEAN, base=work)
+        self.sensors(p, 0)
+
+    def test_what_old_lines_hold_fails_nothing(self):
+        p, work = self.claimed(files={"src/shapes/legacy.py": LINT, "src/shapes/old_types.py": TYPES.replace(
+            "from measure import scale\n", "").replace('return scale("2")', "return 2")})
+        p.write("src/shapes/legacy.py", LINT + "\n\ndef three() -> int:\n    return 3\n", base=work)
+        p.write("src/shapes/area.py", AREA + '\n\ndef rectangle(width: int, height: int) -> int:\n    """The area of a'
+                ' rectangle."""\n    return width * height\n', base=work)
+        self.sensors(p, 0)
+
+    def test_the_fix_step_commits_the_safe_fixes_for_the_projects_python_and_keeps_its_own_checks_passing(self):
+        # The file has a `noqa` already: a change can't add one (the seed's rule no-new-suppressions).
+        old = '''from typing import List
+from typing import Optional
+
+LONG = "{long}"  # noqa: E501
+
+
+def first(items: List[int], default: Optional[int] = None) -> Optional[int]:
+    for item in items:
+        return item
+    return default
+'''.replace("{long}", "a" * 100)
+        p, work = self.claimed(files={"src/shapes/lists.py": old})
+        original = old + '''
+
+def doubled(items: List[int]) -> List[int]:
+    return list(x * 2 for x in items)
+
+
+def name() -> str:
+    """The name."""
+    pass
+    return str("shapes")
+'''
+        p.write("src/shapes/lists.py", original, base=work)
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", "1", expect=None)
+        self.assertEqual(shipped["state"], "merge-ready", json.dumps(shipped, indent=1))
+        [receipt] = [s for s in shipped["steps"] if s["step"] == "fix"]
+        self.assertEqual(receipt["detail"], "changed and committed src/shapes/lists.py")
+        fixed = p.git("show", "1-shapes:src/shapes/lists.py")
+        # Safe fixes: a needless `pass` and a str() of a string are gone.
+        self.assertEqual(fixed, original.replace("    pass\n", "").replace('str("shapes")', '"shapes"'))
+        # Kept: the unsafe fix (a list of a generator), the project's import style, its `noqa`, and the typing
+        # names a project on 3.8 needs.
+        self.assertIn("list(x * 2 for x in items)", fixed)
+        self.assertIn("# noqa: E501", fixed)
+        self.assertIn("from typing import List\nfrom typing import Optional\n", fixed)
+        verified = [s for s in shipped["steps"] if s["step"].startswith("verify")]
+        self.assertTrue(verified and all(s["result"] == "pass" for s in verified), shipped["steps"])
+
+
+class Versions(unittest.TestCase):
+    def test_the_lowest_python_a_project_declares(self):
+        cases = {">=3.8": (3, 8), ">=3.8.1,<4": (3, 8), "^3.9": (3, 9), ">=3.10 <4.0": (3, 10), "3.11.*": (3, 11),
+                 "~=3.12": (3, 12), "3.8 || 3.9": (3, 8), "<3.12": None, ">=3.9 || <3": None}
+        for spec, lowest in cases.items():
+            with self.subTest(spec):
+                self.assertEqual(ruff_check.lowest(spec), lowest)
+
+
+if __name__ == "__main__":
+    unittest.main()
