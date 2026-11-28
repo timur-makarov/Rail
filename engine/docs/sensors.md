@@ -20,6 +20,12 @@ first. Each sensor whose `paths` the change touches runs in the ticket's worktre
 within the same `timeout_secs` as a check. A failure counts toward the retry budget like any step
 (`rail docs retries`). With no sensor due, the step is not run, and a project with no sensor has no such step.
 
+**Before the ship.** `rail sensors NN`, or `rail sensors` in the ticket's worktree, runs the same sensors on
+the change as the worktree has it now: edits that are not committed and files git does not track yet count as
+the change. It keeps the same violations the step would, prints them the same way, and records nothing, so it
+is no attempt and writes no event. A worker run started by `rail work` may call it. The build guide asks the
+worker to run it before `rail advance`, as it runs the checks; the step at ship stays the one that counts.
+
 **What a violation is.** A line of the output of the form `path:line: message`. A range (`path:12-18:`) and a
 column (`path:12:5:`) are read too, colour codes are stripped, and a path may be absolute or start with `./`.
 Any other line is ignored. Set the tool to print one violation a line, and turn off any cap it puts on

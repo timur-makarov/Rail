@@ -83,6 +83,33 @@ class Sensors(RailTest):
         self.assertEqual(again["reason"]["code"], "STEP_FAILED")
         self.assertIn("failed at 'sensors': 1 violations: words", again["action"]["brief"])
 
+    def test_rail_sensors_runs_them_on_work_that_is_not_committed_and_records_nothing(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        nothing = p.rail("sensors", "1")
+        self.assertEqual((nothing["reason"]["code"], nothing["steps"]), ("SENSORS", [{"step": "sensors", "status": "not_run"}]))
+        journal = p.git("log", "--oneline", "1-fix-add")
+        # An edit that is not committed, and a file git does not track yet: both are the change so far.
+        p.write("src/calc.py", FIXED + "\n\ndef more():\n    return 1  # FIXME later\n", base=work)
+        p.write("src/new.py", "LIMIT = 3  # FIXME a guess\n", base=work)
+        found = p.rail("sensors", "1", expect=3, env_extra={"RAIL_WORKER": "1"})  # a worker run may call it
+        self.assertEqual(step(found, "sensors"), {"step": "sensors", "status": "ran", "result": "fail",
+                                                  "detail": "2 violations: words"})
+        brief = found["action"]["brief"]
+        self.assertIn("src/calc.py:11: the word FIXME. Sensor words: Say it another way.", brief)
+        self.assertIn("src/new.py:1: the word FIXME", brief)
+        self.assertNotIn("src/calc.py:6", brief)  # the base's own FIXME
+        self.assertIn("recorded nothing and is no attempt", brief)
+        # Nothing was committed and no attempt counted: the ticket's brief is still its work, not a failed step.
+        self.assertEqual(p.git("log", "--oneline", "1-fix-add"), journal)
+        self.assertEqual(p.rail("next", "--ticket", "1")["reason"]["code"], "IMPLEMENT")
+        self.assertIn("src/new.py", p.git("status", "--porcelain", cwd=work))
+        p.write("src/calc.py", FIXED, base=work)
+        os.remove(os.path.join(work, "src", "new.py"))
+        clean = p.rail("sensors", cwd=work)  # with no number: the ticket of the worktree it runs in
+        self.assertEqual(step(clean, "sensors"), {"step": "sensors", "status": "ran", "result": "pass"})
+        self.assertIn("find nothing on the lines this change adds so far", clean["action"]["brief"])
+
     def test_code_that_only_moved_is_not_new(self):
         p = self.claimed(check="grep -q legacy src/old.py")
         work = p.worktree("1")

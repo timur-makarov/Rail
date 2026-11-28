@@ -126,12 +126,28 @@ def due(project, changed):
     return [s for s in project.config["sensors"] if any(match_any(s.get("paths") or ["**"], p) for p in changed)]
 
 
-def step(project, nn, ref, cwd, run, patch_id, changed):
-    """The `sensors` step, last at ship and in CI. Returns whether it passed."""
+def untracked(project, cwd):
+    """{path: {line number: False}} for the files of a worktree that git does not track yet and does not ignore: a
+    change that is not committed has them, and every line of one is new."""
+    found = {}
+    names = gitx.git(["ls-files", "--others", "--exclude-standard", "-z", "--", *PRODUCT_SPEC], cwd, check=False).stdout
+    for path in filter(None, names.split("\0")):
+        try:
+            with open(os.path.join(cwd, path), encoding="utf-8", errors="replace") as f:
+                found[path] = {n: False for n in range(1, len(f.read().splitlines()) + 1)}
+        except OSError:
+            pass
+    return found
+
+
+def check(project, nn, ref, cwd, changed, loose=False):
+    """Runs the sensors the change touches and keeps what fails it. Returns None with no sensor due, else a dict:
+    `passed`; `detail` and `output` when it did not; `status` ("could_not_run" when a tool did not start or crashed);
+    `ms`; `excused`, what a SENSOR(NN) comment answered. With `loose` the change is the worktree as it stands, files
+    git does not track yet included, and `ref` is None."""
     sensors = due(project, changed)
     if not sensors:
-        run.not_run("sensors")  # no receipt at all in a project with no sensor
-        return True
+        return None
     added, kept, excused, ms_all = None, [], [], 0
     with base_files(project) as env:
         for sensor in sensors:
@@ -142,30 +158,44 @@ def step(project, nn, ref, cwd, run, patch_id, changed):
                 continue
             shown = f"$ {sensor['command']}\n{tail(ANSI.sub('', output))}"
             if code is None:
-                return run.record("sensors", False, patch_id, f"{sensor['id']}: timeout", ms_all, output=shown)
+                return {"passed": False, "detail": f"{sensor['id']}: timeout", "output": shown, "ms": ms_all}
             if code not in (sensor.get("violations_exit") or [1]):
                 missing = could_not_run(code)
                 detail = f"{sensor['id']}: {missing or f'exit {code}, which the sensor does not declare'}"
-                return run.record("sensors", False, patch_id, detail, ms_all, status="could_not_run",
-                                  output=shown if missing else f"{shown}\n\n{HELP}")
+                return {"passed": False, "detail": detail, "ms": ms_all, "status": "could_not_run",
+                        "output": shown if missing else f"{shown}\n\n{HELP}"}
             if added is None:
                 added = added_lines(project, ref, cwd)
+                if loose:
+                    added.update(untracked(project, cwd))
             held = []
             kept += [(sensor, v) for v in new(project, violations(output, cwd), added, cwd, held)]
             excused += [{"sensor": sensor["id"], "path": path, "line": start, "message": message, "marker_line": at,
                          "marker": text} for path, start, end, message, at, text in held]
-    # What a SENSOR(NN) comment answered is kept with the step: the triage step asks about each (rail docs triage).
-    more = {"excused": excused} if excused else {}
     if not kept:
-        return run.record("sensors", True, patch_id, None, ms_all, **more)
+        return {"passed": True, "ms": ms_all, "excused": excused}
     ids = list(dict.fromkeys(sensor["id"] for sensor, _ in kept))
     lines = [f"{path}:{start}{'' if end == start else f'-{end}'}: {message}. Sensor {sensor['id']}"
              + (f": {sensor['fix']}" if sensor.get("fix") else "") for sensor, (path, start, end, message) in kept]
     lines.append(f"Each is on a line this change adds. Where a sensor is wrong about a line, say why in a comment on"
                  f" that line or the one above it: SENSOR({nn}): the reason. A run that did not write the change judges the reason"
                  f" before the review, and a reason that does not hold comes back to you.")
-    return run.record("sensors", False, patch_id, f"{len(kept)} violations: {', '.join(ids)}", ms_all,
-                      output="\n".join(lines), **more)
+    return {"passed": False, "detail": f"{len(kept)} violations: {', '.join(ids)}", "output": "\n".join(lines),
+            "ms": ms_all, "excused": excused}
+
+
+def step(project, nn, ref, cwd, run, patch_id, changed):
+    """The `sensors` step, last at ship and in CI. Returns whether it passed."""
+    found = check(project, nn, ref, cwd, changed)
+    if found is None:
+        run.not_run("sensors")  # no receipt at all in a project with no sensor
+        return True
+    # What a SENSOR(NN) comment answered is kept with the step: the triage step asks about each (rail docs triage).
+    more = {"excused": found["excused"]} if found.get("excused") else {}
+    if found.get("status"):
+        more["status"] = found["status"]
+    return run.record("sensors", found["passed"], patch_id, found.get("detail"), found["ms"],
+                      **({"output": found["output"]} if found.get("output") else {}), **more)
 
 
 def markers(project, ref, cwd=None):

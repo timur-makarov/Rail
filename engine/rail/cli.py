@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from . import areas, gitx, guard, hooks, history, rules, steps, tools
-from .project import NON_PRODUCT, Project, event, events_path, started_again, ticket_path
+from .project import NON_PRODUCT, PRODUCT_SPEC, Project, event, events_path, started_again, ticket_path
 from .state import OPEN, derive, floor, ticket_kinds
 from .table import TRANSITIONS, WAIT_KINDS, adopted_line, end_with, first_match
 from .table import render as render_brief
@@ -21,7 +21,7 @@ from .hidden import strip_hidden
 from .util import RailError, age, cloud, could_not_run, disposable, match_any, parse_iso, session_url, shell
 
 VERBS = ("init", "add", "adopt", "accept", "amend", "answer", "next", "advance", "status", "context", "drop", "doctor", "ci",
-         "consult", "docs", "intake", "sweep", "source", "provision", "save", "stats", "work")
+         "consult", "docs", "intake", "sweep", "source", "provision", "save", "sensors", "stats", "work")
 STALE_DAYS = 3
 
 
@@ -1916,6 +1916,34 @@ def cmd_context(project, args):
     return answer(code="CONTEXT", **areas.context(project, project.base_ref))
 
 
+def cmd_sensors(project, args):
+    """The sensors on the change as the ticket's worktree has it now, files git does not track yet included: what
+    the `sensors` step of the next ship would find. It records nothing, so it is no attempt: the ship's own run is
+    the one that counts."""
+    from . import sensors
+    t = project.find(args.ticket or requested(project, args), project.tickets())
+    if not t.worktree:
+        raise RailError(f"ticket {t.id} has no worktree on this machine: rail next --ticket {t.id} makes one",
+                        code="NO_WORKTREE")
+    base = gitx.out(["merge-base", project.base_ref, "HEAD"], t.worktree)
+    changed = sorted(set(gitx.out(["diff", "--name-only", base, *PRODUCT_SPEC], t.worktree).splitlines())
+                     | set(sensors.untracked(project, t.worktree)))
+    found = sensors.check(project, t.id, None, t.worktree, changed, loose=True)
+    if found is None:
+        return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[{"step": "sensors", "status": "not_run"}],
+                      action={"kind": "rest", "brief": "No sensor runs on the files this change touches so far."})
+    receipt = {"step": "sensors", "status": found.get("status") or "ran", "result": "pass" if found["passed"] else "fail",
+               **({"detail": found["detail"]} if found.get("detail") else {})}
+    if found["passed"]:
+        brief = "The sensors find nothing on the lines this change adds so far. The ship runs them again."
+        return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[receipt],
+                      action={"kind": "rest", "brief": brief})
+    brief = (f"{found['output']}\n\nThis run recorded nothing and is no attempt. Mend each line, run rail sensors"
+             f" {t.id} again, and ship when it finds nothing.")
+    return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[receipt],
+                  action={"kind": "agent_task", "brief": brief})
+
+
 def cmd_drop(project, args):
     project.sync()
     tickets, facts = load(project)
@@ -2626,6 +2654,7 @@ def parser():
                   ticket=False)
     source.add_argument("name", nargs="?", help="the source, .rail/sources/NAME.md")
     verb("save", "commit and push the work in flight as it is, with no checks")
+    verb("sensors", "run the sensors on the change as the worktree has it now, before a ship; it records nothing")
     verb("work", "run [worker] command on a ticket's agent task and record the run; it ships nothing: run rail advance"
                  " NN after it")
     stats_ = verb("stats", "what the merged tickets' journals say: tickets by tier, failed steps, and the reviewer's"

@@ -39,6 +39,7 @@ heading. The brief gets the sections in the order named.
 
 A page that only applies at a step the engine knows lives with the engine, in `.rail/engine/guides/`:
 `build.md`, `findings.md` and `conflict.md`. They are not skills, because nothing but the brief needs them.
+The sentence of `build.md` that tells the worker to run `rail sensors` has not been tested with a model run.
 
 The pages in `.claude/skills/` are Claude Code skills, so a session with no ticket can use them too. Three
 are for the time before a ticket exists, with a person present. Each is optional, and stopping after any of
