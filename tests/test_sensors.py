@@ -304,7 +304,87 @@ class Sensors(RailTest):
                 ("command = 'python3 \"$RAIL_SENSORS/find.py\"'", "command = ' '", "config: sensors[0] needs a command"),
                 ('fix = "Say it another way."', 'ok_exit = ["0"]', "config: sensors[0].ok_exit must be a list of exit codes"),
                 ('paths = ["src/**"]', "paths = [1]", "config: sensors[0].paths must be a list of strings"),
+                ('fix = "Say it another way."', 'compare = "all"',
+                 'config: sensors[0].compare is "base" or "tool"; got "all"'),
                 ('fix = "Say it another way."', "exit = [1]", "config: unknown key 'sensors[0].exit'"))):
             self.assertIn(old, SENSOR)
             p = self.fixture(name=f"p{n}", config=CONFIG + SENSOR.replace(old, new))
             self.assertIn(said, p.rail("status", expect=None)["reason"]["message"])
+
+
+# A stand-in for a dead-code tool: it reports every function of src/ whose name is nowhere else in src/, and
+# writes down where it ran.
+DEAD = '''import os
+import re
+import sys
+
+with open(os.environ["DEAD_LOG"], "a") as f:
+    f.write(os.getcwd() + "\\n")
+texts = {}
+for root, _, names in os.walk("src"):
+    for name in sorted(n for n in names if n.endswith(".py")):
+        with open(os.path.join(root, name)) as f:
+            texts[os.path.join(root, name)] = f.read()
+everything = "\\n".join(texts.values())
+found = 0
+for path, text in sorted(texts.items()):
+    for n, line in enumerate(text.splitlines(), 1):
+        m = re.match(r"def (\\w+)\\(", line)
+        if m and len(re.findall(rf"\\b{m.group(1)}\\b", everything)) == 1:
+            print(f"{path}:{n}: nothing calls {m.group(1)}")
+            found += 1
+sys.exit(1 if found else 0)
+'''
+DEAD_SENSOR = '''
+[[sensors]]
+id = "dead"
+paths = ["src/**"]
+command = 'python3 "$RAIL_SENSORS/dead.py"'
+compare = "base"
+fix = "Remove it."
+'''
+CALLS = "def add(a, b):\n    return helper(a) - b\n\n\ndef helper(a):\n    return a\n\n\ndef old():\n    return 0\n"
+
+
+class Compare(RailTest):
+    """A sensor that compares: what a change causes counts on a line it does not add (rail docs sensors)."""
+
+    def test_code_a_change_leaves_with_no_caller_fails_and_what_the_base_has_never_does(self):
+        log = os.path.join(self.tmp, "dead.log")
+        p = self.fixture(config=CONFIG + DEAD_SENSOR, files={".rail/sensors/dead.py": DEAD, "src/calc.py": CALLS})
+        plain = p.rail
+        p.rail = lambda *args, **kw: plain(*args, **{**kw, "env_extra": {"DEAD_LOG": log, **(kw.get("env_extra") or {})}})
+        p.add(ticket())
+        p.rail("next")
+        work = p.worktree("1")
+        # The base has two functions nothing calls, `add` and `old`. The change takes the last call of `helper` away.
+        p.write("src/calc.py", CALLS.replace("return helper(a) - b", "return a + b"), base=work)
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(step(failed, "sensors")["detail"], "1 violations: dead")
+        brief = failed["action"]["brief"]
+        self.assertIn("src/calc.py:5: nothing calls helper. Sensor dead: Remove it.", brief)  # a line it did not add
+        self.assertNotIn("nothing calls add", brief)
+        self.assertNotIn("nothing calls old", brief)
+        self.assertIn("Each is on a line this change adds, or, for dead, is something this change causes on a line"
+                      " it may not touch: the base branch does not have it.", brief)
+        # `rail sensors` finds the same in work that is not committed.
+        self.assertIn("nothing calls helper", p.rail("sensors", "1", expect=3)["action"]["brief"])
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n\n\ndef old():\n    return 0\n", base=work)
+        p.queue_reviews(CLEAN)
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+        # The base was read once, in a checkout of its own: its findings are kept for the base's commit.
+        with open(log) as f:
+            ran = f.read().splitlines()
+        self.assertEqual(len([path for path in ran if os.path.realpath(path) != os.path.realpath(work)]), 1)
+        self.assertEqual(len(ran), 4)
+
+    def test_a_sensor_whose_tool_compares_counts_every_line_it_prints(self):
+        sensor = SENSOR.replace('fix = "Say it another way."', 'fix = "Say it another way."\ncompare = "tool"')
+        p = self.fixture(config=CONFIG + sensor, files={
+            ".rail/sensors/find.py": FIND, ".rail/sensors/words.txt": "FIXME\n", "src/calc.py": LEGACY})
+        p.add(ticket())
+        p.rail("next")
+        p.write("src/calc.py", FIXED, base=p.worktree("1"))  # the FIXME is on a line of the base
+        failed = p.rail("advance", "1", expect=3)
+        self.assertIn("src/calc.py:6: the word FIXME. Sensor words", failed["action"]["brief"])

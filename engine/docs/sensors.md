@@ -42,6 +42,7 @@ command = 'python3 "$RAIL_SENSORS/find.py" src'
 ok_exit = [0]                      # no violations; [0] when left out
 violations_exit = [1]              # violations printed; [1] when left out
 tests = true                       # false: a violation in a test file fails nothing; true when left out
+compare = "base"                   # what the change causes counts on any line (below); left out: added lines only
 fix = "Say it another way."
 ```
 
@@ -98,6 +99,16 @@ comment excused (`excused` in its event), and a comment the change adds raises t
 does not hold comes back to the worker (`rail docs triage`). The briefs of the review and of the
 security seat list each marker a change adds, and ask for the reason to be judged: a marker with no reason
 that holds is a finding.
+
+**A sensor that compares.** Some findings are not on a line the change adds: a change that removes the last
+call of a function leaves it dead on a line the change never touched. A sensor with `compare` counts a finding
+wherever its line is. With `compare = "base"` the command runs twice, on the change and on the base the change
+started from, and what fails is each finding the base lacks: the same file and the same message, whatever the
+line number. The base is read in a checkout of its own where no `setup` ran, so the command must work on
+source text alone, and its findings are kept for the base's commit, so the checks of `rail work` and the ship
+after them read the base once. With `compare = "tool"` the tool made the comparison itself, as one that takes
+`$RAIL_BASE` does, and every finding it prints counts. A file that is renamed has its old findings counted as
+new. A `SENSOR(NN)` comment answers a finding of such a sensor as it answers any other.
 
 **Exit codes.** An exit in `ok_exit` passes. An exit in `violations_exit` has its output read. Any other exit
 is `could_not_run`: nothing was checked, and it counts as an attempt. The brief then tells two cases apart.
