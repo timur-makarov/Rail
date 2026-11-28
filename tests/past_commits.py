@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Rail's own sensors over the past commits of a repository, each as if it were a ticket's change.
 
-    python3 tests/past_commits.py CLONE [--commits 200] [--out report.json] [--only ID,ID]
+    python3 tests/past_commits.py CLONE [--commits 200] [--out report.json] [--only ID,ID] [--setup COMMAND]
 
 The question a sensor has to answer before it is on by default: how often would it have failed a change a person
 wrote and a project merged? For each of the newest commits on the first-parent line of CLONE's HEAD, the commit is
@@ -12,6 +12,11 @@ commit adds count, as at a ship. Nothing is written into CLONE but a worktree, w
 The report holds, per commit, each sensor's result with the violations kept; the summary on stdout gives, per
 sensor and per rule, the share of commits it fails, and each sensor's median and longest run. CLONE needs the
 history of the commits asked for (a shallow clone a little deeper than --commits will do).
+
+A sensor that reads types needs the project's dependencies: --setup names a command that installs them, run once
+in the worktree at the newest commit. What it leaves (.venv, node_modules, target) stays for the older commits,
+so a commit that needed other versions is checked against the newest ones. A sensor that compares with the base
+runs its command on each commit's parent too, in a scratch checkout where nothing is installed.
 """
 
 import argparse
@@ -23,16 +28,17 @@ import statistics
 import subprocess
 import sys
 import tempfile
-import types
 
 ENGINE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine")
 sys.path.insert(0, ENGINE)
 from rail import config as configmod, gitx, layout, sensors  # noqa: E402
 
 # The rule of a violation, from the words the tool ends or starts its message with.
-RULES = [("python-lint", re.compile(r"^([A-Z]+\d+) ")), ("typescript-lint", re.compile(r"\(([\w/-]+)\)\]$")),
-         ("go-lint", re.compile(r"\((\w+)\)$")),
-         ("rust-lint", re.compile(r"(unwrap|expect|panic|todo|unimplemented|dbg)", re.I))]
+RULES = [("python-lint", re.compile(r"^([A-Z]+\d+) ")), ("python-types", re.compile(r"\(([\w-]+)\)$")),
+         ("typescript-lint", re.compile(r"\(([\w/-]+)\)\]$")), ("typescript-types", re.compile(r"\((TS\d+)\)")),
+         ("typescript-deps", re.compile(r"\(fallow ([\w-]+)\)$")), ("go-lint", re.compile(r"\((\w+)\)$")),
+         ("rust-lint", re.compile(r"\(([\w:]+)\)$")), ("semgrep", re.compile(r"^([\w.-]+): "))]
+KEPT = ("target", "node_modules", ".venv")   # what a setup leaves, kept from one commit to the next
 
 
 def git(args, cwd):
@@ -41,29 +47,44 @@ def git(args, cwd):
 
 def rule_of(sensor, message):
     for name, pattern in RULES:
-        if sensor == name and (m := pattern.search(message)):
-            return m.group(1).lower() if sensor == "rust-lint" else m.group(1)
+        if (sensor == name or sensor.endswith("-" + name)) and (m := pattern.search(message)):
+            return m.group(1)
     return sensor
 
 
-def project_at(wt, parent):
-    """What the engine's sensors step needs of a project: the config with the tree's profiles added, and the base."""
+class Past:
+    """What the engine's sensors step needs of a project: the config with the tree's profiles added, the base, and
+    a cache, which a sensor that compares keeps its base run in."""
+
+    remote = None
+
+    def __init__(self, config, base_ref, root, notes):
+        self.config, self.base_ref, self.root, self.notes = config, base_ref, root, notes
+
+    def cache_read(self, kind, key):
+        return self.notes.get((kind, key))
+
+    def cache_write(self, kind, key, value):
+        self.notes[(kind, key)] = value
+
+
+def project_at(wt, parent, notes):
     config = copy.deepcopy(configmod.DEFAULTS)
     found = layout.extras([layout.Layout(layout.checkout(wt), config)])
     config["tests"]["paths"] = found["tests"]
     config["size"]["exclude"] = found["generated"]
     config["sensors"] = sensors.merged([], found["sensors"], [])
-    return types.SimpleNamespace(config=config, base_ref=parent, root=wt, remote=None)
+    return Past(config, parent, wt, notes)
 
 
-def one(wt, sha, only):
+def one(wt, sha, only, notes):
     parent = git(["rev-parse", "--verify", "--quiet", f"{sha}^1"], wt).stdout.strip()
     if not parent:
         return None
     git(["checkout", "--quiet", "--detach", "--force", sha], wt)
-    git(["clean", "-fdq", "-e", "target", "-e", "node_modules"], wt)
+    git(["clean", "-fdq", *(x for name in KEPT for x in ("-e", name))], wt)
     changed = [p for p in git(["diff", "--name-only", parent, sha], wt).stdout.splitlines() if p]
-    project = project_at(wt, parent)
+    project = project_at(wt, parent, notes)
     every = project.config["sensors"]
     results = {}
     for sensor in sensors.due(project, changed):
@@ -120,6 +141,7 @@ def main():
     parser.add_argument("--commits", type=int, default=200)
     parser.add_argument("--out")
     parser.add_argument("--only", help="sensor ids, comma-separated")
+    parser.add_argument("--setup", help="a command that installs the dependencies, run once at the newest commit")
     args = parser.parse_args()
     clone = os.path.abspath(args.clone)
     shas = git(["rev-list", "--first-parent", "-n", str(args.commits), "HEAD"], clone).stdout.split()
@@ -131,8 +153,13 @@ def main():
         if made.returncode:
             sys.exit(made.stderr)
         try:
+            if args.setup:
+                done = subprocess.run(["bash", "-c", args.setup], cwd=wt, capture_output=True, text=True, errors="replace")
+                print(f"setup: exit {done.returncode}" + (f"\n{(done.stdout + done.stderr)[-1500:]}" if done.returncode
+                                                          else ""), file=sys.stderr, flush=True)
+            notes = {}
             for n, sha in enumerate(shas, 1):
-                found = one(wt, sha, only)
+                found = one(wt, sha, only, notes)
                 if found:
                     commits.append(found)
                 failed = [k for k, r in (found or {"sensors": {}})["sensors"].items() if r["status"] != "pass"]

@@ -13,8 +13,9 @@ from railtest import FAKE, RailTest, ticket  # noqa: E402
 SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects", "go")
 STRICT = os.environ.get("RAIL_LANGUAGES") == "1"
 
-# Rail's other sensors would each run their tool at every step here; this file is about the Go ones.
-CONFIG = f"""sensors_off = ["duplication", "complexity"]
+# Rail's other sensors would each run their tool at every step here; this file is about go-lint and the fix
+# step. Nothing calls the code it plants, which is go-dead's finding (test_gates_shared).
+CONFIG = f"""sensors_off = ["duplication", "complexity", "go-dead"]
 
 [commands]
 verify = ""
