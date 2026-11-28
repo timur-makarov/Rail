@@ -4,6 +4,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -14,8 +15,10 @@ import (
 func answer(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	// The status is sent already; a client that went away is all that can fail here.
-	_ = json.NewEncoder(w).Encode(body)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		// The status is sent already; a client that went away is all that can fail here.
+		log.Printf("answering %d: %v", status, err)
+	}
 }
 
 // Handler serves the API over the store.

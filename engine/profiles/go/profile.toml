@@ -15,8 +15,10 @@ tests = ["**/*_test.go", "**/testdata/**"]
 # puts the repository's own commands in their place (rail docs languages). The `format` part is gofumpt, which
 # asks for all gofmt asks and more, run through golangci-lint with none of the project's settings (--no-config), so
 # no second program is installed for it; it prints what it would change and exits 1. `fix` is what Rail runs on
-# the files a change touches before the checks, and commits (rail docs languages): the same formatter, on the
-# touched files that match `files`, by name.
+# the files a change touches before the checks, and commits (rail docs languages): six linters' fixes, then the
+# same formatter. The fixes are given the packages of the touched files, never the files: golangci-lint takes named
+# files for a package outside the module, whose Go version is the newest, and `modernize` would then write code
+# the module's `go` line does not allow. What they change in the package's other files is put back.
 [[managers]]
 name = "go"
 lockfile = "go.sum"
@@ -28,7 +30,10 @@ verify = [
   { part = "tests", tool = "go", run = "go test -race ./..." },
   { part = "audit", tool = "govulncheck", run = "govulncheck ./..." },
 ]
-fix = [{ tool = "golangci-lint", files = ["*.go"], run = "golangci-lint fmt --no-config -E gofumpt {files}" }]
+fix = [
+  { tool = "golangci-lint", files = ["*.go"], run = 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}' },
+  { tool = "golangci-lint", files = ["*.go"], run = "golangci-lint fmt --no-config -E gofumpt {files}" },
+]
 
 [[rules]]
 id = "no-new-go-suppressions"
@@ -38,15 +43,18 @@ fix = "Fix the cause instead of silencing the check."
 why = "the Go profile: a linter silenced, or a test skipped"
 
 # The profile's sensor (rail docs sensors): what `verify` does not ask of old code and a change should not add. It
-# runs golangci-lint with Rail's own settings, never the project's: unused code, unused parameters, an error that
-# is not checked, a type assertion that panics. Test files are left out.
+# runs golangci-lint with Rail's own settings (sensors/golangci.yml), never the project's: every linter but 63 of
+# layout, names, limits, taste and lists only a project has. Among them errcheck, unused, unparam, govet with all
+# its analyzers but two, staticcheck, gosec, errorlint, noctx, bodyclose and nilerr. golangci-lint has no switch
+# that makes it ignore a `//nolint`: one that names no linter or gives no reason is reported by nolintlint, and the
+# rule above refuses any new one. Test files are left out.
 [[sensors]]
 id = "go-lint"
 command = 'golangci-lint run --allow-parallel-runners -c "$RAIL_ENGINE/sensors/golangci.yml" ./...'
 tools = ["golangci-lint"]
 tests = false
-# Not tested with a model run: the `fix` line, which the worker reads when the sensor fails its ship.
-fix = "Check the error, use the two-value form of the assertion, and remove what nothing uses."
+# Not tested with a model run: the fix line.
+fix = "Change the code so the linter named in brackets has nothing to say; a //nolint comment is not an answer."
 
 # Semgrep, with Semgrep's own rules for Go, on the files a change touches (rail docs sensors). The rules are
 # fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the

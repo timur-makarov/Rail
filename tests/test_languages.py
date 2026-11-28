@@ -277,11 +277,13 @@ class Defaults(RailTest):
         # The folder is where the command runs, so no command names it.
         self.assertTrue(found["tools/gen"]["verify"].startswith(
             "golangci-lint fmt --no-config -E gofumpt --diff ./... && go vet ./..."))
-        # The fix step is the formatter that verify's format part checks with, through the same runner.
+        # The fix step ends with the formatter that verify's format part checks with, through the same runner.
         self.assertEqual({name: [(s["tool"], s["run"]) for s in p["fix"]] for name, p in found.items()}, {
             "api": [("ruff", "poetry run ruff format --force-exclude {files}")],
-            "tools/gen": [("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
-            "tools/lint": [("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
+            "tools/gen": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),
+                          ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
+            "tools/lint": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),
+                           ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
             "web": [("oxfmt", "oxfmt --no-error-on-unmatched-pattern {files}")]})
         self.assertIn("poetry run pytest -q", found["api"]["verify"])
         self.assertIn("npx --no-install tsc --noEmit", found["web"]["verify"])
@@ -339,9 +341,11 @@ class Defaults(RailTest):
                     self.assertLessEqual(set(part), {"part", "run", "tool", "member"}, name)
                     for command in (part["run"], part.get("member", "")):
                         self.assertEqual(tomllib.loads("x = " + initmod.toml_string(command))["x"], command)
-                # The fix step: the formatter of the manager's own format part, which is a part of every manager.
+                # The fix step ends with the formatter of the manager's own format part, which is a part of every
+                # manager: a fix before it may leave a line the formatter would break.
                 formats = [part for part in manager["verify"] if part["part"] == "format"]
-                self.assertEqual([step["tool"] for step in manager["fix"]], [part["tool"] for part in formats], name)
+                self.assertEqual([step["tool"] for step in manager["fix"]][-1:],
+                                 [part["tool"] for part in formats], name)
                 for step in manager["fix"]:
                     self.assertLessEqual({"tool", "files", "run"}, set(step), name)
                     self.assertLessEqual(set(step), {"tool", "files", "run", "member"}, name)
