@@ -606,9 +606,7 @@ work found and left, each small and each its own change.
 | Python | No Poetry or pip project goes through a gate test | A gate test for each, on a machine with Poetry |
 | TypeScript | Not run: Yarn PnP, the workspaces of npm, Yarn and Bun, a `tsconfig.json` made only of `references` | A fixture for each |
 | TypeScript | `verbatimModuleSyntax` reports every import in a package with no `"type": "module"` | Leave the option out where the package is CommonJS |
-| All | Semgrep's whole rule set is on. Of 71 past commits it failed, 8 were failed by a `security` rule outside `audit`, and two rules sent a worker's ticket round (`rail docs sensors`, Changes people merged) | The owner's decision on which folders of rules stay; then the rules that are left, read one by one |
-| Python | `python-types` failed 51 of 260 past commits, nearly all for an unknown type that old code hands a new line | The owner's decision on whether the unknown-type rules stay for a project whose old code is not annotated |
-| TypeScript | `no-explicit-any` and `no-non-null-assertion` failed 73 of 270 past commits between them | The owner's decision on whether both stay |
+| All | Semgrep reads the security rules outside `audit`, a choice made by folder. No rule that is left was read by a person, and the cut set was not run over past commits | Run the past commits again with the cut set, and read each rule that still fails often |
 
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
@@ -2659,6 +2657,10 @@ Stated here once, as facts the features rest on.
   built that adopts it. A project switches a sensor off or replaces its entry; there is no switch for one
   rule, no effect between "blocks" and "off", and no count for each rule in `rail stats`. What is not built in
   is a page of entries a project copies (`proposals/tools-to-add.md`), not a feature (2026-11-28).
+- Semgrep reads only the rules of a `security` folder outside `audit`, without `use-defusedcsv`: the whole set
+  failed 71 of 1,330 past commits, 8 of them for such a rule. `python-types` keeps its rules for unknown types,
+  and `typescript-lint` keeps `no-explicit-any` and `no-non-null-assertion`, though they fail many changes
+  people merged: this is what strict settings on new lines mean (2026-11-29).
 
 ## Dropped
 

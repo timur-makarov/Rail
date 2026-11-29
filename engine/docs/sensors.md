@@ -22,7 +22,7 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 | `go-lint` | each Go module's folder | what golangci-lint reports with Rail's settings (`sensors/golangci.yml`) and none of the project's: every linter but 63 of layout, names, limits and taste. Among those on: errcheck, unused, unparam, govet, staticcheck, gosec, errorlint, noctx, bodyclose, nilerr, exhaustive. golangci-lint has no switch that makes it ignore a `//nolint`: a new one is refused by the profile's rule, and an old one above a function still hides that linter's findings inside it |
 | `python-dead` | each Python project's folder | a function, method, class or property that nothing refers to, or leaves one so by removing its last caller. vulture's findings, less every name that is written anywhere else in the repository's tracked files; what a decorator registers is left out. Compared with the base (below) |
 | `go-dead` | each Go module's folder | a function that no main package and no test reaches, or leaves one so. deadcode, compared with the base |
-| `python-semgrep`, `typescript-semgrep`, `go-semgrep`, `rust-semgrep` | each project's folder | a line that one of Semgrep's own rules for the language reports (Semgrep's rules, below) |
+| `python-semgrep`, `typescript-semgrep`, `go-semgrep`, `rust-semgrep` | each project's folder | a line that one of Semgrep's own security rules for the language reports (Semgrep's rules, below) |
 
 - A violation in a test file (`[tests] paths`, and each profile's test files) fails none of `duplication`,
   `complexity`, `typescript-lint`, `typescript-types`, `rust-lint`, `go-lint` and `python-dead`. The others read
@@ -56,19 +56,23 @@ them on. So Rail's repository holds none, and neither does a project's:
 - **Why a commit.** The registry's sets (`--config p/python`) are whatever is served that day: the same change
   could pass on Monday and fail on Tuesday, and a ship and its CI run could disagree. A new commit is a new set
   of rules, and a ticket's to try.
-- **What runs.** `semgrep scan` on the files the change adds or edits, with the rules of the language's folder
-  (TypeScript reads `typescript` and `javascript`), and with `--metrics=off`, `--disable-version-check` and
-  `--disable-nosem`: no usage data leaves the machine, and a `nosemgrep` comment hides nothing. A finding
-  reads `path:line: RULE: the rule's message`.
+- **What runs.** `semgrep scan` on the files the change adds or edits, with `--metrics=off`,
+  `--disable-version-check` and `--disable-nosem`: no usage data leaves the machine, and a `nosemgrep` comment
+  hides nothing. A finding reads `path:line: RULE: the rule's message`.
+- **Which rules.** Of the language's folder (TypeScript reads `typescript` and `javascript`), the rules of a
+  `security` folder that are in no `audit` folder below it: 131 rule files for Python, 78 for TypeScript, 19
+  for Go, 10 for Rust. An `audit` rule marks a place to look at, and the folders of correctness, best practice,
+  maintainability and portability hold taste that a profile's linter has already or a project may not share.
+  One security rule is left out, `python.lang.security.use-defusedcsv`, which reports every use of the `csv`
+  module and asks for a package in its place. The whole set was run first, and this is what it showed (Changes
+  people merged, below).
 - **Off.** `sensors_off = ["*-semgrep"]`, first in `.rail/config.toml`. A project that analyses other people's
   code as a service is not covered by the rules' licence, and switches it off or brings its own rules.
 - **Your own rules.** `RAIL_SEMGREP_RULES` names a folder to read in place of the fetched one, with one folder
   of rules for each language (`python/`, `go/`). Nothing is fetched then.
-- **Time.** Semgrep takes seconds to load a folder of rules before it reads a file: one changed Python file took
-  9.4 seconds on an idle 4-CPU machine with the 337 rule files of `python`, and 12.6 on a busy one. `rail work`
-  and the ship each run it. A change that touches no file of the language does not start it.
-- **What it stops.** Most of what the rules reported in changes people merged was not about security (Changes
-  people merged, below), and two rules sent a model's work round: see there before a team keeps the whole set.
+- **Time.** Semgrep takes seconds to load its rules before it reads a file: one changed file took 5.3 seconds
+  for Python on an idle 4-CPU machine, 3.7 for TypeScript, 2.0 for Go and 2.0 for Rust. `rail work` and the
+  ship each run it. A change that touches no file of the language does not start it.
 
 ## A project that has code already
 
@@ -130,9 +134,8 @@ python3 "$E/sensors/cargo-clippy.py"                                      # rust
   5 of `go-lint`, 2 in the TypeScript sample and 1 of `rust-lint` were mended by hand.
 - **The dead-code commands list everything**, old and new. `python-dead` and `go-dead` fail a ticket only for
   what its change leaves dead, so the list is for reading, not a debt to clear.
-- **Semgrep reads only changed files** as a sensor. Over a tree:
-  `semgrep scan --metrics=off --disable-version-check --config "$HOME/.local/share/rail/semgrep-rules/COMMIT/python" .`,
-  with the commit `.rail/engine/tools.toml` names.
+- **Semgrep reads only changed files** as a sensor. Over every tracked file, with the same rules:
+  `python3 "$E/sensors/semgrep_scan.py" python --all` (`typescript javascript`, `go` or `rust` for the others).
 - **The fix commands touch many files.** Ship them as a ticket of their own: a change that holds only what the
   tools wrote is read fast, and the mends by hand come after it, in tickets of a size a reviewer can check.
   Run the project's own `verify` before each ship, as for any change.
@@ -143,11 +146,11 @@ python3 "$E/sensors/cargo-clippy.py"                                      # rust
 
 `tests/past_commits.py` takes each of a project's last commits as if it were a ticket and runs the sensors on
 it. A commit that fails is a change a person wrote and a project merged, which a ticket would have had to mend
-or answer for with a `SENSOR` comment. Run on 2026-11-28 on eight open-source projects, with the settings as
-they are and no rule taken out for what the runs showed. Each cell is the share of the project's commits on
-which the sensor failed:
+or answer for with a `SENSOR` comment. Run on 2026-11-28 on eight open-source projects, with every rule of
+Semgrep's folders on; the other settings are as they are now. Each cell is the share of the project's commits
+on which the sensor failed:
 
-| Project | Language | Commits | Any sensor | Lint | Types | Dead code | Semgrep | `duplication` | `complexity` |
+| Project | Language | Commits | Any sensor | Lint | Types | Dead code | Semgrep, every rule | `duplication` | `complexity` |
 |---|---|---|---|---|---|---|---|---|---|
 | httpx | Python | 200 | 18% | 6% | 15% | 0% | 2% | 0% | 0% |
 | flask | Python | 60 | 35% | 8% | 35% | 0% | 17% | 0% | 0% |
@@ -174,7 +177,9 @@ hours on one machine.
   (`go.lang.security.audit.xss.no-direct-write-to-responsewriter` on 13 of chi's commits, an HTTP router), or
   by a rule that is not about security: `typescript.react.portability.i18next.jsx-not-internationalized` on
   14, `javascript.lang.correctness.missing-template-string-indicator` on 13,
-  `python.lang.maintainability.useless-inner-function` on 8.
+  `python.lang.maintainability.useless-inner-function` on 8. So the set was cut to the security rules outside
+  `audit`. Counted from the same runs, the rules that are left fail 8 of the 1,330 commits and the column
+  "Any sensor" falls with it; the commits were not run again with the cut set.
 - **Dead code.** `python-dead` failed none of 260, `go-dead` 6 of 400, `typescript-deps` 11 of 270.
 
 Six small tickets on the Python sample were each given twice to a worker (Sonnet) through `rail work` with
@@ -191,6 +196,10 @@ the ticket cannot give:
 - `python.lang.best-practice.arbitrary-sleep` reports every `time.sleep`, and the ticket asked for a wait of
   0.05 seconds. Both workers answered with a `SENSOR` comment, and both merged.
 
+Neither rule is read now: the first is left out by name, the second is no security rule. The four runs that
+met them were repeated with the rules that are left: all four merged in one round with no `SENSOR` comment,
+passed the unseen tests, and cost 0.14 to 0.31 dollars each.
+
 What the runs could not check:
 
 - **Rust.** On 51 of ripgrep's 200 commits `rust-lint` could not run in a package whose bench has
@@ -203,8 +212,7 @@ What the runs could not check:
 Time for each sensor, as the median of six commits for each of httpx, zod, chi and ripgrep on a 4-CPU machine
 that ran one other such test: `python-types` 6.4 seconds, `python-dead` 1.1; `typescript-types` 17.6,
 `typescript-lint` 2.2, `typescript-deps` 0.9; `go-dead` 5.1, `go-lint` 1.1; `rust-lint` 3.0; `duplication`
-and `complexity` under one. Semgrep, when the change has a file of the language: 18.5 seconds on httpx, 16.3
-on zod, 5.6 on chi, 3.0 on ripgrep. On a GitHub runner with nothing installed, `rail ci` for a ticket of a
+and `complexity` under one. Semgrep's time is under Semgrep's rules, above. On a GitHub runner with nothing installed, `rail ci` for a ticket of a
 small Python project took 25 seconds in all: ten tools and Semgrep's rules installed, the project's setup, and
 every step.
 

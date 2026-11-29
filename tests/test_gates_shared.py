@@ -6,6 +6,7 @@ sensors the ship would and records nothing."""
 import os
 import subprocess
 import sys
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import Fixture, RailTest  # noqa: E402
@@ -69,6 +70,38 @@ class Semgrep(Gate):
         self.assertIn("src/notes/store.py:", brief)
         # With no rules to read, the sensor checks nothing and says nothing: a folder a person names is theirs.
         self.assertNotIn("python-semgrep", p.rail("sensors", "1", expect=None)["action"].get("brief", ""))
+
+    def test_of_the_fetched_rules_only_those_of_a_security_folder_outside_audit_are_read(self):
+        if not (have("git") and have("semgrep")):
+            self.skipTest("needs git and semgrep")
+        with open(os.path.join(FRAMEWORK, "engine", "tools.toml"), "rb") as f:
+            commit = tomllib.load(f)["semgrep-rules"]["commit"]
+        fetched = os.path.join(self.tmp, "tools", "share", "rail", "semgrep-rules", commit)
+        # The same pattern under five paths: a rule's id is its path, so each finding says which file it came from.
+        for path in ("python/lang/security/kept.yaml", "python/flask/security/kept-too.yaml",
+                     "python/lang/security/audit/look.yaml", "python/lang/best-practice/taste.yaml",
+                     "python/lang/security/use-defusedcsv.yaml", "python/lang/security/kept.test.yaml"):
+            os.makedirs(os.path.dirname(os.path.join(fetched, path)), exist_ok=True)
+            with open(os.path.join(fetched, path), "w") as f:
+                f.write(RULE.replace("no-os-system", os.path.basename(path).split(".")[0]))
+        with open(os.path.join(fetched, ".rail-fetched"), "w") as f:
+            f.write("")
+        folder = os.path.join(self.tmp, "repo")
+        os.makedirs(folder)
+        subprocess.run(["git", "init", "--quiet"], cwd=folder, check=True)
+        with open(os.path.join(folder, "run.py"), "w") as f:
+            f.write('import os\n\nos.system("ls")\n')
+        env = {k: v for k, v in os.environ.items() if k != "RAIL_SEMGREP_RULES"}
+        env["RAIL_TOOLS_DIR"] = os.path.join(self.tmp, "tools")
+        script = os.path.join(FRAMEWORK, "engine", "sensors", "semgrep_scan.py")
+        done = subprocess.run([sys.executable, script, "python"], cwd=folder, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual([line.split(": ")[1] for line in done.stdout.splitlines()],
+                         ["python.flask.security.kept-too", "python.lang.security.kept"])
+        # A project's own folder of rules is read whole, whatever its folders are called.
+        done = subprocess.run([sys.executable, script, "python"], cwd=folder, capture_output=True, text=True,
+                              env=dict(env, RAIL_SEMGREP_RULES=fetched))
+        self.assertEqual(len(done.stdout.splitlines()), 5, done.stdout + done.stderr)
 
     def test_without_the_rules_nothing_is_checked_and_the_sensor_says_what_fetches_them(self):
         if not have("git"):
