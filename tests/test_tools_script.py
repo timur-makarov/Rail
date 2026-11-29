@@ -16,11 +16,14 @@ SCRIPT = os.path.join(FRAMEWORK, "tests", "tools.sh")
 
 # An installer's stand-in: it records its call and, unless told to fail, puts a program named after what it was
 # asked for into its own folder, which is on PATH. curl always fails, so no download happens. rustup leaves a note
-# of the component it added, and `cargo fmt` and `cargo clippy`, the list's probes for the two, read it.
+# of the component it added, and `cargo fmt` and `cargo clippy`, the list's probes for the two, read it. For
+# llvm-tools it puts llvm-cov where the stand-in rustc says the toolchain is, which is what that probe looks for.
 INSTALLER = """#!/bin/sh
 here=$(dirname "$0"); me=$(basename "$0")
 if [ "$me" = cargo ] && [ "$1" = fmt ]; then [ -e "$here/rustfmt.component" ]; exit $?; fi
 if [ "$me" = cargo ] && [ "$1" = clippy ]; then [ -e "$here/clippy.component" ]; exit $?; fi
+if [ "$me" = rustc ] && [ "$1" = --print ]; then echo "$here/sysroot"; exit 0; fi
+if [ "$me" = rustc ]; then echo "host: stand-in"; exit 0; fi
 echo "$me $*" >> "$here/calls.log"
 case " $FAIL " in *" $me "*) echo "$me: no network"; exit 1 ;; esac
 [ "$me" = curl ] && { echo "curl: no network" >&2; exit 22; }
@@ -28,6 +31,10 @@ case " $FAIL " in *" $me "*) echo "$me: no network"; exit 1 ;; esac
 for last; do :; done
 name=$(basename "${last%@*}"); name=${name%%==*}
 [ "$name" = oxlint-tsgolint ] && name=tsgolint  # the one package whose program has another name
+if [ "$me" = rustup ] && [ "$name" = llvm-tools ]; then
+  mkdir -p "$here/sysroot/lib/rustlib/stand-in/bin"
+  printf '#!/bin/sh\n' > "$here/sysroot/lib/rustlib/stand-in/bin/llvm-cov" && chmod +x "$here/sysroot/lib/rustlib/stand-in/bin/llvm-cov"
+fi
 [ "$me" = rustup ] && { : > "$here/$name.component"; exit 0; }
 printf '#!/bin/sh\n' > "$here/$name" && chmod +x "$here/$name"
 """
@@ -55,7 +62,7 @@ class Tools(RailTest):
     def machine(self):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        for name in ("uv", "go", "cargo", "npm", "rustup", "curl", "git"):  # git: no test fetches a repository
+        for name in ("uv", "go", "cargo", "npm", "rustup", "rustc", "curl", "git"):  # git: no test fetches a repository
             path = os.path.join(self.bin, name)
             with open(path, "w") as f:
                 f.write(INSTALLER)

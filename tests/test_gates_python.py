@@ -18,7 +18,7 @@ from test_languages import STRICT, have, read, stand_ins  # noqa: E402
 sys.path.insert(0, os.path.join(ENGINE, "sensors"))
 import ruff_check  # noqa: E402
 
-TOOLS = ("uv", "ruff", "basedpyright")
+TOOLS = ("uv", "ruff", "basedpyright")  # deptry is laid over the project's environment by uv
 
 # A project that runs on Python 3.8, with ruff settings of its own: a style Rail's fixes must keep (one import a
 # line), and E501 answered by a `noqa` comment.
@@ -227,7 +227,7 @@ class Shapes(RailTest):
             self.fail(said) if STRICT else self.skipTest(said)
 
     def claimed(self, files=None, scope=("src/**", "tests/**"), check="uv run pytest -q",
-                off=("duplication", "complexity", "python-dead", "python-untested")):
+                off=("duplication", "complexity", "python-dead", "python-untested", "python-undeclared")):
         """The project, set up for Rail with only the Python sensors on less those of `off`, and ticket 1 claimed:
         (fixture, worktree). The changes planted for the other sensors are code no test runs."""
         source = os.path.join(self.tmp, "source")
@@ -322,6 +322,25 @@ class Gates(Shapes):
         # The same change without them passes.
         os.remove(os.path.join(work, "src/shapes/loose.py"))
         p.write("src/shapes/typed.py", TYPES_CLEAN, base=work)
+        self.sensors(p, 0)
+
+    def test_an_import_of_a_package_the_project_does_not_declare_fails_in_its_code_and_not_in_a_test(self):
+        others = ("duplication", "complexity", "python-dead", "python-untested", "python-lint", "python-types",
+                  "python-semgrep")
+        p, work = self.claimed(files={"src/shapes/old.py": '"""Old."""\n\nimport attr\n\nATTR = attr\n'}, off=others)
+        p.write("src/shapes/old.py", '"""Old."""\n\nimport attr\n\nATTR = attr\nKEPT = 1\n', base=work)
+        p.write("src/shapes/fetch.py", '"""Fetch."""\n\nimport json\n\nimport requests\n\nfrom shapes.area import square\n'
+                                       "\nUSED = (json, requests, square)\n", base=work)
+        p.write("tests/test_fetch.py", "import pytest\n\nUSED = pytest\n", base=work)
+        brief = self.sensors(p, 3)
+        self.assertIn("src/shapes/fetch.py:5: DEP001 'requests' imported but missing from the dependency definitions",
+                      brief)
+        # The old import, the project's own package, the standard library and a test file's import fail nothing.
+        for text in ("'attr'", "'shapes'", "'json'", "'pytest'"):
+            self.assertNotIn(text, brief)
+        self.assertIn("Declare the package in the project's manifest with its package manager", brief)
+        p.write("src/shapes/fetch.py", '"""Fetch."""\n\nimport json\n\nfrom shapes.area import square\n'
+                                       "\nUSED = (json, square)\n", base=work)
         self.sensors(p, 0)
 
     def test_what_old_lines_hold_fails_nothing(self):

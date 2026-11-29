@@ -42,7 +42,9 @@ class Gate(RailTest):
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "start")
         p.rail("init")
-        p.write(".rail/config.toml", stand_ins(read(p.path(".rail/config.toml"))))
+        # What these gates plant has no test: the sensors that ask for one have their own gates, by language.
+        text = stand_ins(read(p.path(".rail/config.toml"))).replace("\nsensors_off = []", '\nsensors_off = ["*-untested"]', 1)
+        p.write(".rail/config.toml", text)
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "set up Rail")
         scopes = ", ".join(f'"{s}"' for s in scope)

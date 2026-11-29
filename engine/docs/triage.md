@@ -149,6 +149,29 @@ The question's wording has not been tested with a model run: no run has answered
 In the worker runs that had the fact (`rail docs sensors`), the tests failed on the old code each time and the
 question was not raised.
 
+What this costs was measured on the same three histories as `old-test` (`tests/history/new_tests.py` in
+Rail's own repository, with the results beside it; a commit's message stood for the contract, and its whole
+test command stood for the checks):
+
+| Repository | Commits read | Add or edit a test file and touch another file | Of those that could run: every test passes without the rest |
+|---|---|---|---|
+| more-itertools (Python) | 400 | 145 (36%) | 24 of 145 (17%) |
+| pflag (Go) | 240 | 113 (47%) | 6 of 41 (15%) |
+| ufo (TypeScript) | 300 | 71 (24%) | 13 of 59 (22%) |
+
+So a quarter to a half of such changes pay for one more run of the checks, which ends at the first failure,
+and about one in six of those pays for a triage run. The 43 results, each read and sorted by hand: `kept` 33,
+`unproven` 10. Of the 33, 14 were tooling, lint, formatting or a release, 12 a rewrite or a speedup that keeps
+results, and 7 docs or tests of what the parent already did. The 10 `unproven` are what the question is for:
+
+- **The new test asserts what the old code already did** (4): a fix of `FlagSet.Parse` whose test checks only
+  a result the parent gives too; a fix for protocol-relative URLs whose test goes through another function.
+- **The change removes behaviour and deletes its tests, with no test of the new result** (3).
+- **The fix is for a machine this one is not** (2): 32-bit integer bounds, a browser with no regex lookbehind.
+- **The change is in types only, and the test command does not run the type test** (1).
+
+The sorted results are the answer key for this type's model test, which has not run.
+
 Not covered: Rust's unit tests live inside source files, which are put back with the rest, so there only the
 integration tests under `tests/` count; and a test that needs a service the machine lacks fails on both sides
 and raises nothing.

@@ -683,54 +683,43 @@ model run.
 
 #### The tests that ran are counted
 
-Size: M.
+Size: S.
 
-**What it does.** "The tests passed" is true of a run that collected none. A changed test config, a wrong
-path or a typo in a marker can skip most of a suite with exit 0. The engine reads how many tests passed,
-failed and were skipped.
+**What it does.** The engine reads how many tests each `verify` ran, from the summary the test runner prints
+(`rail docs languages`): no test at all fails the step, and fewer tests than the last merged change ran raise
+the triage question `fewer-tests` (`rail docs triage`). What is left:
 
-**How.**
+- The base's count is the one a merged ticket's ship recorded, which may come from another machine. A count
+  taken on the same machine, from a run of the base's tests, would end the answer `machine`.
+- A runner whose summary is none of the shapes read is not counted. A result file (JUnit XML) would be read
+  whatever the runner prints.
+- The question's wording was answered by no model run.
 
-- The test part of each profile's `verify` writes a result file, and a reader for each shape counts: JUnit
-  XML from pytest and vitest, the events of `go test -json`, the `test result:` lines of `cargo test`.
-- No test at all is a failure. A count lower than the base's, where the change deletes no test, raises a
-  triage question.
-- Files that change: the four profiles, `engine/rail/steps.py`, `engine/rail/triage.py`,
-  `engine/docs/languages.md`, `engine/docs/triage.md`, `CHANGELOG.md`.
+**Kept when.** Gate cases, no model, for each: a count that differs between two machines raises nothing; a
+runner with a reporter of its own is counted from its result file.
 
-**Kept when.** Gate cases with the real tools, for each language: a suite that collects nothing fails, a
-change that makes half the suite skip raises the question, and a change that deletes a test with its code
-raises nothing.
-
-**Waits for.** Nothing.
-
-**Assumed, not verified.** The result files' shapes were read in the tools' docs, not run in Rail.
+**Waits for.** The owner restarting the model tests, for the wording.
 
 #### A new test is run against the old code
 
-Size: M.
+Size: S.
 
-**What it does.** A test that passes on the code as it was before the change does not show the change. Rail
-runs old tests against new code already (`old-test`, `rail docs triage`); this is the other direction.
+**What it does.** At ship the engine runs the change's tests with the base branch's version of every other
+file the change touches, and when every command passes it raises the triage question `new-test` (`rail docs
+triage`). What is left:
 
-**How.**
+- The fact is about the commands, not about each test: a change with one test that fails on the old code and
+  five that prove nothing raises no question. Running each added test file by itself needs the runner's way
+  to name one file, for each profile.
+- Rust's unit tests are in the source files, which are put back with the rest, so only tests under `tests/`
+  count there.
+- The question's wording was answered by no model run on a ticket of each kind: one that changes behaviour
+  and one that only moves code.
 
-- At ship the engine checks out the base's version of the files that are not tests, runs the test files the
-  change adds or edits, and records for each whether it failed.
-- A ticket whose new tests all pass on the old code gets that as a fact in the reviewer's brief. It is no
-  failure by itself, since a ticket that only moves code adds tests that pass on both: the triage question
-  `tests-prove` asks a fresh run whether the ticket changes behaviour, and the answer that it does returns the
-  ticket.
-- Files that change: `engine/rail/steps.py`, `engine/rail/triage.py`, `engine/docs/triage.md`,
-  `CHANGELOG.md`.
+**Kept when.** A model run answers `unproven` on tickets whose tests prove nothing and `kept` on tickets
+that keep behaviour, over a set of both.
 
-**Kept when.** Gate cases, no model: a new test that fails on the base raises nothing; a ticket whose every
-new test passes on the base raises the question once; a ticket with no test file raises nothing. The
-question's wording is marked as not tested until a model run answers it right on both kinds of ticket.
-
-**Waits for.** Nothing for the fact; the owner restarting the model tests for the wording.
-
-**Assumed, not verified.** That one more run of the changed test files costs little: not measured.
+**Waits for.** The owner restarting the model tests.
 
 #### A test runs each added line
 
@@ -763,32 +752,26 @@ proposal's, not Rail's.
 
 #### A new dependency is looked up
 
-Size: M.
+Size: S.
 
-**What it does.** A model sometimes names a package that does not exist, and a name that does not exist can
-be registered by someone who waited for it. When a change adds a dependency to a manifest, the engine looks
-it up before anything installs it.
+**What it does.** The step `dependencies` looks up each dependency a change adds to a manifest in a public
+record of the registries, and fails for one that does not exist or was published within the cooldown (`rail
+docs kinds`). What is left:
 
-**How.**
-
-- The engine asks the public registry record (deps.dev) whether the package exists, when its first version
-  and the pinned version were published, and what its licence is. A package that does not exist blocks. A
-  version younger than the cooldown blocks. A new dependency is already the kind `licence`, so a person
-  merges it; the facts go on the pull request.
-- `rail init` writes the package manager's own cooldown where it has one: npm `min-release-age`, pnpm
+- What a new dependency brings with it is not looked up, and neither is a new version of a dependency the
+  base already has. The package managers' own cooldown covers both: npm `min-release-age`, pnpm
   `minimumReleaseAge`, Yarn `npmMinimalAgeGate`, Bun `install.minimumReleaseAge`, uv `exclude-newer`, pip
-  `--uploaded-prior-to`, Cargo `registry.global-min-publish-age`. Go has none.
-- Files that change: `engine/rail/steps.py`, a module for the lookup, `engine/rail/init.py`,
-  `engine/docs/kinds.md`, `CHANGELOG.md`.
+  `--uploaded-prior-to`, Cargo `registry.global-min-publish-age`. Go has none. `rail init` would write the
+  setting of the manager it finds.
+- The lookup runs before `verify`, and the worker's own install ran before that: only a hook on the worker's
+  commands could come first.
 
-**Kept when.** Gate cases, no model, with a stand-in for the registry: a name that does not exist blocks; a
-version published yesterday blocks; a package ten years old passes and its facts are on the pull request; a
-machine that cannot reach the registry is "could not run", not a pass.
+**Kept when.** For each manager, a gate case with the real tool: with the setting written, an install of a
+version published yesterday fails.
 
 **Waits for.** Nothing.
 
-**Assumed, not verified.** The managers' cooldown settings were read, not run. One HTTP call for each new
-dependency goes to a host the machine must reach.
+**Assumed, not verified.** The managers' cooldown settings were read, not run.
 
 #### The tools Rail installs are checked against a hash
 
