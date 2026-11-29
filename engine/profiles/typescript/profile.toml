@@ -145,3 +145,16 @@ id = "typescript-semgrep"
 command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" typescript javascript'
 tools = ["semgrep", "semgrep-rules"]
 fix = "Do what the rule's message asks."
+
+# typescript-untested: the lines a change adds that no test ran. The project's `test` script runs once with coverage
+# on: the runner's own, in lcov, for vitest (which needs @vitest/coverage-v8 in the project), jest and bun test; for
+# any other runner in Node (node --test among them) the block ranges Node writes under NODE_V8_COVERAGE, placed on
+# the lines through Node's own type stripping or the source map Node keeps. A line with only types, comments or
+# closing brackets is never reported, and a changed file no test loads is. A test that passes without running the
+# new code says nothing about it.
+[[sensors]]
+id = "typescript-untested"
+command = 'python3 "$RAIL_ENGINE/sensors/untested_typescript.py"'
+tests = false
+# Not tested with a model run: the fix line.
+fix = "Write a test that runs the line, or delete the line if nothing can reach it."

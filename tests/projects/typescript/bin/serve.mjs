@@ -34,5 +34,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     process.env.NOTES_FAULT ? faulty : handle,
     Number(process.argv[2] ?? 8000),
   );
+  // A stop ends the process as an exit does, so what Node does on exit (writing coverage) still happens.
+  process.on("SIGTERM", () => server.close());
   console.log(`notes on http://127.0.0.1:${server.address().port}`);
 }

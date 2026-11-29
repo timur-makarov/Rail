@@ -666,6 +666,10 @@ the brief holds every failure.
   whether `verify` passed or not.
 - What does depend stays in order: nothing runs after a failed `setup`, and the triage and the review still
   wait for a clean ship.
+- The triage step answers every open question of a patch before the change goes back, where it stops now at
+  the first answer that stops. Seen in a worker run on toolz (2026-11-29, `rail docs sensors`): a change with
+  five `SENSOR` comments had them refused one a ship, which took five rounds, a stuck diagnosis and 1.50
+  dollars where the six other runs that went back cost 0.25 to 0.70.
 - The retry budget counts ships, so one ship with three failures is one attempt where it was three. The
   signatures that tell "the same failure again" apart (`rail docs retries`) are made to hold for a set of
   failures.
@@ -723,32 +727,33 @@ that keep behaviour, over a set of both.
 
 #### A test runs each added line
 
-Size: M.
+Size: S.
 
-**What it does.** Lists the lines a change adds that no test ran, from the coverage the test run writes. An
-uncovered added line blocks unless the ticket's `not tested: X, because Y` line names it (`rail docs
-tickets`). No share of covered lines is a setting: the fact is about the lines of this change.
+**What it does.** The sensors `python-untested`, `typescript-untested`, `go-untested` and `rust-untested` run
+a project's tests with coverage on and fail a change for each line of code it adds that no test ran (`rail
+docs sensors`). A line that cannot have a test is answered with a `SENSOR(NN)` comment, which a triage run
+judges, and not with a `not tested:` line of the ticket: one way to excuse a sensor's finding, not two. What
+is left:
 
-**How.**
+- The tests run twice, in `verify` and in the sensor. One run with coverage on that serves both would halve
+  the time; Go's `-race` and coverage together are slower than either.
+- Rust builds a second time in each ticket's worktree, since an instrumented build cannot share `verify`'s
+  target folder. A target folder that the worktrees of one repository share would take the build away from
+  every ticket but the first.
+- Rust's doc tests count for nothing, and a match arm on one line counts as run when its pattern was tried.
+- A Python project installed into its environment as a copy is measured in the copy, and every changed line
+  reads as not run. The sensor could find that out and say it could not run.
+- A vitest project with no coverage provider stops at its first ticket, with a message that names the
+  package to add. `rail doctor` could say so before any ticket, or `rail init` could add the package.
+- A workspace named in the `workspaces` field of `package.json` (npm, Yarn, Bun) is one project to the
+  engine, so its members' tests run from the root or not at all. Only `pnpm-workspace.yaml` is read. Seen on
+  zod, where the sensor could run on none of 27 commits.
+- No worker has met a finding of these sensors in a model run.
 
-- The test part of `verify` also writes coverage (lcov; Go's coverprofile), and a reader keeps the added
-  lines that did not run.
-- The reader handles what a proposal's runs found: Go's profile counts blocks, so a blank or comment line is
-  in a block's range and a line with one run block counts as run; a coverage file whose paths start from
-  another folder matches nothing and would look like full coverage, so no match at all is an error; an
-  untracked file is in no diff.
-- Files that change: the four profiles, a reader in `engine/sensors/`, `engine/docs/sensors.md`,
-  `CHANGELOG.md`.
+**Kept when.** A gate case for each point above that is taken up. A model run in which a worker meets an
+added line with no test and writes the test.
 
-**Kept when.** Gate cases with the real tools, for each language: an added line no test runs fails and is
-named; the same line with a test passes; a `not tested:` line that names it passes; a coverage file with
-foreign paths is "could not run". Past commits, for how often a change people merged leaves an added line
-unrun.
-
-**Waits for.** Nothing. **Mutation score on changed lines**, below, is the stronger fact and costs more time.
-
-**Assumed, not verified.** The reader of 60 lines that agreed with `diff-cover` on every case is a
-proposal's, not Rail's.
+**Waits for.** Nothing but for the last, which waits for the owner restarting the model tests.
 
 #### A new dependency is looked up
 
@@ -2644,6 +2649,10 @@ Stated here once, as facts the features rest on.
   failed 71 of 1,330 past commits, 8 of them for such a rule. `python-types` keeps its rules for unknown types,
   and `typescript-lint` keeps `no-explicit-any` and `no-non-null-assertion`, though they fail many changes
   people merged: this is what strict settings on new lines mean (2026-11-29).
+- The tests of a change are checked as well as its code: a `verify` that ran no test fails, fewer tests than
+  the base ran is a question, a change's tests are run against the old code, and an added line no test ran
+  fails. A new dependency is looked up before `verify`, and an import of a package no manifest declares fails
+  (2026-11-29).
 
 ## Dropped
 
@@ -2683,3 +2692,9 @@ The owner decided on 2026-11-28 not to build these.
 - **Two more cost lines in `rail stats`**: a line of its own for what the dropped tickets cost, and the
   worker's cost alone for each tier. The `Dropped` line ends with the first, and the JSON holds the second
   (`worker_usd`). What else is shown is left to the people who use Rail.
+
+The owner decided on 2026-11-29 not to build these.
+
+- **actionlint, shellcheck and hadolint on by default.** They stay entries a project copies
+  (`proposals/tools-to-add.md`).
+- **oxlint's `react`, `jsx-a11y` and `nextjs` plugins** switched on for a project that has those packages.

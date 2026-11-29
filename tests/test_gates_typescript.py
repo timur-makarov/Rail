@@ -17,7 +17,8 @@ STRICT = os.environ.get("RAIL_LANGUAGES") == "1"
 TOOLS = ("node", "pnpm", "tsc", "oxlint", "tsgolint", "oxfmt", "fallow")
 SENSORS = os.path.join(ENGINE, "sensors")
 
-CONFIG = f"""sensors_off = ["duplication", "complexity"]
+# typescript-untested runs the project's tests; it is off but in its own class, whose changes are planted for it.
+CONFIG = f"""sensors_off = ["duplication", "complexity", "typescript-untested"]
 
 [commands]
 verify = ""
@@ -67,7 +68,11 @@ def tool_missing():
     return [tool for tool in TOOLS if shutil.which(tool) is None]
 
 
-class Gates(RailTest):
+class Planted(RailTest):
+    """A project of TREE with Rail set up and a ticket claimed, and `rail sensors 1` on what a test plants in it."""
+
+    config = CONFIG
+
     def setUp(self):
         super().setUp()
         missing = tool_missing()
@@ -85,7 +90,7 @@ class Gates(RailTest):
             os.makedirs(os.path.dirname(os.path.join(tree, path)), exist_ok=True)
             with open(os.path.join(tree, path), "w") as f:
                 f.write(text)
-        p = self.fixture(tree=tree, config=CONFIG, sensors=True)
+        p = self.fixture(tree=tree, config=self.config, sensors=True)
         p.add(ticket(title="Shapes", scope=("src/**", "test/**", "scripts/**", "package.json"),
                      check="node --test test/main.test.ts"))
         claimed = p.rail("next")
@@ -125,6 +130,8 @@ class Gates(RailTest):
     def reset(self, work):
         subprocess.run("git checkout --quiet -- . && git clean --quiet -fd", shell=True, cwd=work, check=True)
 
+
+class Gates(Planted):
     def test_lint_fails_new_code_in_each_family_and_nothing_old(self):
         p, work = self.claimed()
         self.sensors(p)  # the old `==` in legacy.ts fails nothing
@@ -302,6 +309,113 @@ exec {shutil.which("tsc")} "$@"
         self.assertIn("1: formatter and safe fixes", subprocess.run(["git", "log", "--format=%s"], cwd=work,
                                                                     capture_output=True, text=True).stdout)
         self.assertIn("(eqeqeq)]. Sensor typescript-lint", shipped["action"]["brief"])
+
+
+class Untested(Planted):
+    """typescript-untested: the project's tests run once with coverage on, and an added line none of them ran fails.
+    The other sensors are off, so each brief is this one's."""
+
+    config = CONFIG.replace('sensors_off = ["duplication", "complexity", "typescript-untested"]',
+                            'sensors_off = ["duplication", "complexity", "typescript-lint", "typescript-types",'
+                            ' "typescript-deps", "*-semgrep"]')
+    VOLUME = ("\nexport function volume(n: number): number {\n  if (n > 100) {\n    return 0;\n  }\n"
+              "  return n * n * n;\n}\n")
+    VOLUME_TEST = ('import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+                   'import { volume } from "../src/shapes.ts";\n\n'
+                   'test("a cube", () => {\n  assert.equal(volume(2), 8);\n  assert.equal(volume(101), 0);\n});\n')
+
+    def test_an_added_line_no_test_runs_fails_and_a_test_that_runs_it_passes_and_old_lines_fail_nothing(self):
+        p, work = self.claimed()
+        # Lines 9-14: the header (the module ran its `export`), the if, its return, a closing brace (not code), the
+        # last return, the function's closing brace.
+        self.append(work, "src/shapes.ts", self.VOLUME)
+        self.sensors(p, "src/shapes.ts:10: no test ran this line", "src/shapes.ts:11: no test ran this line",
+                     "src/shapes.ts:13: no test ran this line",
+                     "Sensor typescript-untested: Write a test that runs the line",
+                     gone=("src/shapes.ts:9:", "src/shapes.ts:12:", "src/shapes.ts:14:"))
+        self.write(work, "test/volume.test.ts", self.VOLUME_TEST.replace("\n  assert.equal(volume(101), 0);", ""))
+        self.sensors(p, "src/shapes.ts:11: no test ran this line", gone=("src/shapes.ts:10:", "src/shapes.ts:13:"))
+        self.write(work, "test/volume.test.ts", self.VOLUME_TEST)
+        self.sensors(p)
+        self.reset(work)
+        # legacy.ts has lines no test runs (first, forgotten): a change to a line beside them that a test runs
+        # fails nothing.
+        self.edit(work, "src/legacy.ts", "return a == b;", "return a === b;")
+        self.sensors(p)
+
+    def test_types_comments_and_a_types_only_file_are_never_reported(self):
+        p, work = self.claimed()
+        self.append(work, "src/shapes.ts", "\nexport interface Box {\n  width: number;\n  height: number;\n}\n\n"
+                                           'export type Size =\n  | "small"\n  | "large";\n\n'
+                                           "/**\n * The box's area.\n */\nexport function boxed(box: Box): number {\n"
+                                           "  // the same as area's\n  const sized: Size = box.width > 9 ? \"large\""
+                                           ' : "small";\n  return sized === "large" ? 0 : area(box.width, '
+                                           "box.height);\n}\n")
+        self.write(work, "src/kinds.ts", 'import type { Box } from "./shapes.ts";\n\n'
+                                         "export interface Boxes {\n  all: Box[];\n}\n")
+        self.edit(work, "src/main.ts", 'import { same } from "./legacy.ts";',
+                  'import { same } from "./legacy.ts";\nimport type { Boxes } from "./kinds.ts";\n\n'
+                  "export type Shown = Boxes;")
+        # Lines 9-25 of shapes.ts: only boxed's body (23, 24) is code that a call runs, and no test calls it yet.
+        self.sensors(p, "src/shapes.ts:23: no test ran this line", "src/shapes.ts:24: no test ran this line",
+                     gone=[f"src/shapes.ts:{n}:" for n in (*range(9, 23), 25)] + ["src/kinds.ts", "src/main.ts"])
+        self.write(work, "test/boxed.test.ts", 'import assert from "node:assert/strict";\nimport { test } from '
+                                                '"node:test";\n\nimport { boxed } from "../src/shapes.ts";\n\n'
+                                                'test("a box", () => {\n  assert.equal(boxed({ width: 2, height: 3 }),'
+                                                " 6);\n});\n")
+        self.sensors(p)
+
+    def test_a_new_file_no_test_loads_fails(self):
+        p, work = self.claimed()
+        self.write(work, "src/lonely.ts", "// Nobody imports this.\nexport const lonely = 1;\n")
+        self.sensors(p, "src/lonely.ts:1: no test loads this file")
+
+    def test_a_file_of_a_workspace_member_is_left_to_the_members_tests(self):
+        # tools/count is a member of the workspace and a project of its own, whose test loads its file; the root's
+        # tests do not, and the root's run does not report it. With no workspace naming it, tools/count is a folder
+        # of the root's project, and the root's tests load nothing of it.
+        p, work = self.claimed()
+        manifest = {"name": "count", "private": True, "type": "module",
+                    "scripts": {"test": 'node --test "test/**/*.test.ts"'}}
+        self.write(work, "tools/count/package.json", json.dumps(manifest, indent=2) + "\n")
+        self.write(work, "tools/count/src/count.ts", "export function count(xs: number[]): number {\n"
+                                                     "  return xs.length;\n}\n")
+        self.write(work, "tools/count/test/count.test.ts", 'import assert from "node:assert/strict";\n'
+                                                           'import { test } from "node:test";\n\n'
+                                                           'import { count } from "../src/count.ts";\n\n'
+                                                           'test("two", () => {\n  assert.equal(count([1, 2]), 2);'
+                                                           "\n});\n")
+        subprocess.run("git add -A && git commit --quiet -m 'a tool'", shell=True, cwd=work, check=True)
+        self.sensors(p, "tools/count/src/count.ts:1: no test loads this file")
+        self.write(work, "pnpm-workspace.yaml", "packages:\n  - tools/*\n")
+        subprocess.run("git add -A && git commit --quiet -m 'a workspace'", shell=True, cwd=work, check=True)
+        self.sensors(p)
+
+    def test_a_change_to_tests_alone_starts_nothing(self):
+        # The test fails: had the sensor run the tests, it could not have run.
+        p, work = self.claimed()
+        self.edit(work, "test/main.test.ts", '"4 8 true"', '"wrong"')
+        self.sensors(p)
+
+    def test_tests_that_fail_under_coverage_could_not_run_and_do_not_pass(self):
+        p, work = self.claimed()
+        self.append(work, "src/shapes.ts", self.VOLUME)
+        self.edit(work, "test/main.test.ts", '"4 8 true"', '"wrong"')
+        brief = self.sensors(p, '$ python3 "$RAIL_ENGINE/sensors/untested_typescript.py"\nThe tests failed under'
+                                ' coverage (`pnpm test` exited 1)', "Nothing was checked")
+        self.assertNotIn("no test ran this line", brief)
+
+    def test_a_file_node_transforms_is_read_through_its_source_map(self):
+        # An enum is not erasable: Node runs the file transformed, and its lines move.
+        manifest = json.loads(TREE["package.json"])
+        manifest["scripts"]["test"] = 'node --experimental-transform-types --no-warnings --test "test/**/*.test.ts"'
+        p, work = self.claimed(**{"package.json": json.dumps(manifest, indent=2) + "\n"})
+        self.append(work, "src/shapes.ts", "\nexport enum Kind {\n  Flat,\n  Solid,\n}\n\n"
+                                           "export function kind(depth: number): Kind {\n  if (depth > 0) {\n"
+                                           "    return Kind.Solid;\n  }\n  return Kind.Flat;\n}\n")
+        self.sensors(p, "src/shapes.ts:15: no test ran this line", "src/shapes.ts:16: no test ran this line",
+                     "src/shapes.ts:18: no test ran this line",
+                     gone=[f"src/shapes.ts:{n}:" for n in (9, 10, 11, 12, 14, 17, 19)])
 
 
 if __name__ == "__main__":

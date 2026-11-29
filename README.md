@@ -209,15 +209,20 @@ A project in Python, TypeScript, Rust or Go gets these with no line in its confi
 
 | Language | Formatter and safe fixes, before the checks | Sensors, on what a change adds |
 |---|---|---|
-| Python | ruff's safe fixes, then the project's `ruff format` | ruff's wide rule set, basedpyright in its strictest mode, dead code (vulture), Semgrep's security rules |
-| TypeScript | oxlint's safe fixes, then oxfmt | oxlint with the rules that need types, tsc with `strict` and sixteen options more, unused exports, files and dependencies and import cycles (fallow), Semgrep's security rules |
-| Go | six linters' fixes, then gofumpt | golangci-lint with every linter but those of taste, dead code (deadcode), Semgrep's security rules |
-| Rust | clippy's machine-applicable fixes, then `cargo fmt` | clippy's wide set with rustc's unused code, Semgrep's security rules |
+| Python | ruff's safe fixes, then the project's `ruff format` | ruff's wide rule set, basedpyright in its strictest mode, dead code (vulture), imports of a package the project does not declare (deptry), added lines no test ran (coverage.py), Semgrep's security rules |
+| TypeScript | oxlint's safe fixes, then oxfmt | oxlint with the rules that need types, tsc with `strict` and sixteen options more, unused exports, files and dependencies, imports of a package no `package.json` declares and import cycles (fallow), added lines no test ran, Semgrep's security rules |
+| Go | six linters' fixes, then gofumpt | golangci-lint with every linter but those of taste, dead code (deadcode), added lines no test ran (Go's own coverage), Semgrep's security rules |
+| Rust | clippy's machine-applicable fixes, then `cargo fmt` | clippy's wide set with rustc's unused code, added lines no test ran (rustc's own coverage), Semgrep's security rules |
 
 These settings are Rail's and stricter than most projects' own. They read only what a change adds, so old code
 fails nothing; a project that wants its whole tree to hold them adopts it by hand, with the commands `rail docs
 sensors` gives. A project that wants a sensor off names it in `sensors_off`, and one that wants other settings
-writes a `[[sensors]]` entry with the same id. Tools Rail does not bring, each with an entry to copy, are in
+writes a `[[sensors]]` entry with the same id.
+
+The tests are checked too (`rail docs triage`, `rail docs kinds`): a `verify` that ran no test fails, a change
+whose tests pass on the old code or that runs fewer tests than the base raises a question a fresh model run
+answers, and each dependency a change adds is looked up in the public record of the registries before
+`verify` runs, and fails when it does not exist or is under a week old. Tools Rail does not bring, each with an entry to copy, are in
 [`proposals/tools-to-add.md`](proposals/tools-to-add.md).
 
 **Semgrep's rules are not Rail's, and not yours to pass on.** Semgrep the program is LGPL-2.1 and ships no
