@@ -49,3 +49,14 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(call(url + "/notes/1/done", "POST"), (200, {"done": True}))
         self.assertEqual(call(url + "/notes/7/done", "POST"), (404, {"done": False}))
         self.assertEqual(call(url + "/nowhere"), (404, {"error": "not found"}))
+        self.assertEqual(call(url + "/nowhere", "POST"), (404, {"error": "not found"}))
+
+    def test_a_title_that_is_not_text_and_a_body_that_is_not_an_object_are_a_400(self) -> None:
+        url = self.served()
+        self.assertEqual(
+            call(url + "/notes", "POST", {"title": 7}), (400, {"error": "a title is text"})
+        )
+        self.assertEqual(
+            call(url + "/notes", "POST", ["a list"]),
+            (400, {"error": "the body is not a JSON object"}),
+        )

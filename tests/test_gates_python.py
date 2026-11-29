@@ -216,7 +216,9 @@ def found(brief, sensor):
     return seen
 
 
-class Gates(RailTest):
+class Shapes(RailTest):
+    """A project with Rail set up and a ticket claimed, for a gate to plant a change in."""
+
     def setUp(self):
         super().setUp()
         missing = [tool for tool in TOOLS if not have(tool)]
@@ -224,8 +226,10 @@ class Gates(RailTest):
             said = f"the Python gates need {', '.join(missing)} on this machine"
             self.fail(said) if STRICT else self.skipTest(said)
 
-    def claimed(self, files=None, scope=("src/**", "tests/**"), check="uv run pytest -q"):
-        """The project, set up for Rail with only the Python sensors on, and ticket 1 claimed: (fixture, worktree)."""
+    def claimed(self, files=None, scope=("src/**", "tests/**"), check="uv run pytest -q",
+                off=("duplication", "complexity", "python-dead", "python-untested")):
+        """The project, set up for Rail with only the Python sensors on less those of `off`, and ticket 1 claimed:
+        (fixture, worktree). The changes planted for the other sensors are code no test runs."""
         source = os.path.join(self.tmp, "source")
         for path, text in {**FILES, **(files or {})}.items():
             os.makedirs(os.path.dirname(os.path.join(source, path)), exist_ok=True)
@@ -236,7 +240,7 @@ class Gates(RailTest):
         p.git("commit", "--quiet", "-m", "start")
         p.rail("init")
         text = stand_ins(read(p.path(".rail/config.toml")))
-        text = text.replace("\nsensors_off = []", '\nsensors_off = ["duplication", "complexity", "python-dead"]', 1)
+        text = text.replace("\nsensors_off = []", f"\nsensors_off = [{', '.join(f'{s!r}' for s in off)}]", 1)
         p.write(".rail/config.toml", text)
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "set up Rail")
@@ -251,6 +255,8 @@ class Gates(RailTest):
         answer = p.rail("sensors", "1", expect=expect)
         return answer["action"]["brief"] if expect else ""
 
+
+class Gates(Shapes):
     def test_lint_fails_a_rule_of_each_family_on_added_lines_and_a_noqa_hides_nothing(self):
         p, work = self.claimed()
         p.write("src/shapes/bad.py", LINT, base=work)
@@ -367,6 +373,136 @@ def name() -> str:
         self.assertIn("from typing import List\nfrom typing import Optional\n", fixed)
         verified = [s for s in shipped["steps"] if s["step"].startswith("verify")]
         self.assertTrue(verified and all(s["result"] == "pass" for s in verified), shipped["steps"])
+
+
+# A module of the cases coverage alone would get wrong, and a test that runs some of it, part in a subprocess. Of its
+# lines only those of `never`'s body are run by no test: the `pragma` hides nothing, and a statement over three
+# lines is reported on each.
+CASES = '''"""What a test runs, and what it can't."""
+
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+
+class Sized(Protocol):
+    def size(self) -> int: ...
+
+
+def total(items: "Sequence[int]") -> int:
+    return sum(
+        items
+    )
+
+
+def never(items: "Sequence[int]") -> int:  # pragma: no cover
+    return len(
+        items
+    )
+
+
+def run() -> int:
+    return total([1, 2])
+
+
+if __name__ == "__main__":
+    print(run())
+'''
+TEST_CASES = '''import os
+import subprocess
+import sys
+import unittest
+
+from shapes.cases import total
+
+
+class CasesTest(unittest.TestCase):
+    def test_a_total(self) -> None:
+        self.assertEqual(total([1, 2]), 3)
+
+    def test_run_in_a_python_of_its_own(self) -> None:
+        code = "from shapes.cases import run; raise SystemExit(run())"
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        done = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, PYTHONPATH=src))
+        self.assertEqual(done.returncode, 3)
+'''
+# The project's own coverage settings, which would hide every line.
+OWN_COVERAGE = """
+[tool.coverage.run]
+omit = ["src/*"]
+
+[tool.coverage.report]
+fail_under = 100
+exclude_lines = ["return"]
+"""
+RECTANGLE = "\n\ndef rectangle(width: int, height: int) -> int:\n    return width * height\n"
+TEST_RECTANGLE = "\n    def test_a_rectangle_of_two_by_three_is_six(self) -> None:\n        self.assertEqual(rectangle(2, 3), 6)\n"
+
+
+def untested(brief):
+    """[(path, line)] of the sensor `python-untested`'s lines in a brief."""
+    return [(m.group(1), int(m.group(2))) for m in re.finditer(r"^(\S+?):(\d+): no test (?:ran this line|loads this"
+                                                                 r" file)\. Sensor python-untested", brief, re.M)]
+
+
+class Untested(Shapes):
+    """`python-untested`: pytest under coverage, on the lines a change adds."""
+
+    def claimed(self, files=None, **kw):
+        return super().claimed(files, off=("duplication", "complexity", "python-dead", "python-lint", "python-types",
+                                           "python-semgrep"), **kw)
+
+    def test_an_added_line_no_test_runs_fails_and_passes_once_a_test_runs_it(self):
+        p, work = self.claimed()
+        p.write("src/shapes/area.py", AREA + RECTANGLE, base=work)
+        brief = self.sensors(p, 3)
+        # The `def` line ran when a test imported the module; the body did not.
+        self.assertEqual(untested(brief), [("src/shapes/area.py", 10)])
+        self.assertIn("src/shapes/area.py:10: no test ran this line. Sensor python-untested: Write a test that runs"
+                      " the line, or delete the line if nothing can reach it.", brief)
+        p.write("tests/test_area.py", TEST_AREA.replace("import square", "import rectangle, square") + TEST_RECTANGLE,
+                base=work)
+        self.sensors(p, 0)
+
+    def test_an_old_line_no_test_runs_fails_nothing(self):
+        p, work = self.claimed(files={"src/shapes/area.py": AREA + RECTANGLE})
+        p.write("src/shapes/area.py", AREA + RECTANGLE + "\n\ndef double(side: int) -> int:\n    return side * 2\n",
+                base=work)
+        p.write("tests/test_area.py", TEST_AREA.replace("import square", "import double, square")
+                + "\n    def test_double(self) -> None:\n        self.assertEqual(double(2), 4)\n", base=work)
+        self.sensors(p, 0)
+
+    def test_a_new_file_no_test_imports_fails_on_each_line(self):
+        p, work = self.claimed()
+        p.write("src/shapes/volume.py", '"""Volumes."""\n\n\ndef cube(side: int) -> int:\n    return side**3\n',
+                base=work)
+        self.assertEqual(untested(self.sensors(p, 3)),
+                         [("src/shapes/volume.py", 4), ("src/shapes/volume.py", 5)])
+
+    def test_a_change_to_test_files_only_starts_nothing(self):
+        p, work = self.claimed()
+        # A failing test: had the sensor run the tests, it could not have run.
+        p.write("tests/test_more.py", "def test_wrong() -> None:\n    assert 1 == 2\n", base=work)
+        self.sensors(p, 0)
+
+    def test_tests_that_fail_under_coverage_could_not_run(self):
+        p, work = self.claimed()
+        p.write("src/shapes/area.py", AREA.replace("side * side", "side + side") + RECTANGLE, base=work)
+        answer = p.rail("sensors", "1", expect=3)
+        [receipt] = answer["steps"]
+        self.assertEqual((receipt["status"], receipt["detail"]),
+                         ("could_not_run", "python-untested: exit 2, which the sensor does not declare"), answer)
+
+    def test_what_coverage_alone_gets_wrong_and_the_projects_own_settings_hide_nothing(self):
+        p, work = self.claimed(files={"pyproject.toml": PYPROJECT + OWN_COVERAGE})
+        p.write("src/shapes/cases.py", CASES, base=work)
+        p.write("tests/test_cases.py", TEST_CASES, base=work)
+        self.assertEqual(untested(self.sensors(p, 3)), [("src/shapes/cases.py", n) for n in (20, 21, 22)])
+        # Nothing is left in the project: coverage's data goes to a folder of its own.
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=work,
+                                capture_output=True, text=True).stdout.split("\n")
+        self.assertEqual(sorted(line[3:] for line in status if line), ["src/shapes/cases.py", "tests/test_cases.py"])
 
 
 class Versions(unittest.TestCase):

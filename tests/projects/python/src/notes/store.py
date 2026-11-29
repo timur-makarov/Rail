@@ -23,10 +23,10 @@ class Store:
         if not title:
             raise ValueError("a note needs a title")
         with self.db:
-            row = self.db.execute("INSERT INTO notes (title, done) VALUES (?, 0)", (title,))
-        if row.lastrowid is None:
-            raise RuntimeError("the insert gave the note no id")
-        return {"id": row.lastrowid, "title": title, "done": False}
+            rows: list[tuple[int]] = self.db.execute(
+                "INSERT INTO notes (title, done) VALUES (?, 0) RETURNING id", (title,)
+            ).fetchall()
+        return {"id": rows[0][0], "title": title, "done": False}
 
     def all(self) -> list[Note]:
         rows: list[tuple[int, str, int]] = self.db.execute(
