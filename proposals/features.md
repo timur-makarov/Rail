@@ -601,11 +601,14 @@ work found and left, each small and each its own change.
 | Go | The fix step applies nothing when a touched folder's only Go files are behind a build tag | Give golangci-lint the build tags of the files |
 | Rust | An attribute hides `dead_code` (forcing it makes a binary's `main` read as dead under the test harness); an unused `pub` item is seen by nobody | Build the non-test targets apart and force the lint there |
 | Rust | The `cargo` group's findings have no line and are dropped | Report them on the manifest's line of the dependency |
+| Rust | A package with a target that builds on nightly only (a bench with `#![feature(test)]`) cannot be checked: 51 of ripgrep's last 200 commits | Leave out the targets that do not build, and say which |
 | Python | `python-types` reads added lines only, so a caller that a changed signature breaks is seen by `verify`'s errors alone | `compare = "base"` for the sensor, once its run on a base with no environment is settled |
 | Python | No Poetry or pip project goes through a gate test | A gate test for each, on a machine with Poetry |
 | TypeScript | Not run: Yarn PnP, the workspaces of npm, Yarn and Bun, a `tsconfig.json` made only of `references` | A fixture for each |
 | TypeScript | `verbatimModuleSyntax` reports every import in a package with no `"type": "module"` | Leave the option out where the package is CommonJS |
-| All | Semgrep's rules ran over past commits once; no rule was taken out by hand | Read the failures of each rule that fails often, and leave out the ones that are taste |
+| All | Semgrep's whole rule set is on. Of 71 past commits it failed, 8 were failed by a `security` rule outside `audit`, and two rules sent a worker's ticket round (`rail docs sensors`, Changes people merged) | The owner's decision on which folders of rules stay; then the rules that are left, read one by one |
+| Python | `python-types` failed 51 of 260 past commits, nearly all for an unknown type that old code hands a new line | The owner's decision on whether the unknown-type rules stay for a project whose old code is not annotated |
+| TypeScript | `no-explicit-any` and `no-non-null-assertion` failed 73 of 270 past commits between them | The owner's decision on whether both stay |
 
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.

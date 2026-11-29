@@ -37,9 +37,9 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 - The scripts and settings are the engine's own, in `.rail/engine/sensors/`, which a ticket changes only with a
   person's approval. The command reads them through `RAIL_ENGINE`.
 
-The limits and the rules were set on past commits of open-source projects, as if each commit were a ticket
-(`tests/past_commits.py` in Rail's repository): a sensor that fails many changes people wrote and projects
-merged is asking for something else than what a careful change does.
+The limits of `duplication` and `complexity` were set on past commits of open-source projects, as if each
+commit were a ticket (`tests/past_commits.py` in Rail's repository). The rules of the other sensors are Rail's
+choice, and were run over past commits afterwards: what they said is below (Changes people merged).
 
 ## Semgrep's rules
 
@@ -67,6 +67,8 @@ them on. So Rail's repository holds none, and neither does a project's:
 - **Time.** Semgrep takes seconds to load a folder of rules before it reads a file: one changed Python file took
   9.4 seconds on an idle 4-CPU machine with the 337 rule files of `python`, and 12.6 on a busy one. `rail work`
   and the ship each run it. A change that touches no file of the language does not start it.
+- **What it stops.** Most of what the rules reported in changes people merged was not about security (Changes
+  people merged, below), and two rules sent a model's work round: see there before a team keeps the whole set.
 
 ## A project that has code already
 
@@ -136,6 +138,75 @@ python3 "$E/sensors/cargo-clippy.py"                                      # rust
   Run the project's own `verify` before each ship, as for any change.
 - **`fallow dead-code` and `fallow audit`.** The sensor runs `fallow audit`, which reports only what a change
   introduces; `fallow dead-code` with the same settings is the whole tree.
+
+## Changes people merged
+
+`tests/past_commits.py` takes each of a project's last commits as if it were a ticket and runs the sensors on
+it. A commit that fails is a change a person wrote and a project merged, which a ticket would have had to mend
+or answer for with a `SENSOR` comment. Run on 2026-11-28 on eight open-source projects, with the settings as
+they are and no rule taken out for what the runs showed. Each cell is the share of the project's commits on
+which the sensor failed:
+
+| Project | Language | Commits | Any sensor | Lint | Types | Dead code | Semgrep | `duplication` | `complexity` |
+|---|---|---|---|---|---|---|---|---|---|
+| httpx | Python | 200 | 18% | 6% | 15% | 0% | 2% | 0% | 0% |
+| flask | Python | 60 | 35% | 8% | 35% | 0% | 17% | 0% | 0% |
+| zod | TypeScript | 200 | 38% | 30% | 6% | 5% | 14% | 4% | 4% |
+| hono | TypeScript | 70 | 41% | 30% | 10% | 1% | 17% | 1% | 1% |
+| chi | Go | 200 | 16% | 8% | none | 2% | 8% | 0% | 0% |
+| cobra | Go | 200 | 6% | 4% | none | 0% | 1% | 0% | 1% |
+| fd | Rust | 200 | 2% | 2% | none | none | 0% | 0% | 0% |
+| ripgrep | Rust | 200 | 12% | 10% | none | none | 0% | 2% | 0% |
+
+234 of the 1,330 commits failed a sensor. flask and hono stand at 60 and 70 commits because the runs took
+hours on one machine.
+
+- **Lint.** In TypeScript two rules make most of it: `no-explicit-any` on 42 commits and
+  `no-non-null-assertion` on 31, of 270. In Go `errcheck` on 12 of 400 and `modernize` on 8. In Rust
+  `clippy::unwrap_used` on 4 of 400, and no other lint on more than 3. In Python `B028` (a warning with no
+  `stacklevel`) on 6 of 260.
+- **Types.** `python-types` failed 51 of 260 commits, nearly all for a type that is not known:
+  `reportUnknownArgumentType` on 24, `reportUnknownMemberType` on 21, `reportAny` on 19,
+  `reportUnknownVariableType` on 15. A project whose old code is not annotated meets this on most changes,
+  since a new line that reads an old untyped value has an unknown type. `typescript-types` failed 18 of 270.
+- **Semgrep.** 71 commits. Eight of them were stopped by a rule of a `security` folder outside `audit`. The
+  others were stopped by an `audit` rule, which marks a place to look at
+  (`go.lang.security.audit.xss.no-direct-write-to-responsewriter` on 13 of chi's commits, an HTTP router), or
+  by a rule that is not about security: `typescript.react.portability.i18next.jsx-not-internationalized` on
+  14, `javascript.lang.correctness.missing-template-string-indicator` on 13,
+  `python.lang.maintainability.useless-inner-function` on 8.
+- **Dead code.** `python-dead` failed none of 260, `go-dead` 6 of 400, `typescript-deps` 11 of 270.
+
+Six small tickets on the Python sample were each given twice to a worker (Sonnet) through `rail work` with
+every sensor on, and graded with tests the worker did not see. All twelve merged; eleven passed the unseen
+tests. Eight met no finding they could not mend. The four others met a Semgrep rule that asks for something
+the ticket cannot give:
+
+- `python.lang.security.use-defusedcsv` reports every use of the `csv` module. One worker answered it with a
+  `SENSOR` comment, which the triage run accepted. The other was told by the triage run to mend it, imported
+  `defusedcsv` without declaring it (the manifest was outside the ticket's scope), and merged after three
+  rounds and 1.87 dollars, where the other eleven runs cost 0.07 to 0.57: the unseen tests fail on the
+  import. The stand-in for CI in that test shares the worker's environment; a runner that installs from the
+  lockfile would have failed `verify`.
+- `python.lang.best-practice.arbitrary-sleep` reports every `time.sleep`, and the ticket asked for a wait of
+  0.05 seconds. Both workers answered with a `SENSOR` comment, and both merged.
+
+What the runs could not check:
+
+- **Rust.** On 51 of ripgrep's 200 commits `rust-lint` could not run in a package whose bench has
+  `#![feature(test)]`, which builds on a nightly toolchain only. `verify`'s lint part builds every target too
+  and fails there as well, so such a project names its own `verify` and its own `rust-lint` entry.
+- **TypeScript.** The test installs dependencies once, at the newest commit. On 93 of zod's older commits
+  `typescript-types` could not find a package's types and said it could not run; its share is of 200 all the
+  same.
+
+Time for each sensor, as the median of six commits for each of httpx, zod, chi and ripgrep on a 4-CPU machine
+that ran one other such test: `python-types` 6.4 seconds, `python-dead` 1.1; `typescript-types` 17.6,
+`typescript-lint` 2.2, `typescript-deps` 0.9; `go-dead` 5.1, `go-lint` 1.1; `rust-lint` 3.0; `duplication`
+and `complexity` under one. Semgrep, when the change has a file of the language: 18.5 seconds on httpx, 16.3
+on zod, 5.6 on chi, 3.0 on ripgrep. On a GitHub runner with nothing installed, `rail ci` for a ticket of a
+small Python project took 25 seconds in all: ten tools and Semgrep's rules installed, the project's setup, and
+every step.
 
 ## A project's own sensor
 
