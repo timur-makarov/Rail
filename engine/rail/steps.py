@@ -369,6 +369,16 @@ def base_test_files(project, ref):
     return [old for kind, old, _ in test_changes(project, ref) if old and match_any(globs, old)] if globs else []
 
 
+@contextlib.contextmanager
+def swapped(env):
+    """The environment of commands that run in a worktree where some files were swapped for another commit's.
+    Python keeps a compiled file for as long as its source has the same size and the same second of change, so a
+    file swapped for one of the same size within a second would run as the other: `a - b` as `a + b`. These runs
+    keep their compiled files in a folder of their own, and leave none behind for the runs that follow."""
+    with tempfile.TemporaryDirectory(prefix="rail-swapped-") as held:
+        yield dict(env, PYTHONPYCACHEPREFIX=held)
+
+
 def base_tests(project, t, ticket, ref, patch_id):
     """Run verify and each Check: line once more with the base's version of the test files the change edits, and
     return the base_tests event: per command, green, red, could_not_run or timed_out, with the output's tail of a red
@@ -393,12 +403,13 @@ def base_tests(project, t, ticket, ref, patch_id):
     try:
         gitx.git(["checkout", "--quiet", base, "--", *files], wt)
         results = []
-        for step, command, timeout, where in commands:
-            code, output, _ = run_shell(command, where, env, timeout)
-            result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
-                "green" if code == 0 else "red"
-            results.append({"step": step, "command": command, "result": result,
-                            **({"output": tail(output, 40)} if result == "red" else {})})
+        with swapped(env) as apart:
+            for step, command, timeout, where in commands:
+                code, output, _ = run_shell(command, where, apart, timeout)
+                result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
+                    "green" if code == 0 else "red"
+                results.append({"step": step, "command": command, "result": result,
+                                **({"output": tail(output, 40)} if result == "red" else {})})
         return event(t.id, "base_tests", patch_id=patch_id, base=base[:12], files=files, commands=results)
     except Exception:
         return None  # a fact the engine couldn't gather: the ship goes on without it
@@ -458,16 +469,17 @@ def new_tests(project, t, ticket, ref, patch_id):
             if status == "A" and os.path.lexists(os.path.join(wt, path)):
                 os.remove(os.path.join(wt, path))
         results = []
-        for step, command, timeout, where in commands:
-            if not os.path.isdir(where):
-                continue  # a project the change adds: the base has no such folder
-            code, output, _ = run_shell(command, where, env, timeout)
-            result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
-                "green" if code == 0 else "red"
-            results.append({"step": step, "command": command, "result": result,
-                            **({"output": tail(output, 15)} if result == "red" else {})})
-            if result != "green":
-                break
+        with swapped(env) as apart:
+            for step, command, timeout, where in commands:
+                if not os.path.isdir(where):
+                    continue  # a project the change adds: the base has no such folder
+                code, output, _ = run_shell(command, where, apart, timeout)
+                result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
+                    "green" if code == 0 else "red"
+                results.append({"step": step, "command": command, "result": result,
+                                **({"output": tail(output, 15)} if result == "red" else {})})
+                if result != "green":
+                    break
         return event(t.id, "new_tests", patch_id=patch_id, base=base[:12], tests=tests,
                      put_back=[path for _, path in others], commands=results)
     except Exception:

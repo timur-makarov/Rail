@@ -115,6 +115,10 @@ class Fixture:
         config = config.replace(SENSORS_OFF, "")
         if not sensors and "sensors_off" not in config:
             config = SENSORS_OFF + config
+        # Nor does a ship here ask the registries' public record about a package: a test that wants the lookup
+        # names a record of its own.
+        if "[dependencies]" not in config:
+            config = config.rstrip("\n") + "\n\n[dependencies]\nlookup = false\n"
         self.write(".rail/config.toml", config)
         self.git("add", "-A")
         self.git("commit", "--quiet", "-m", "init")

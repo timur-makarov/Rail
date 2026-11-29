@@ -12,7 +12,6 @@ A dependency that names a path, a git repository, a URL or a workspace is not a 
 
 import datetime
 import json
-import os
 import posixpath
 import re
 import tomllib
@@ -320,7 +319,7 @@ def said(found):
 def step(project, run, patch_id, new):
     """Record the step `dependencies` for the dependencies the change adds. False when one fails it."""
     settings = project.config["dependencies"]
-    registry = os.environ.get("RAIL_REGISTRY_RECORD") or settings["record"]
+    registry = settings["record"]
     looked, wrong = [], []
     try:
         for dep in new:

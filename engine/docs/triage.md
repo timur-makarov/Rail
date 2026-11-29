@@ -75,7 +75,9 @@ the base's version of those files:
 1. In the ticket's worktree it checks out the base's version of each such file. A renamed file counts under
    its old path, wherever it went, and a deleted one is put back. A test file the change adds is the author's
    own and is left alone.
-2. It runs `verify` and each `Check:` line, as ship runs them.
+2. It runs `verify` and each `Check:` line, as ship runs them, with `PYTHONPYCACHEPREFIX` set to a folder of
+   its own: Python keeps a compiled file while its source has the same size and second of change, and a
+   swapped file of the same size would run as the other.
 3. It puts the worktree back as the change has it. Ignored files, such as installed dependencies, stay.
 4. It records a `base_tests` event: the patch, the files, and for each command `green`, `red`, `could_not_run`
    or `timed_out` (`rail docs journal`).
@@ -128,7 +130,8 @@ with the change's tests and the old code:
    branch has it: an edited or deleted file is checked out from the base, an added one is taken away. The files
    under `[tests] paths` stay as the change has them, and so do `REVIEW.md` files.
 2. It runs each `Check:` line, then each reached project's `verify`, then `[commands] verify`, and stops at the
-   first that does not pass: one failure is enough to show that something tests the change.
+   first that does not pass: one failure is enough to show that something tests the change. Python's compiled
+   files are kept apart here too, as above.
 3. It puts the worktree back as the change has it. Ignored files, such as installed dependencies, stay.
 4. It records a `new_tests` event: the patch, the test files, the files put back, and for each command that ran
    `green`, `red`, `could_not_run` or `timed_out` (`rail docs journal`).

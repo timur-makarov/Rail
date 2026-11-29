@@ -170,10 +170,10 @@ tests ran and one way to install it with no root:
 | Tool | Installed with |
 |---|---|
 | `uv`, `gitleaks`, `golangci-lint`, `cargo-deny` | the release archive from its publisher's GitHub releases, checked against the sha256 the list holds |
-| `ruff`, `basedpyright`, `pip-audit`, `lizard`, `jscpd`, `vulture`, `semgrep` | `uv tool install NAME==VERSION`, each in an environment of its own under the tools folder |
+| `ruff`, `basedpyright`, `pip-audit`, `lizard`, `jscpd`, `vulture`, `semgrep`, `deptry` | `uv tool install NAME==VERSION`, each in an environment of its own under the tools folder. `deptry` is run from the project's own environment, at the same version (`rail docs sensors`); the install puts it in uv's cache |
 | `pnpm`, `oxlint`, `oxfmt`, `oxlint-tsgolint`, `fallow` | `npm install -g NAME@VERSION` |
 | `govulncheck`, `deadcode` | `go install MODULE/PATH@vVERSION` |
-| `rustfmt`, `cargo-clippy` | `rustup component add`, which follows the project's toolchain |
+| `rustfmt`, `cargo-clippy`, `llvm-tools` | `rustup component add`, which follows the project's toolchain. `llvm-tools` reads what `rust-untested` measures |
 | `semgrep-rules` | `git fetch --depth 1` of one commit of the rules' repository, into `share/rail/semgrep-rules/COMMIT` under the tools folder: files Semgrep reads, which no repository may hold (`rail docs sensors`) |
 
 - **Which tools.** Those the commands of the tree's projects name, `[commands] setup` and `verify` and the
