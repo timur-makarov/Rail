@@ -1,11 +1,14 @@
-"""The Go profile's gates with the real tools: the `go-lint` sensor (golangci-lint with Rail's settings) and the fix
-step (six linters' fixes, then gofumpt), on a copy of tests/projects/go. A test is skipped where go or golangci-lint
+"""The Go profile's gates with the real tools: the `go-lint` sensor (golangci-lint with Rail's settings), the fix
+step (six linters' fixes, then gofumpt) and the `go-untested` sensor (go test with coverage), on a copy of
+tests/projects/go. A test is skipped where go or golangci-lint
 is missing, and fails there under `python3 tests/run.py --languages`."""
 
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import FAKE, RailTest, ticket  # noqa: E402
@@ -13,9 +16,11 @@ from railtest import FAKE, RailTest, ticket  # noqa: E402
 SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects", "go")
 STRICT = os.environ.get("RAIL_LANGUAGES") == "1"
 
-# Rail's other sensors would each run their tool at every step here; this file is about go-lint and the fix
-# step. Nothing calls the code it plants, which is go-dead's finding (test_gates_shared).
-CONFIG = f"""sensors_off = ["duplication", "complexity", "go-dead"]
+# Rail's other sensors would each run their tool at every step here; this file is about go-lint, the fix step and
+# go-untested, each with the others off. Nothing calls the code it plants, which is go-dead's finding
+# (test_gates_shared), and no test runs it, which is go-untested's (Untested, below).
+OFF = '"duplication", "complexity", "go-dead"'
+CONFIG = f"""sensors_off = [{OFF}, "go-untested"]
 
 [commands]
 verify = ""
@@ -342,7 +347,9 @@ def step(answer, name):
     return [s for s in answer["steps"] if s["step"].split(":")[0] == name][-1]
 
 
-class GoGates(RailTest):
+class GoGate(RailTest):
+    config = CONFIG
+
     def setUp(self):
         super().setUp()
         missing = [tool for tool in ("go", "golangci-lint") if shutil.which(tool) is None]
@@ -352,7 +359,7 @@ class GoGates(RailTest):
 
     def claimed(self, files=None):
         """The sample with `files` added on the base branch, and ticket 1 claimed on it."""
-        p = self.fixture("go", config=CONFIG, sensors=True, tree=SAMPLE, files=files or {})
+        p = self.fixture("go", config=self.config, sensors=True, tree=SAMPLE, files=files or {})
         p.add(ticket("Count notes", scope=("internal/**", "cmd/**"), check="test -f go.mod"))
         p.rail("next")
         return p
@@ -361,6 +368,8 @@ class GoGates(RailTest):
         answer = p.rail("sensors", "1", expect=expect)
         return answer["action"]["brief"] if expect else ""
 
+
+class GoGates(GoGate):
     def test_each_family_on_an_added_line_fails_and_names_its_linter_and_the_same_code_written_right_passes(self):
         p = self.claimed()
         p.write("internal/notes/plant.go", PLANTED, base=p.worktree("1"))
@@ -432,3 +441,164 @@ class GoGates(RailTest):
         self.assertIn("1: formatter and safe fixes\n\ninternal/notes/fixable.go\n", log)
         with open(os.path.join(work, "internal/notes/old.go")) as f:
             self.assertEqual(f.read(), OLD_LOOP)  # in the same package, outside the change: put back
+
+
+# A method of the store that no test runs, with what is no code inside it: a comment, a blank line, closing braces.
+OPEN = """
+// Open counts the notes not done yet.
+func (s *Store) Open() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	open := 0
+	for _, note := range s.items {
+		// A note done is not counted.
+
+		if !note.Done {
+			open++
+		}
+	}
+	return open
+}
+"""
+OPEN_TEST = """package notes
+
+import "testing"
+
+func TestANoteDoneIsNotOpen(t *testing.T) {
+	var store Store
+	_, _ = store.Add("write the report")
+	_, _ = store.Add("send it")
+	store.Finish(1)
+	if store.Open() != 1 {
+		t.Fatalf("got %d open", store.Open())
+	}
+}
+"""
+LABELS = """// Package labels makes titles loud.
+package labels
+
+import "strings"
+
+// Shout is the title in capitals.
+func Shout(title string) string {
+	return strings.ToUpper(title) + "!"
+}
+"""
+
+
+def numbers(text, tail, *lines):
+    """The numbers of the lines of `text`'s last `tail` lines that are, stripped, one of `lines`."""
+    first = text.count("\n") - tail
+    return [n for n, line in enumerate(text.splitlines(), 1) if n > first and line.strip() in lines]
+
+
+def append(work, path, text):
+    with open(os.path.join(work, path), "a") as f:
+        f.write(text)
+    with open(os.path.join(work, path)) as f:
+        return f.read()
+
+
+class Untested(GoGate):
+    config = CONFIG.replace(f'[{OFF}, "go-untested"]', f'[{OFF}, "go-lint", "go-semgrep"]')
+
+    def found(self, brief):
+        """[(path, line)] of go-untested's findings in a brief."""
+        return [(line.split(":")[0], int(line.split(":")[1])) for line in brief.splitlines()
+                if line.endswith("Sensor go-untested: Write a test that runs the line, or delete the line if nothing"
+                                 " can reach it.")]
+
+    def test_an_added_line_no_test_runs_fails_and_a_test_that_runs_it_passes(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        text = append(work, "internal/notes/store.go", OPEN)
+        brief = self.sensors(p, 3)
+        self.assertIn(": no test ran this line. Sensor go-untested", brief)
+        # Every line of the method that holds code, and none of its comment, blank line or lone braces.
+        self.assertEqual(self.found(brief), [("internal/notes/store.go", n) for n in numbers(
+            text, OPEN.count("\n"), "func (s *Store) Open() int {", "s.mu.Lock()", "defer s.mu.Unlock()", "open := 0",
+            "for _, note := range s.items {", "if !note.Done {", "open++", "return open")])
+        p.write("internal/notes/open_test.go", OPEN_TEST, base=work)
+        self.sensors(p, 0)
+
+    def test_a_line_only_another_packages_test_runs_counts_as_run(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        append(work, "internal/notes/store.go", OPEN)
+        with open(os.path.join(work, "internal/api/api.go")) as f:
+            api = f.read()
+        p.write("internal/api/api.go", api.replace("\t\tanswer(w, http.StatusOK, store.All())",
+                                                   '\t\tw.Header().Set("Open", strconv.Itoa(store.Open()))\n'
+                                                   "\t\tanswer(w, http.StatusOK, store.All())"), base=work)
+        self.sensors(p, 0)  # internal/notes has no test of Open; internal/api's tests run it
+
+    def test_an_old_line_no_test_runs_fails_nothing(self):
+        p = self.claimed({"internal/notes/open.go": "package notes\n" + OPEN})
+        work = p.worktree("1")
+        append(work, "internal/notes/open.go", "\n// Count is how many notes there are.\n"
+               "func (s *Store) Count() int { return len(s.All()) }\n")
+        p.write("internal/notes/count_test.go", "package notes\n\nimport \"testing\"\n\n"
+                "func TestNoNotes(t *testing.T) {\n\tif (&Store{}).Count() != 0 {\n\t\tt.Fatal(\"not empty\")\n"
+                "\t}\n}\n", base=work)
+        self.sensors(p, 0)
+
+    def test_a_new_package_no_test_loads_fails_and_what_no_test_can_run_here_fails_nothing(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        p.write("internal/labels/labels.go", LABELS + "\n// Nothing does nothing.\nfunc Nothing() {}\n", base=work)
+        # A file the build leaves out on this machine, a generated one, an empty function (above), and a line of
+        # func main, which no test can call.
+        p.write("internal/labels/made.go", "// Code generated by hand. DO NOT EDIT.\n\n" + LABELS.replace(
+            "Shout", "Made"), base=work)
+        p.write("internal/labels/open_windows.go", LABELS.split("import")[0].replace("// Package labels makes titles"
+                " loud.\n", "") + "// Quiet is the title as it is.\nfunc Quiet(title string) string {\n\treturn"
+                " title\n}\n", base=work)
+        with open(os.path.join(work, "cmd/notes/main.go")) as f:
+            main = f.read()
+        p.write("cmd/notes/main.go", main.replace("func main() {\n", "func main() {\n\tlog.SetFlags(0)\n")
+                .replace('\t"io"\n', '\t"io"\n\t"log"\n'), base=work)
+        brief = self.sensors(p, 3)
+        self.assertEqual(self.found(brief), [("internal/labels/labels.go", 7), ("internal/labels/labels.go", 8)])
+
+    def test_a_change_to_test_files_only_starts_nothing(self):
+        p = self.claimed()
+        # A test that fails: had the sensor run the tests, it could not have passed.
+        p.write("internal/notes/open_test.go", "package notes\n\nimport \"testing\"\n\n"
+                "func TestNothing(t *testing.T) {\n\tt.Fatal(\"fails\")\n}\n", base=p.worktree("1"))
+        self.sensors(p, 0)
+
+    def test_tests_that_fail_under_coverage_could_not_run(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        with open(os.path.join(work, "internal/notes/store.go")) as f:
+            store = f.read()
+        p.write("internal/notes/store.go", store.replace("Title: title}", "Title: title, Done: true}"), base=work)
+        answer = p.rail("sensors", "1", expect=3)
+        self.assertEqual(answer["steps"][-1].get("status"), "could_not_run", answer["steps"])
+        self.assertIn("go-untested: exit 2", answer["steps"][-1]["detail"])
+        self.assertIn("The tests failed, or did not build, with coverage on", answer["action"]["brief"])
+
+
+class UntestedReader(unittest.TestCase):
+    """What a Go older than 1.22 writes: no block at all for a package with no test file."""
+
+    def test_a_package_the_profile_names_no_block_of_has_each_code_line_of_its_functions_reported(self):
+        if shutil.which("go") is None:
+            self.fail("go is missing") if STRICT else self.skipTest("go is missing")
+        sys.path.insert(0, os.path.join(os.path.dirname(SAMPLE), "..", "..", "engine", "sensors"))
+        import untested_go
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copytree(SAMPLE, folder, dirs_exist_ok=True)
+            os.makedirs(os.path.join(folder, "internal", "labels"))
+            with open(os.path.join(folder, "internal", "labels", "labels.go"), "w") as f:
+                f.write(LABELS.replace("+ \"!\"", "+\n\t\t\"!\" // a comment\n\n\t// and another")
+                        + "\n// Nothing does nothing.\nfunc Nothing() {}\n")
+            here = os.getcwd()
+            os.chdir(folder)
+            try:
+                found = untested_go.hits(["internal/labels/labels.go", "internal/notes/store.go"],
+                                         {"internal/notes/store.go": {30: True, 31: False}})
+            finally:
+                os.chdir(here)
+        self.assertEqual(found, {"internal/labels/labels.go": {7: 0, 8: 0, 9: 0},
+                                 "internal/notes/store.go": {30: 1, 31: 0}})

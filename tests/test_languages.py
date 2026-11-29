@@ -386,9 +386,11 @@ def have(tool):
 
 
 def shell(command, cwd):
-    """A command as the engine runs one: bash -o pipefail, with RAIL_BASE set. Returns (exit code, output)."""
+    """A command as the engine runs one: bash -o pipefail, with RAIL_BASE and RAIL_ENGINE set. Returns (exit code,
+    output)."""
     done = subprocess.run(["bash", "-o", "pipefail", "-c", command], cwd=cwd, capture_output=True, text=True,
-                          env=dict(os.environ, RAIL_BASE="main", RAIL_TICKET="1"))
+                          env=dict(os.environ, RAIL_BASE="main", RAIL_TICKET="1",
+                                   RAIL_ENGINE=os.path.join(FRAMEWORK, "engine")))
     return done.returncode, done.stdout + done.stderr
 
 
@@ -770,6 +772,17 @@ func TestANewNoteIsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	if done, open := Count(&store); done != 0 || open != 1 {
+		t.Fatalf("got %d done and %d open", done, open)
+	}
+}
+
+func TestAFinishedNoteIsDone(t *testing.T) {
+	var store notes.Store
+	note, err := store.Add("write the report")
+	if err != nil || !store.Finish(note.ID) {
+		t.Fatal("the note was not finished")
+	}
+	if done, open := Count(&store); done != 1 || open != 0 {
 		t.Fatalf("got %d done and %d open", done, open)
 	}
 }

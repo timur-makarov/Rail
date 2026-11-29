@@ -1,9 +1,12 @@
 package api
 
 import (
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -53,5 +56,33 @@ func TestTheAPIOverASocket(t *testing.T) {
 	}
 	if status, _ := call(t, "GET", server.URL+"/nowhere", ""); status != 404 {
 		t.Errorf("GET /nowhere: got %d, want 404", status)
+	}
+}
+
+func TestTheFaultSwitchedOnEmptiesTheList(t *testing.T) {
+	store := &notes.Store{}
+	if _, err := store.Add("write the report"); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(Handler(store))
+	defer server.Close()
+	t.Setenv("NOTES_FAULT", "1")
+	if status, got := call(t, "GET", server.URL+"/notes", ""); status != 200 || got != "[]" {
+		t.Fatalf("got %d %s, want 200 []", status, got)
+	}
+}
+
+// closed is a response whose body can't be written, as when the client went away.
+type closed struct{ httptest.ResponseRecorder }
+
+func (*closed) Write([]byte) (int, error) { return 0, errors.New("the client went away") }
+
+func TestAnAnswerThatCannotBeSentIsLogged(t *testing.T) {
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	answer(&closed{*httptest.NewRecorder()}, http.StatusOK, []notes.Note{})
+	if !strings.Contains(logged.String(), "answering 200: the client went away") {
+		t.Fatalf("logged %q", logged.String())
 	}
 }
