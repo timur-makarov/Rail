@@ -27,7 +27,7 @@ verify = [
   { part = "format", tool = "golangci-lint", run = "golangci-lint fmt --no-config -E gofumpt --diff ./..." },
   { part = "lint", tool = "go", run = "go vet ./..." },
   { part = "lint", tool = "golangci-lint", run = "golangci-lint run --allow-parallel-runners" },
-  { part = "tests", tool = "go", run = "go test -race ./..." },
+  { part = "tests", tool = "go", run = 'python3 "$RAIL_ENGINE/sensors/go_tests.py" -race ./...' },
   { part = "audit", tool = "govulncheck", run = "govulncheck ./..." },
 ]
 fix = [

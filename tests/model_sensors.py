@@ -518,6 +518,7 @@ KITS = {
                    "hidden": "test/hidden_grade.test.ts", "setup": ["pnpm", "install", "--frozen-lockfile", "--silent"],
                    "grade": ["node", "--test", "test/hidden_grade.test.ts"]},
     "toolz": {"tree": toolz, "scope": ["toolz/**", "tlz/**"], "source": "toolz", "config": OWN_VERIFY,
+              "tag": "1.1.0",
               "hidden": "toolz/tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
               "grade": ["uv", "run", "pytest", "-q", "toolz/tests/test_hidden_grade.py"]},
 }
@@ -531,6 +532,9 @@ def make(root, situation, arm):
     sh([*git, "init", "--quiet", "-b", "main"], root, check=True)
     sh([*git, "add", "-A"], root, check=True)
     sh([*git, "commit", "--quiet", "-m", "start"], root, check=True)
+    if kit.get("tag"):
+        # A project that reads its version from its last tag has one, as its own repository does.
+        sh([*git, "tag", kit["tag"]], root, check=True)
     sh([sys.executable, RAIL, "init"], root, check=True)
     path = os.path.join(root, ".rail", "config.toml")
     with open(path) as f:

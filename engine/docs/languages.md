@@ -68,11 +68,20 @@ gets `uv`.
 | `python` | `uv` (`uv.lock`), `poetry` (`poetry.lock`), `pip` (`requirements.txt`, or with no lockfile a tracked `requirements*.txt`) | `uv sync --locked` | format `uv run ruff format --check --extend-exclude .rail --extend-exclude .claude .`; lint `uv run ruff check --extend-exclude .rail --extend-exclude .claude .`; types `env -u GITHUB_ACTIONS uv run basedpyright --level error`; tests `uv run pytest -q`; audit `uv export --locked --no-emit-workspace --format requirements-txt \| pip-audit --disable-pip --no-deps -r /dev/stdin` |
 | `typescript` | `pnpm` (`pnpm-lock.yaml`), `npm` (`package-lock.json`), `yarn` (`yarn.lock`), `bun` (`bun.lock`) | `pnpm install --frozen-lockfile --ignore-scripts` | format `oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'`; lint `pnpm exec oxlint --deny-warnings`; types `pnpm exec tsc --noEmit`; tests `pnpm test`; audit `pnpm audit` |
 | `rust` | `cargo` (`Cargo.lock`) | `cargo fetch --locked` | format `cargo fmt --check`; lint `cargo clippy --all-targets --locked -- -D warnings`; tests `cargo test --locked`; audit `cargo deny check advisories` |
-| `go` | `go` (`go.sum`) | `go mod download` | format `golangci-lint fmt --no-config -E gofumpt --diff ./...`; lint `go vet ./...` and `golangci-lint run --allow-parallel-runners`; tests `go test -race ./...` (the race detector needs cgo and a C compiler); audit `govulncheck ./...` |
+| `go` | `go` (`go.sum`) | `go mod download` | format `golangci-lint fmt --no-config -E gofumpt --diff ./...`; lint `go vet ./...` and `golangci-lint run --allow-parallel-runners`; tests `python3 "$RAIL_ENGINE/sensors/go_tests.py" -race ./...`, which runs `go test -json -race ./...` and counts the tests (the race detector needs cgo and a C compiler); audit `govulncheck ./...` |
 
 The other managers of a profile run the same parts through their own runner. How the parts are put together:
 
 - The parts are joined with `&&`, so the first failure ends the project's `verify`.
+- **The tests that ran are counted.** The engine reads the test runner's own summary out of the output of every
+  `verify`, a project's own command too: pytest's last line, `Ran N tests` of Python's unittest, the
+  `test result:` lines of `cargo test`, the `# tests` lines of `node --test`, and the summaries of vitest,
+  jest, mocha and `bun test`. `go test` prints one line for a package and no count, so the Go profile runs it
+  through a script of Rail's that prints what `go test` prints and ends with `Go tests: N passed, N failed, N
+  skipped.` A `verify` that passes with no test run fails, and fewer tests than the base branch ran raise a
+  question (`rail docs triage`). A runner with another summary is not counted.
+- Every command the engine runs has `RAIL_ENGINE`, the folder of Rail's engine, in its environment, beside
+  `RAIL_BASE` and `RAIL_TICKET`.
 - Each command runs in the project's folder, so no command names it.
 - `types` is left out where type checking is off: a `package.json` with no `tsconfig.json`.
 - Python's `types` asks basedpyright for errors only (`--level error`). With no settings of the project's own,

@@ -451,6 +451,124 @@ question(
     _find_old_test, _show_old_test)
 
 
+def new_tests_of(events, patch_id):
+    """The new_tests event of a patch, or None."""
+    return next((e for e in reversed(events) if e.get("event") == "new_tests" and e.get("patch_id") == patch_id), None)
+
+
+def _find_new_test(project, f, ref, patch_id, run):
+    found = new_tests_of([*f.t.events, *run.events], patch_id)
+    commands = (found or {}).get("commands") or []
+    if not commands or any(c.get("result") != "green" for c in commands):
+        return []
+    tests = found["tests"]
+    return [{"key": " ".join(tests), "tests": tests, "put_back": found.get("put_back") or [], "base": found.get("base"),
+             "commands": [c["command"] for c in commands],
+             "said": f"Every command passes with the change's tests ({', '.join(tests)}) and the base branch's version"
+                     f" of the {len(found.get('put_back') or [])} other file(s) the change touches: no test of the"
+                     " change fails without the change."}]
+
+
+def _show_new_test(project, f, fact):
+    tests, others = fact["tests"], fact["put_back"]
+    diff = gitx.out(["diff", "--no-color", "--no-ext-diff", "-U10", f"{project.base_ref}...{f.t.ref}", "--", *tests],
+                    project.root)
+    if len(diff) > SHOWN:
+        diff = diff[:SHOWN] + f"\n(cut at {SHOWN} characters)"
+    return ["## The tests the change adds or edits", "```diff", diff.rstrip(), "```", "",
+            "## The other files the change touches",
+            "The engine put each back as the base branch has it, left the tests above as the change has them, and ran"
+            " the commands below. This folder holds the change again. What the change does to a file:"
+            f" `git diff {fact.get('base') or project.base_ref} -- PATH`.",
+            *[f"- {path}" for path in others[:60]], *([f"- and {len(others) - 60} more"] if len(others) > 60 else []), "",
+            "## The commands that passed without the change", *[f"$ {command}" for command in fact["commands"]], "",
+            *_contract(f)]
+
+
+# Not tested with a model run: the question, its answers and what the worker is told are a first wording.
+question(
+    "new-test",
+    "The change adds or edits a file under `[tests] paths` and touches other files, and every `Check:` line and"
+    " `verify` pass with the change's tests once those other files are put back as the base branch has them.",
+    "The tests the change adds or edits pass without the rest of the change, so none of them shows that the change"
+    " does what the ticket asks. Does the contract ask for a change those tests could show?",
+    {"kept": {"means": "the contract asks for nothing a test could tell from the base branch: tests of behaviour the"
+                       " base branch already has, or a change that keeps behaviour.", "then": GO,
+              "evidence": "the Done Contract line or the sentence of ## Why that says so, word for word.",
+              "check": quoted_in_ticket},
+     "unproven": {"means": "the contract asks for behaviour the base branch does not have, and no test fails without"
+                           " it: the tests are too weak, or no command runs them.", "then": STOP,
+                  "told": "Write or strengthen a test of what the ticket asks for, so that it fails on the base"
+                          " branch's code and passes with yours, and see that verify or a Check: line runs it."}},
+    _find_new_test, _show_new_test)
+
+
+def _find_fewer_tests(project, f, ref, patch_id, run):
+    from . import counted
+    if _find_old_test(project, f, ref, patch_id, run):
+        return []  # the old tests fail on the new code: what was lost is asked about already
+    now = {}
+    for e in run.events:
+        if e.get("event") == "step" and e.get("result") == "pass" and isinstance(e.get("tests"), dict):
+            now[e["step"]] = e["tests"]
+    found = []
+    for step, tests in now.items():
+        base = counted.on_base(project, step)
+        if not base or tests["ran"] >= base["ran"]:
+            continue
+        found.append({"key": step, "step": step, "ran": tests["ran"], "skipped": tests["skipped"],
+                      "base_ran": base["ran"], "base_skipped": base["skipped"], "base_ticket": base["ticket"],
+                      "said": f"`{step}` ran {tests['ran']} test(s) and skipped {tests['skipped']}; the last change"
+                              f" merged to the base branch (ticket {base['ticket']}) ran {base['ran']} and skipped"
+                              f" {base['skipped']}."})
+    return found
+
+
+def _show_fewer_tests(project, f, fact):
+    from .steps import test_changes
+    step = fact["step"]
+    p = project.layout(f.t.ref).by_name.get(step.split(":", 1)[1]) if ":" in step else None
+    command = (p or {}).get("verify") if ":" in step else project.config["commands"]["verify"]
+    where = f"in `{p['folder']}`" if p and p.get("folder") else "in this folder"
+    touched = [f"- {new or old}: {STATUS_SAID.get(kind, kind)}" for kind, old, new in test_changes(project, f.t.ref)
+               if os.path.basename(new or old) != "REVIEW.md"]
+    other = [path for path in project.changed_files(f.t.ref)
+             if not any(path in (old, new) for _, old, new in test_changes(project, f.t.ref))]
+    return ["## The counts", f"- With this change: {fact['ran']} ran, {fact['skipped']} skipped.",
+            f"- The last change merged to the base branch (ticket {fact['base_ticket']}): {fact['base_ran']} ran,"
+            f" {fact['base_skipped']} skipped.",
+            "The engine read both from the test runner's own summary. The second is from that ticket's ship, which"
+            " may have run on another machine.", "",
+            "## The command", f"$ {command or '(not found)'}", f"It runs {where}. Run it to see what is skipped or"
+            " no longer collected, and why.", "",
+            "## The test files the change touches", *(touched or ["(none)"]), "",
+            "## The other files the change touches", *[f"- {path}" for path in other[:60]],
+            *([f"- and {len(other) - 60} more"] if len(other) > 60 else []), "", *_contract(f)]
+
+
+STATUS_SAID = {"M": "edited", "A": "new in this change", "D": "deleted", "R": "renamed"}
+
+# Not tested with a model run: the question, its answers and what the worker is told are a first wording.
+question(
+    "fewer-tests",
+    "A `verify` passed and its test runner ran fewer tests than it did for the last change merged to the base"
+    " branch, and the `old-test` question was not raised for the patch.",
+    "The checks pass, and fewer tests ran than on the base branch. Does the contract ask for the tests that no"
+    " longer run to go?",
+    {"asked": {"means": "the contract asks for those tests to be removed, moved to another command or switched"
+                        " off.", "then": GO,
+               "evidence": "the Done Contract line or the sentence of ## Why that asks for it, word for word.",
+               "check": quoted_in_ticket},
+     "machine": {"means": "the tests are missing for a reason of this machine and not of the change: it lacks a"
+                          " service, a tool or a setting, so the runner skips or does not collect them here, and"
+                          " would on the base branch too.", "then": GO},
+     "lost": {"means": "the change stops tests from running, and the contract does not ask for that.", "then": STOP,
+              "told": "Make the tests run again: take out what skips them, deselects them or keeps the runner from"
+                      " collecting them. If the contract should ask for fewer tests, amend it so that it says so"
+                      " (rail amend {nn} \"why\"), and the question is asked again."}},
+    _find_fewer_tests, _show_fewer_tests)
+
+
 # --- an exemption the author writes ---------------------------------------------------------------
 #
 # Three lines an author can write excuse the change from a check. Each raises a question, and each is `once`: the

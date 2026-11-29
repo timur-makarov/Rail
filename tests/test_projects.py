@@ -620,7 +620,7 @@ class Workspaces(RailTest):
             "tools/gen": ("tools/gen", None, [])})
         api = found.by_name["api"]
         self.assertEqual((api["setup"], api["workspace"]), ("go mod download", ""))
-        self.assertIn("go test -race ./...", api["verify"])  # in the module's folder, which names it
+        self.assertIn('go_tests.py" -race ./...', api["verify"])  # in the module's folder, which names it
         engine()
         from rail import layout
         self.assertEqual(layout.reach(found, found, ["lib/money/money.go"]), ["lib/money", "api"])

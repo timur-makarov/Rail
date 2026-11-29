@@ -104,6 +104,11 @@ darwin-x86_64 = ["darwin-amd64", "767b899a28285e88ded2823d5dcc4bc5ef681173eb2d80
 version = "1.10.0"
 go = "golang.org/x/vuln/cmd/govulncheck"
 
+# An import of a package the project does not declare (rail docs sensors). The sensor runs this version with the
+# Python of the project's own environment; installing it here puts it in uv's cache.
+[deptry]
+version = "0.25.1"
+uv = "deptry"
 # Dead code: vulture for Python, deadcode for Go (rail docs sensors).
 [vulture]
 version = "2.16"
