@@ -303,6 +303,10 @@ The same was then done on two more projects, six tickets each, twice (2026-11-29
 - The engine changed while these ran. Ten of the toolz runs had the run of the new tests against the old
   code (`rail docs triage`): the tests failed there in every one, as they should, so `new-test` was not
   raised. Six had `python-untested` and `python-undeclared`: neither reported a line.
+- With every check of this page and of `rail docs triage` on, the six tickets of the Python sample and the
+  six of the TypeScript sample were each given once more: all twelve merged in one round and passed the
+  unseen tests, for 0.08 to 0.28 dollars each. One was mended once by `rail work` after its own `verify`
+  failed; no sensor failed a ship, and the workers' tests ran every line they added.
 
 What the runs could not check:
 
