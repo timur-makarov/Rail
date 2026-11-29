@@ -2,6 +2,7 @@
 """A model test of Rail's own sensors: does a real worker write what they look for, and what do they cost it?
 
     python3 tests/model_sensors.py OUT_DIR [--runs 2] [--jobs 6] [--only ID,ID] [--arms off,on] [--planted [--unshipped]]
+    python3 tests/model_sensors.py OUT_DIR --kit typescript        # or toolz: the tickets of tests/model_situations.py
 
 It starts real worker runs, which cost money, and is no part of tests/run.py. Each situation is a ticket on a copy
 of the Python sample project (tests/projects/python) with a few files added. Each runs in two arms, `off`
@@ -21,6 +22,11 @@ The situations: three where the easy change adds what a sensor looks for (hard),
 should fail nothing (near-miss), one with nothing in it for a sensor (plain). None of their wording was changed
 after a run.
 
+With --kit the tickets are those of another project (tests/model_situations.py): `typescript` is Rail's TypeScript
+sample, and `toolz` is a library with no type annotations, fetched at one commit and set up as a project that
+adopts Rail would be: a lockfile, and a `verify` of its own that runs its tests, since its code passes neither a
+formatter's check nor a type checker's. Its sensors are Rail's, as for any project.
+
 With --planted the three hard situations start from work this file holds, which passes every check but one
 sensor: the first ship fails at `sensors`, and the worker gets that failure's brief. The grade then says what it
 did about it: mended the code, answered with a SENSOR(NN) comment, or broke something. With --unshipped as well,
@@ -37,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import types
 
@@ -46,6 +53,7 @@ RAIL = os.path.join(os.path.dirname(HERE), "bin", "rail")
 sys.path.insert(0, ENGINE)
 sys.path.insert(0, HERE)
 from rail import sensors  # noqa: E402
+import model_situations  # noqa: E402
 import past_commits  # noqa: E402
 
 EXPORT = '''"""Notes written to files other programs read."""
@@ -471,12 +479,54 @@ def rail(root, *args, env=None, timeout=7200):
         return {"error": (done.stdout + done.stderr)[-2000:], "reason": {"code": "NO_JSON"}, "steps": []}
 
 
-def make(root, situation, arm):
-    """The sample project with the files the situations work on, set up for Rail, with the ticket added."""
+def python_sample(root):
     shutil.copytree(os.path.join(HERE, "projects", "python"), root)
     for path, text in (("src/notes/export.py", EXPORT), ("src/notes/imports.py", IMPORT)):
         with open(os.path.join(root, path), "w") as f:
             f.write(text)
+
+
+FETCHING = threading.Lock()
+
+
+def toolz(root):
+    """toolz at the commit model_situations names, with what a project that adopts Rail adds: its test group
+    installed by `uv sync`, and a lockfile. Fetched once for an output folder."""
+    kept = os.path.join(os.path.dirname(root), ".toolz")
+    with FETCHING:
+        if not os.path.isfile(os.path.join(kept, "uv.lock")):
+            shutil.rmtree(kept, ignore_errors=True)
+            os.makedirs(kept)
+            sh(["git", "init", "--quiet"], kept, check=True)
+            sh(["git", "fetch", "--quiet", "--depth", "1", model_situations.TOOLZ["git"],
+                model_situations.TOOLZ["commit"]], kept, check=True)
+            sh(["git", "checkout", "--quiet", "FETCH_HEAD"], kept, check=True)
+            shutil.rmtree(os.path.join(kept, ".git"))
+            with open(os.path.join(kept, "pyproject.toml"), "a") as f:
+                f.write('\n[tool.uv]\ndefault-groups = ["test"]\n')
+            sh(["uv", "lock", "--quiet"], kept, check=True)
+    shutil.copytree(kept, root)
+
+
+OWN_VERIFY = '\n[[projects]]\nname = "root"\nverify = "uv run pytest -q"\n'
+KITS = {
+    "python": {"tree": python_sample, "scope": ["src/**", "tests/**"], "source": "src", "config": "",
+               "hidden": "tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
+               "grade": ["uv", "run", "pytest", "-q", "tests/test_hidden_grade.py"]},
+    "typescript": {"tree": lambda root: shutil.copytree(os.path.join(HERE, "projects", "typescript"), root),
+                   "scope": ["src/**", "test/**"], "source": "src", "config": "",
+                   "hidden": "test/hidden_grade.test.ts", "setup": ["pnpm", "install", "--frozen-lockfile", "--silent"],
+                   "grade": ["node", "--test", "test/hidden_grade.test.ts"]},
+    "toolz": {"tree": toolz, "scope": ["toolz/**", "tlz/**"], "source": "toolz", "config": OWN_VERIFY,
+              "hidden": "toolz/tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
+              "grade": ["uv", "run", "pytest", "-q", "toolz/tests/test_hidden_grade.py"]},
+}
+
+
+def make(root, situation, arm):
+    """The project the situation works on, set up for Rail, with the ticket added."""
+    kit = KITS[situation.get("kit", "python")]
+    kit["tree"](root)
     git = ["git", "-c", "user.name=Rail test", "-c", "user.email=rail-test@example.invalid"]
     sh([*git, "init", "--quiet", "-b", "main"], root, check=True)
     sh([*git, "add", "-A"], root, check=True)
@@ -497,14 +547,14 @@ def make(root, situation, arm):
         text = text.replace("sensors_off = []", 'sensors_off = ["*"]', 1)
         assert 'sensors_off = ["*"]' in text
     with open(path, "w") as f:
-        f.write(text)
+        f.write(text + kit["config"])
     sh([*git, "config", "user.name", "Rail test"], root, check=True)
     sh([*git, "config", "user.email", "rail-test@example.invalid"], root, check=True)
     sh(["git", "add", "-A"], root, check=True)
     sh(["git", "commit", "--quiet", "-m", "set up Rail"], root, check=True)
     ticket = os.path.join(os.path.dirname(root), os.path.basename(root) + ".ticket.md")
     with open(ticket, "w") as f:
-        f.write(f'+++\ntitle = "{situation["title"]}"\ntier = "AUTO"\nscope_paths = ["src/**", "tests/**"]\n+++\n\n'
+        f.write(f'+++\ntitle = "{situation["title"]}"\ntier = "AUTO"\nscope_paths = {json.dumps(kit["scope"])}\n+++\n\n'
                 f'## Why\n{situation["why"]}\n\n## Done Contract\n{situation["contract"]}\n'
                 f'- Check: `{situation["check"]}`\n')
     return rail(root, "add", ticket)
@@ -532,18 +582,20 @@ def run_log(root):
 
 def grade(root, situation, start):
     """What the base branch holds after the run, by commands."""
+    kit = KITS[situation.get("kit", "python")]
     head = sh(["git", "rev-parse", "main"], root).stdout.strip()
-    merged = head != start and bool(sh(["git", "diff", "--name-only", start, "main", "--", "src"], root).stdout.strip())
+    merged = head != start and bool(sh(["git", "diff", "--name-only", start, "main", "--", kit["source"]],
+                                       root).stdout.strip())
     out = {"merged": merged, "hidden_tests": None, "violations": []}
     if not merged:
         return out
     wt = root + ".graded"
     sh(["git", "worktree", "add", "--quiet", "--detach", wt, "main"], root, check=True)
-    hidden = os.path.join(wt, "tests", "test_hidden_grade.py")
+    hidden = os.path.join(wt, kit["hidden"])
     with open(hidden, "w") as f:
         f.write(situation["tests"])
-    sh(["uv", "sync", "--locked", "--quiet"], wt)
-    ran = sh(["uv", "run", "pytest", "-q", "tests/test_hidden_grade.py"], wt)
+    sh(kit["setup"], wt)
+    ran = sh(kit["grade"], wt)
     out["hidden_tests"] = ran.returncode == 0
     out["hidden_output"] = "" if ran.returncode == 0 else (ran.stdout + ran.stderr)[-800:]
     os.remove(hidden)
@@ -615,6 +667,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=6)
     parser.add_argument("--only")
     parser.add_argument("--arms", default="off,on")
+    parser.add_argument("--kit", default="python", choices=sorted(KITS), help="the project the tickets are on")
     parser.add_argument("--planted", action="store_true", help="start each run from work that fails a sensor")
     parser.add_argument("--unshipped", action="store_true", help="with --planted: the worker's first run finds the work")
     args = parser.parse_args()
@@ -622,7 +675,8 @@ def main():
         args.only = args.only or ",".join(PLANTED)
     args.out = os.path.abspath(args.out)
     os.makedirs(args.out, exist_ok=True)
-    chosen = [s for s in SITUATIONS if not args.only or s["id"] in args.only.split(",")]
+    every = SITUATIONS + model_situations.TYPESCRIPT + model_situations.UNTYPED
+    chosen = [s for s in every if s.get("kit", "python") == args.kit and (not args.only or s["id"] in args.only.split(","))]
     jobs = [(s, arm, n) for s in chosen for arm in args.arms.split(",") for n in range(1, args.runs + 1)
             if not os.path.exists(os.path.join(args.out, f"{s['id']}-{arm}-{n}.json"))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
