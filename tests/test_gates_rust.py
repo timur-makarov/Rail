@@ -1,8 +1,9 @@
 """The Rust profile's gates with the real tools: the rust-lint sensor (clippy with Rail's set, and rustc's unused
-code) and the fix step (clippy's machine-applicable fixes, then cargo fmt), on a copy of tests/projects/rust, a
+code), the rust-untested sensor (the lines no test ran, from rustc's coverage counts) and the fix step (clippy's machine-applicable fixes, then cargo fmt), on a copy of tests/projects/rust, a
 Cargo workspace whose crates/notes is a member. Skipped where cargo is missing, unless RAIL_LANGUAGES is set
 (tests/run.py --languages), where that fails."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -41,14 +42,18 @@ def line_of(root, path, text):
     return read(os.path.join(root, path)).splitlines().index(text) + 1
 
 
-class RustGates(RailTest):
+class Sample(RailTest):
+    """What the gates share: the sample with Rail set up, and `rail sensors 1`."""
+
+    OFF = ("duplication", "complexity", "rust-untested")  # the sensors a class's tests are not about
+
     def setUp(self):
         super().setUp()
         if not shutil.which("cargo"):
             self.fail("cargo is not on this machine") if STRICT else self.skipTest("cargo is not on this machine")
 
     def claimed(self, base=None):
-        """The sample, set up with Rail, its other sensors off, and ticket 1 claimed. `base` adds files or text to
+        """The sample, set up with Rail, the sensors of OFF off, and ticket 1 claimed. `base` adds files or text to
         files on the base branch first: {path: text}, added at the end of a file it holds or as a new file."""
         p = Fixture(os.path.join(self.tmp, "rust"), tree=os.path.join(HERE, "projects", "rust"), init=False)
         for path, text in (base or {}).items():
@@ -58,7 +63,7 @@ class RustGates(RailTest):
         p.rail("init")
         text = stand_ins(read(p.path(".rail/config.toml")))
         self.assertIn("\nsensors_off = []", text)
-        p.write(".rail/config.toml", text.replace("\nsensors_off = []", '\nsensors_off = ["duplication", "complexity"]', 1))
+        p.write(".rail/config.toml", text.replace("\nsensors_off = []", f"\nsensors_off = {json.dumps(list(self.OFF))}", 1))
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "set up Rail")
         p.add(card("Add helpers", ("crates/**",), "cargo test --locked -p notes", "The notes need a few helpers."))
@@ -71,6 +76,8 @@ class RustGates(RailTest):
         found = p.rail("sensors", "1", expect=expect)
         return found["action"]["brief"] if expect else ""
 
+
+class RustGates(Sample):
     def test_each_family_on_an_added_line_fails_and_names_its_lint_and_a_suppression_hides_nothing(self):
         p, work = self.claimed()
         edit(work, LIB, TESTS, "\n".join(FAMILIES.values()) + "\n" + SUPPRESSED + "\n" + RECORDED + "\n" + TESTS)
@@ -143,3 +150,79 @@ class RustGates(RailTest):
         # verify fails for the `return` the change wrote, which clippy's lint part reports
         self.assertEqual([s["step"] for s in shipped["steps"] if s.get("result") == "fail"], ["verify:crates/notes"])
 
+
+
+CLI = "crates/notes-cli/src/main.rs"
+UNIT = "    #[test]\n    fn finishing_marks_one_note() {\n"  # the first unit test: new ones go above it
+HALVED = "pub fn halved(x: u32) -> u32 {\n    if x % 2 == 1 {\n        return x / 2 + 1;\n    }\n    x / 2\n}\n"
+HALVED_TEST = "    #[test]\n    fn an_even_number_halves() {\n        assert_eq!(halved(4), 2);\n    }\n\n"
+
+
+class Untested(Sample):
+    """rust-untested alone: the tests run with coverage on, in each package's folder the change touches."""
+
+    OFF = ("duplication", "complexity", "rust-lint", "rust-semgrep")
+
+    def test_an_added_line_no_test_runs_fails_and_one_a_test_runs_passes(self):
+        p, work = self.claimed()
+        edit(work, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(work, LIB, UNIT, HALVED_TEST + UNIT)
+        brief = self.sensed(p, 3)
+        odd = line_of(work, LIB, "        return x / 2 + 1;")
+        self.assertIn(f"{LIB}:{odd}: no test ran this line. Sensor rust-untested: Write a test", brief)
+        self.assertEqual(brief.count("Sensor rust-untested"), 1, brief)  # the rest of halved ran
+
+        # A test of the odd case runs the line. A test module's own lines are tests: a helper no test calls, and
+        # the line after a panic a test expects, fail nothing.
+        edit(work, LIB, HALVED_TEST, HALVED_TEST
+             + "    #[test]\n    fn an_odd_number_halves_up() {\n        assert_eq!(halved(odd()), 2);\n    }\n\n"
+             + "    fn odd() -> u32 {\n        3\n    }\n\n    fn never_called() -> u32 {\n        5\n    }\n\n"
+             + "    #[test]\n    #[should_panic(expected = \"no note\")]\n    fn a_missing_note_panics() {\n"
+             + "        Notes::default().finish(1).expect(\"no note\");\n        assert_eq!(never_called(), 5);\n    }\n\n")
+        # A file a crate takes in only for its tests is a test file.
+        edit(work, LIB, TESTS, "#[cfg(test)]\nmod checks;\n\n" + TESTS)
+        edit(work, "crates/notes/src/checks.rs", "", "fn spare() -> u32 {\n    1\n}\n\n#[test]\n"
+             "fn halving_two_gives_one() {\n    assert_eq!(crate::halved(2), 1);\n}\n")
+        self.assertEqual(self.sensed(p, 0), "")
+
+    def test_an_old_line_fails_nothing_and_a_change_to_tests_alone_starts_nothing(self):
+        p, work = self.claimed(base={LIB: HALVED + "\n"})
+        edit(work, "crates/notes/tests/numbers.rs", "",
+             "#[test]\nfn a_number_parses() {\n    assert_eq!(\"7\".parse::<u8>().ok(), Some(7));\n}\n")
+        self.assertEqual(self.sensed(p, 0), "")
+        self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
+
+        # The odd case of halved stays untested, and a change that tests the even case only fails nothing.
+        edit(work, LIB, UNIT, HALVED_TEST + UNIT)
+        self.assertEqual(self.sensed(p, 0), "")
+        self.assertTrue(os.path.isdir(os.path.join(work, "target", "rail-untested")))
+
+    def test_a_file_no_crate_takes_in_fails_and_a_binary_the_tests_run_counts(self):
+        p, work = self.claimed()
+        edit(work, "crates/notes/src/lost.rs", "", "pub fn lost() -> u8 {\n    1\n}\n")
+        # A file of types only is taken in and holds no line of code.
+        edit(work, "crates/notes/src/kinds.rs", "", "pub struct Kind {\n    pub name: String,\n}\n")
+        edit(work, LIB, "use std::path::Path;\n", "use std::path::Path;\n\npub mod kinds;\n")
+        # The command's new word is run by the integration test, through the binary it starts. A match arm's
+        # pattern runs when an earlier word is tried, so the untested arm's body is on lines of its own.
+        edit(work, CLI, '        ["list"] => Ok(notes.render()),\n',
+             '        ["list"] => Ok(notes.render()),\n        ["count"] => Ok(format!("{}\\n", notes.all().len())),\n'
+             '        ["clear"] => {\n            notes.save(path)?;\n            Ok(String::new())\n        }\n')
+        edit(work, "crates/notes-cli/tests/cli.rs", "", "\n#[test]\nfn the_notes_are_counted() {\n"
+             '    assert_eq!(run(&file("count"), &["count"]).stdout, b"0\\n");\n}\n')
+        brief = self.sensed(p, 3)
+        self.assertIn("crates/notes/src/lost.rs:1: no test loads this file. Sensor rust-untested", brief)
+        clear = line_of(work, CLI, '        ["clear"] => {')
+        for n in (clear + 1, clear + 2):
+            self.assertIn(f"{CLI}:{n}: no test ran this line. Sensor rust-untested", brief)
+        self.assertEqual(brief.count("Sensor rust-untested"), 3, brief)
+
+    def test_tests_that_fail_under_coverage_are_no_clean_result(self):
+        p, work = self.claimed()
+        edit(work, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(work, LIB, UNIT, HALVED_TEST.replace("halved(4), 2", "halved(4), 3") + UNIT)
+        found = p.rail("sensors", "1", expect=None)
+        shown = found["action"]["brief"]
+        self.assertIn("the tests failed with coverage on, so nothing was measured", shown)
+        self.assertIn("an_even_number_halves", shown)
+        self.assertIn("Nothing was checked: the sensor's command ended with an exit code", shown)

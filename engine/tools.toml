@@ -81,6 +81,12 @@ probe = "cargo fmt --version"
 rustup = "clippy"
 probe = "cargo clippy --version"
 
+# The coverage tools of the toolchain, which read what `-C instrument-coverage` counted (rust-untested). They come
+# with rustup and follow the toolchain, as the format of the counts follows its LLVM.
+[llvm-tools]
+rustup = "llvm-tools"
+probe = 'test -x "$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n "s/^host: //p")/bin/llvm-cov"'
+
 [cargo-deny]
 version = "0.22.1"
 file = "https://github.com/EmbarkStudios/cargo-deny/releases/download/{version}/cargo-deny-{version}-{asset}.tar.gz"
