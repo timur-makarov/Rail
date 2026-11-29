@@ -1,6 +1,6 @@
 """Gates that are no one language's own, with the real tools (python3 tests/run.py --languages): Semgrep with a
-rule this file writes, since Semgrep's own rules are in no repository, and the code a change leaves dead in a
-Python and a Go project. Each plants a mistake in a ticket's worktree and asks `rail sensors`, which runs the
+rule this file writes, since Semgrep's own rules are in no repository, the code a change leaves dead in a
+Python and a Go project, and a TypeScript import of a package nothing declares. Each plants a mistake in a ticket's worktree and asks `rail sensors`, which runs the
 sensors the ship would and records nothing."""
 
 import os
@@ -144,3 +144,14 @@ class Dead(Gate):
         self.assertIn("internal/notes/labels.go:10: unreachable func: upper. Sensor go-dead", brief)
         edit(work, "internal/notes/labels.go", "\nfunc upper(text string) string {\n\treturn strings.ToUpper(text)\n}\n", "")
         self.assertEqual(p.rail("sensors", "1")["steps"][-1].get("result", "pass"), "pass")
+
+
+class Undeclared(Gate):
+    def test_a_typescript_import_of_a_package_no_package_json_declares_fails_where_the_import_is(self):
+        p, work = self.started("typescript", ("pnpm", "fallow"), ("src/**",))
+        self.assertEqual(p.rail("sensors", "1")["steps"][-1].get("result", "pass"), "pass")
+        edit(work, "src/notes.ts", "", '\nimport leftPad from "left-pad";\n\nexport const PADDED: string = leftPad("a", 3);\n')
+        brief = p.rail("sensors", "1", expect=3)["action"]["brief"]
+        self.assertIn(": package left-pad is imported and no package.json declares it (fallow unlisted-dependencies)."
+                      " Sensor typescript-deps", brief)
+        self.assertIn("src/notes.ts:", brief)
