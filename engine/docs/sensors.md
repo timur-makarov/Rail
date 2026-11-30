@@ -99,16 +99,21 @@ nothing.
 - **A line counts as run when any part of it ran.** A condition on one line with its body is run when the
   condition was read.
 - **Off.** `sensors_off = ["*-untested"]`, first in `.rail/config.toml`, or one of them by its id.
-- **A project that tests with vitest adds its coverage provider once**: `@vitest/coverage-v8`, at vitest's
-  version, as a development dependency. vitest measures nothing without it, and until it is there
-  `typescript-untested` could not run on any change to the project's code.
+- **vitest's coverage provider is Rail's to bring** where the project holds none. vitest measures nothing
+  without `@vitest/coverage-v8` at its own version, so the sensor fetches that version once into the tools
+  folder (`share/rail/vitest-coverage-v8/VERSION`, with no second vitest beside it) and, for the run, links a
+  copy from the `node_modules` vitest itself was loaded from. The link is taken away after the run, a run
+  that was killed leaves one the next run removes, and neither `package.json` nor the lockfile changes. Where
+  the registry is out of reach the sensor could not run and says why. Run with pnpm, npm and Bun on vitest
+  3.2 and 4.1. Under Yarn's Plug'n'Play there is no `node_modules` to link into, and the project needs the
+  provider itself.
 
 | Sensor | Measures with | Runs | Never reports |
 |---|---|---|---|
 | `python-untested` | coverage.py 7.17.5, laid over the project's environment by `uv run --with`, with pytest; neither the environment nor `uv.lock` is changed | `python -m coverage run -m pytest -q` in the project's folder, counting a Python the tests start as a subprocess | an `if TYPE_CHECKING:` block, a body that is `...`, a top-level `if __name__ == "__main__":` block, a workspace member's files from the root |
 | `go-untested` | the Go toolchain's own coverage | `go test -covermode=set -coverpkg=./... ./...` in the module's folder, with no `-race`. `-coverpkg` makes a line count that only another package's test runs | a lone closing brace, an empty function, the body of `func main` in a main package, a file the build leaves out on this machine (`_windows.go`), a nested module's files |
 | `rust-untested` | rustc's own instrumentation (`-C instrument-coverage`) on the package's crates and not on its dependencies, read with the `llvm-tools` rustup component | `cargo test --locked -p NAME` in a target folder of its own, since cargo would hand `verify` the instrumented build otherwise. The folder is one for all the worktrees of a clone, `rail/cache/rust-untested` in the git common dir | code inside `#[cfg(test)]` and `#[test]` items, a file of a test module, `build.rs`, `examples/`, `benches/` |
-| `typescript-untested` | the test runner's own coverage for vitest, jest and `bun test`; for any other runner in Node (`node --test`, tsx) the ranges Node itself writes under `NODE_V8_COVERAGE`, placed on the file's lines through Node's type stripping or the source map Node keeps. vitest needs `@vitest/coverage-v8` in the project, and without it the sensor could not run and says so | the project's `test` script, through its package manager | a line that holds only types, a file that holds only types, `*.d.ts` and `*.config.*` files, a workspace member's files from the root |
+| `typescript-untested` | the test runner's own coverage for vitest, jest and `bun test`; for any other runner in Node (`node --test`, tsx) the ranges Node itself writes under `NODE_V8_COVERAGE`, placed on the file's lines through Node's type stripping or the source map Node keeps. Where a vitest project holds no coverage provider, Rail lends it one (above). What the project's own settings leave out of coverage is measured all the same: the changed files are named on the command line | the project's `test` script, through its package manager | a line that holds only types, a file that holds only types, `*.d.ts` and `*.config.*` files, a workspace member's files from the root |
 
 What each was seen to get wrong or not cover:
 
@@ -131,10 +136,10 @@ What each was seen to get wrong or not cover:
   waits for it inside the sensors' timeout. Nothing removes the folder but a person (`cargo clean` does not
   reach it): it goes with the clone.
 - **TypeScript.** A function written on one line and never called counts as run, since its `export const`
-  part ran when the file was loaded. A file the project's own vitest or jest settings leave out of coverage
-  reads as loaded by no test. The coverage flags reach vitest or jest only when it is the last command of
-  the `test` script; a wrapper of another name is read through Node's ranges, which do not hold what vitest
-  ran. A child process that is killed writes nothing, so code only it ran reads as not run. Run here:
+  part ran when the file was loaded. Where vitest, jest or `bun test` is not the last command of the `test`
+  script, the script runs up to the runner's own command, and the commands after it do not run; a wrapper
+  of another name is read through Node's ranges, which do not hold what vitest ran. Vite+'s `vp test` is
+  read as vitest. A changed file outside vitest's `root` is not measured. A child process that is killed writes nothing, so code only it ran reads as not run. Run here:
   `node --test`, tsx, vitest 3 and 4, jest 30 on JavaScript, `bun test`. Not run: yarn, jest on TypeScript,
   mocha.
 
@@ -163,7 +168,9 @@ On the last 30 commits of a project each, taken as tickets (`tests/past_commits.
 | httpx (Python) | 0 | 4, where one of httpx's tests fails with the newest commit's dependencies, with coverage or without | nothing: 6 of the 30 commits touch code that is no test, and the 2 the sensor could run added no line a test missed |
 | chi (Go) | 1 | 0 | two `return false` branches of a new function that the commit's 136 new test lines do not reach |
 | fd (Rust) | 3 | 0 | lines the commits added and no test runs; 13 of the 30 commits touch a `.rs` file |
-| zod (TypeScript) | 0 | 27: zod has no coverage provider for vitest, and its `test` script calls a package manager that was not on the machine | nothing: the 3 commits it ran on touch no TypeScript source |
+| zod (TypeScript) | 0 | 27: its `test` script calls a package manager (`nub`) that was not on the machine, so nothing could be installed or run | nothing: the 3 commits it ran on touch no TypeScript source |
+| antfu/utils (TypeScript, vitest 3, 60 commits, provider lent by Rail) | 9 | 0 | 51 lines; 20 of them were checked by putting a `throw` on the line and running the project's tests, which still passed for all 20 |
+| sxzz/magic-string-ast (TypeScript, vitest 4, 60 commits, provider lent) | 2 | 0 | 2 lines, both checked the same way and both true |
 
 So of the four, the sensor was seen to judge changes people merged in Go and Rust only: 4 of 60 commits
 failed. For Python and TypeScript these runs say that it starts and stops cleanly, not how often it fails.

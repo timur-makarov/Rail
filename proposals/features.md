@@ -745,11 +745,14 @@ is left:
   against in `verify` itself: cargo reuses another checkout's build when no file is newer than it. `rail
   doctor` does not say so.
 - Rust's doc tests count for nothing, and a match arm on one line counts as run when its pattern was tried.
-- A vitest project with no coverage provider stops at its first ticket, with a message that names the
-  package to add. `rail doctor` could say so before any ticket, or `rail init` could add the package.
-- A workspace named in the `workspaces` field of `package.json` (npm, Yarn, Bun) is one project to the
-  engine, so its members' tests run from the root or not at all. Only `pnpm-workspace.yaml` is read. Seen on
-  zod, where the sensor could run on none of 27 commits.
+- Under Yarn's Plug'n'Play (no `node_modules`): the coverage provider cannot be lent to vitest, and
+  `typescript-types` finds no compiler in the project and runs the machine's, which can stop at the
+  project's `tsconfig.json` and so check nothing. `yarn run -T tsc` where a `.pnp.cjs` is above would mend
+  the second.
+- Yarn 1 is taken for Yarn 2 and later, as both write `yarn.lock`: its setup never stops on a lockfile out
+  of date and its audit part always fails. The lockfile's first line tells them apart.
+- A project whose `test` script calls a package manager Rail has no lines for (zod's `nub`) cannot be set
+  up, so nothing of it runs.
 - No worker has met a finding of these sensors in a model run.
 
 **Kept when.** A gate case for each point above that is taken up. A model run in which a worker meets an

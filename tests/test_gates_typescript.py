@@ -391,6 +391,27 @@ class Untested(Planted):
         subprocess.run("git add -A && git commit --quiet -m 'a workspace'", shell=True, cwd=work, check=True)
         self.sensors(p)
 
+    def test_a_file_of_a_member_the_workspaces_of_package_json_name_is_left_to_the_members_tests(self):
+        # The member depends on the root's package, so the root is a project of the workspace too, and its run
+        # of the sensor reads the root's files only.
+        p, work = self.claimed()
+        manifest = {"name": "count", "private": True, "type": "module", "dependencies": {"shapes": "*"},
+                    "scripts": {"test": 'node --test "test/**/*.test.ts"'}}
+        self.write(work, "tools/count/package.json", json.dumps(manifest, indent=2) + "\n")
+        self.write(work, "tools/count/src/count.ts", "export function count(xs: number[]): number {\n"
+                                                     "  return xs.length;\n}\n")
+        self.write(work, "tools/count/test/count.test.ts", 'import assert from "node:assert/strict";\n'
+                                                           'import { test } from "node:test";\n\n'
+                                                           'import { count } from "../src/count.ts";\n\n'
+                                                           'test("two", () => {\n  assert.equal(count([1, 2]), 2);'
+                                                           "\n});\n")
+        self.append(work, "src/shapes.ts", Untested.VOLUME)
+        root = json.loads(TREE["package.json"])
+        root["workspaces"] = ["tools/*"]
+        self.write(work, "package.json", json.dumps(root, indent=2) + "\n")
+        subprocess.run("git add -A && git commit --quiet -m 'a workspace'", shell=True, cwd=work, check=True)
+        self.sensors(p, "src/shapes.ts:10: no test ran this line", gone=("tools/count",))
+
     def test_a_change_to_tests_alone_starts_nothing(self):
         # The test fails: had the sensor run the tests, it could not have run.
         p, work = self.claimed()
@@ -416,6 +437,128 @@ class Untested(Planted):
         self.sensors(p, "src/shapes.ts:15: no test ran this line", "src/shapes.ts:16: no test ran this line",
                      "src/shapes.ts:18: no test ran this line",
                      gone=[f"src/shapes.ts:{n}:" for n in (9, 10, 11, 12, 14, 17, 19)])
+
+
+def vitest_tree(folder, manager, version, script="vitest run", **more):
+    """A project whose tests vitest runs and which holds no coverage provider, installed once by `manager` from
+    npm's registry so that its lockfile is real; node_modules is left out of the tree. `more`: files besides."""
+    files = {**more,
+        ".gitignore": "node_modules/\n.claude/worktrees/\n",
+        "ARCHITECTURE.md": TREE["ARCHITECTURE.md"],
+        "package.json": json.dumps({"name": "shapes", "version": "0.1.0", "private": True, "type": "module",
+                                    "scripts": {"test": script}, "devDependencies": {"vitest": version}},
+                                   indent=2) + "\n",
+        "src/shapes.ts": TREE["src/shapes.ts"],
+        "test/shapes.test.ts": 'import { expect, test } from "vitest";\n\nimport { area, perimeter } from'
+                               ' "../src/shapes.ts";\n\ntest("a square", () => {\n  expect(area(2, 2)).toBe(4);\n'
+                               "  expect(perimeter(2, 2)).toBe(8);\n});\n",
+    }
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+        with open(os.path.join(folder, path), "w") as f:
+            f.write(text)
+    # npm 10's tree builder fails on vitest 4's optional peers unless it leaves peers to the packages that name them.
+    install = {"pnpm": ["pnpm", "install", "--ignore-scripts"], "bun": ["bun", "install", "--ignore-scripts"],
+               "npm": ["npm", "install", "--ignore-scripts", "--legacy-peer-deps"]}[manager]
+    done = subprocess.run(install, cwd=folder, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    shutil.rmtree(os.path.join(folder, "node_modules"))
+
+
+def node_modules(folder):
+    """What a node_modules holds, two levels down, with what each link names: vitest's own cache left out."""
+    found = []
+    for at, names, files in os.walk(os.path.join(folder, "node_modules")):
+        depth = os.path.relpath(at, folder).count(os.sep)
+        names[:] = [n for n in names if depth < 2 and n != ".vite"]
+        for name in sorted(names + files):
+            path = os.path.join(at, name)
+            found.append((os.path.relpath(path, folder), os.readlink(path) if os.path.islink(path) else None))
+    return sorted(found)
+
+
+class Vitest(Planted):
+    """typescript-untested on a project whose tests vitest runs and which holds no coverage provider: the sensor
+    fetches @vitest/coverage-v8 at the version of the project's vitest into Rail's tools folder once, puts it where
+    vitest finds it for the run, and leaves the project as it was. It installs from npm's registry, so it skips
+    where that can't be reached (and fails under `python3 tests/run.py --languages`)."""
+
+    config = Untested.config
+
+    def setUp(self):
+        super().setUp()
+        from test_languages import registry_reachable
+        if not registry_reachable():
+            said = "the vitest projects install vitest from npm's registry, which this machine can't reach"
+            self.fail(said) if STRICT else self.skipTest(said)
+
+    def measured(self, manager, version):
+        if shutil.which(manager) is None:
+            self.fail(f"no {manager}") if STRICT else self.skipTest(f"no {manager}")
+        tree = os.path.join(self.tmp, "tree")
+        vitest_tree(tree, manager, version)
+        p = self.fixture(tree=tree, config=self.config, sensors=True)
+        p.add(ticket(title="Volume", scope=("src/**", "test/**"), check="test -f test/volume.test.ts"))
+        claimed = p.rail("next")
+        self.assertEqual(claimed["reason"]["code"], "IMPLEMENT", claimed)
+        work = p.worktree("1")
+        installed = node_modules(work)
+        self.assertIn(os.path.join("node_modules", "vitest"), [path for path, _ in installed])
+        self.assertFalse([path for path, _ in installed if "coverage-v8" in path])
+        # Lines 9-14 as in Untested: the if and its return and the last return are code no test runs.
+        self.append(work, "src/shapes.ts", Untested.VOLUME)
+        self.write(work, "test/volume.test.ts", 'import { expect, test } from "vitest";\n\nimport { volume } from'
+                                                ' "../src/shapes.ts";\n\ntest("a cube", () => {\n'
+                                                "  expect(volume(2)).toBe(8);\n});\n")
+        self.sensors(p, "src/shapes.ts:11: no test ran this line", "Sensor typescript-untested",
+                     gone=[f"src/shapes.ts:{n}:" for n in (9, 10, 12, 13, 14)])
+        # The project is as it was: the change alone in git, and node_modules as the setup left it.
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=work,
+                                capture_output=True, text=True, check=True).stdout.split("\n")
+        self.assertEqual(sorted(line for line in status if line), [" M src/shapes.ts", "?? test/volume.test.ts"])
+        self.assertEqual(node_modules(work), installed)
+        cached = os.path.join(self.tmp, "machine", "tools", "share", "rail", "vitest-coverage-v8")
+        with open(os.path.join(work, "node_modules", "vitest", "package.json")) as f:
+            exact = json.load(f)["version"]
+        self.assertEqual(os.listdir(cached), [exact])
+        self.assertFalse(os.path.exists(os.path.join(cached, exact, "node_modules", "vitest")))  # no second vitest
+        # With a test that runs the line, nothing is left; the provider is taken from the cache this time.
+        self.write(work, "test/volume.test.ts", 'import { expect, test } from "vitest";\n\nimport { volume } from'
+                                                ' "../src/shapes.ts";\n\ntest("a cube", () => {\n'
+                                                "  expect(volume(2)).toBe(8);\n  expect(volume(101)).toBe(0);\n});\n")
+        self.sensors(p)
+        self.assertEqual(node_modules(work), installed)
+
+    def test_a_projects_coverage_settings_and_a_command_after_vitest_hide_nothing(self):
+        # The project's own coverage settings leave src/ out, and the script runs a command after vitest, which
+        # the flags would reach in vitest's place. The command line wins over both.
+        config = ('import { defineConfig } from "vitest/config";\n\nexport default defineConfig({\n  test: {\n'
+                  '    coverage: { include: ["lib/**"], exclude: ["src/**"] },\n  },\n});\n')
+        tree = os.path.join(self.tmp, "tree")
+        vitest_tree(tree, "pnpm", "4.1.12", script="vitest run && echo checked", **{"vitest.config.ts": config})
+        p = self.fixture(tree=tree, config=self.config, sensors=True)
+        p.add(ticket(title="Volume", scope=("src/**", "test/**"), check="test -f test/volume.test.ts"))
+        p.rail("next")
+        work = p.worktree("1")
+        self.append(work, "src/shapes.ts", Untested.VOLUME)
+        self.write(work, "src/lonely.ts", "export function lonely(): number {\n  return 1;\n}\n")
+        self.write(work, "test/volume.test.ts", 'import { expect, test } from "vitest";\n\nimport { volume } from'
+                                                ' "../src/shapes.ts";\n\ntest("a cube", () => {\n'
+                                                "  expect(volume(2)).toBe(8);\n});\n")
+        self.sensors(p, "src/shapes.ts:11: no test ran this line", "src/lonely.ts:2: no test ran this line",
+                     gone=[f"src/shapes.ts:{n}:" for n in (9, 10, 12, 13, 14)])
+
+    def test_pnpm_and_vitest_4(self):
+        self.measured("pnpm", "4.1.12")
+
+    def test_pnpm_and_vitest_3(self):
+        self.measured("pnpm", "3.2.7")
+
+    def test_npm_and_vitest_4(self):
+        self.measured("npm", "4.1.12")
+
+    def test_bun_and_vitest_3(self):
+        self.measured("bun", "3.2.7")
 
 
 if __name__ == "__main__":
