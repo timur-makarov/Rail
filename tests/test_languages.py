@@ -42,7 +42,7 @@ def sensors_ready(name):
     both, and one whose tool is missing could not run."""
     sensors = profile(name)["sensors"]
     return all(have(tool) for s in sensors if s is sensors[0] or s["id"].endswith("-untested")
-               for tool in s["tools"])
+               for tool in s.get("tools") or [])
 
 
 def step(answer, name):
@@ -439,7 +439,6 @@ PROJECTS = {
             "scope": ("src/**", "tests/**"),
             "check": "uv run pytest -q tests/test_trim.py",
             "test": ("tests/test_trim.py", '''import unittest
-from unittest import mock
 
 from notes.store import Store
 
