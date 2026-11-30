@@ -191,9 +191,8 @@ class Project:
         def info(nn):
             return found.setdefault(nn, TicketInfo(nn))
 
-        prefixes = ["refs/heads"] + ([f"refs/remotes/{self.remote}"] if self.remote else [])
-        heads = gitx.out(["for-each-ref", "--format=%(objectname) %(refname)", *prefixes], self.root).splitlines()
-        tips = {ref: sha for sha, ref in (line.split(" ", 1) for line in heads)}
+        prefixes = ("refs/heads/",) + ((f"refs/remotes/{self.remote}/",) if self.remote else ())
+        tips = {ref: sha for ref, (sha, _) in gitx.refs(self.root).items() if ref.startswith(prefixes)}
         names = {}
         for ref in sorted(tips):
             if m := re.match(r"refs/heads/((\d+)-.+)$", ref):
@@ -462,11 +461,16 @@ class Project:
                         marks.setdefault(name[:-len(".dropped")], f.read())
         return marks
 
-    def mark_dropped(self, nn, note=""):
+    def mark_dropped(self, nn, note="", update=None):
         """Record a drop where it outlives the ticket's branch: one more commit on the counter branch. A ticket
         whose file reached the base branch would otherwise look approved again once its branch is deleted. `note`
-        (the ticket's `requested` event) goes with the mark, so rail stats can count a dropped ticket."""
+        (the ticket's `requested` event) goes with the mark, so rail stats can count a dropped ticket. With `update`,
+        a mark is there already, and update(its note) is the note of the one written after it, which counts."""
         if not self.remote:
+            if update:
+                if str(nn) not in self.dropped_marks():
+                    return False
+                note = update(self.dropped_marks()[str(nn)])
             os.makedirs(self.ids_dir, exist_ok=True)
             with open(os.path.join(self.ids_dir, f"{nn}.dropped"), "w") as f:
                 f.write(note)
@@ -476,7 +480,12 @@ class Project:
         empty = gitx.git(["mktree"], self.root, input="").stdout.strip()
         for _ in range(20):
             tip = self.counter(fetch=True)[0]
-            if str(nn) in self.dropped_marks():
+            marks = self.dropped_marks()
+            if update:
+                if str(nn) not in marks:
+                    return False
+                note = update(marks[str(nn)])
+            elif str(nn) in marks:
                 return True
             message = ["-m", f"rail drop {nn}"] + (["-m", note] if note else [])
             marker = gitx.out(["commit-tree", empty, *(["-p", tip] if tip else []), *message], self.root)

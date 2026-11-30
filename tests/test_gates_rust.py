@@ -11,7 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import ENGINE, Fixture, RailTest  # noqa: E402
-from test_languages import STRICT, card, edit, read, stand_ins  # noqa: E402
+from test_languages import STRICT, card, edit, have, read, stand_ins  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = "crates/notes/src/lib.rs"
@@ -174,6 +174,12 @@ class Untested(Sample):
     """rust-untested alone: the tests run with coverage on, in each package's folder the change touches."""
 
     OFF = ("duplication", "complexity", "rust-lint", "rust-semgrep")
+
+    def setUp(self):
+        super().setUp()
+        if not have("llvm-tools"):
+            said = "rust-untested needs the toolchain's llvm-tools on this machine"
+            self.fail(said) if STRICT else self.skipTest(said)
 
     def test_an_added_line_no_test_runs_fails_and_one_a_test_runs_passes(self):
         p, work = self.claimed()

@@ -1,5 +1,6 @@
 """Test harness: throwaway fixture projects driven through the real `rail` launcher."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -48,6 +49,10 @@ command = "python3 {FAKE}"
 command = "python3 {FAKE} --consult"
 """
 
+# tests/run.py names a folder for its run, where each worker keeps what `rail init` made of each set of files, so that
+# a fixture with the same files is a copy of that rather than another run of init. Without it every fixture runs init.
+INIT_CACHE = os.environ.get("RAIL_TEST_INIT_CACHE")
+
 # First in a config, it makes a PERSON ticket of the kind `ticket` names wait for a person's approval of its
 # contract before the build. Without it a person acts once on a PERSON ticket, at the merge (rail docs kinds).
 APPROVE = 'approve_contract = ["data-shape"]\n'
@@ -91,23 +96,32 @@ class Fixture:
         if remote:
             self.git("clone", "--quiet", remote, root, cwd=os.path.dirname(root))
             return
-        if tree:
-            shutil.copytree(tree, root)
+        made = None
+        if INIT_CACHE and init:
+            key = json.dumps([tree, os.path.basename(root), sorted((files or {}).items())])
+            made = os.path.join(INIT_CACHE, str(os.getpid()), hashlib.sha256(key.encode()).hexdigest())
+        if made and os.path.isdir(made):
+            shutil.copytree(made, root, symlinks=True)
         else:
-            os.makedirs(root)
-        self.git("init", "--quiet", "-b", "main")
-        defaults = {} if tree else {
-            ".gitignore": ".claude/worktrees/\n__pycache__/\n",
-            "ARCHITECTURE.md": ARCHITECTURE,
-            "src/calc.py": "def add(a, b):\n    return a - b\n",
-            "api/handlers.py": "def handle():\n    return 200\n",
-        }
-        defaults.update(files or {})
-        for path, text in defaults.items():
-            self.write(path, text)
-        if not init:
-            return
-        self.rail("init")
+            if tree:
+                shutil.copytree(tree, root)
+            else:
+                os.makedirs(root)
+            self.git("init", "--quiet", "-b", "main")
+            defaults = {} if tree else {
+                ".gitignore": ".claude/worktrees/\n__pycache__/\n",
+                "ARCHITECTURE.md": ARCHITECTURE,
+                "src/calc.py": "def add(a, b):\n    return a - b\n",
+                "api/handlers.py": "def handle():\n    return 200\n",
+            }
+            defaults.update(files or {})
+            for path, text in defaults.items():
+                self.write(path, text)
+            if not init:
+                return
+            self.rail("init")
+            if made:
+                shutil.copytree(root, made, symlinks=True)
         if not tree and "[[projects]]" not in config and projects:
             config = config.rstrip("\n") + "\n\n" + CALC
         # Rail's own sensors run only where a test asks: `sensors_off` is a top-level key, so it stands first,
@@ -321,11 +335,17 @@ class RailTest(unittest.TestCase):
         with open(gitconfig, "w") as f:
             f.write("[user]\n\tname = Rail Test\n\temail = rail@example.com\n[commit]\n\tgpgsign = false\n"
                     "[init]\n\tdefaultBranch = main\n")
-        self._env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
+        self._env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "RAIL_PYCACHE")}
         os.environ["GIT_CONFIG_GLOBAL"] = gitconfig
         os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+        # Where the launcher keeps the engine's compiled files, never the real home: the run's folder, which
+        # tests/run.py names, so that the standard library and the framework's engine compile once a run; else the
+        # test's own. Either way each rail call after a fixture's first reuses its engine's.
+        os.environ.setdefault("RAIL_PYCACHE", os.path.join(self.tmp, "pycache"))
 
     def tearDown(self):
+        # The compiled copies of this test's fixture engines, in the run's folder, go with the test.
+        shutil.rmtree(os.path.join(os.environ["RAIL_PYCACHE"], self.tmp.lstrip(os.sep)), ignore_errors=True)
         for k, v in self._env.items():
             if v is None:
                 os.environ.pop(k, None)
