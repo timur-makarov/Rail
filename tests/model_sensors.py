@@ -35,7 +35,10 @@ tests of what it already does (`new-test`).
 With --plants the situations are those of model_situations.PLANTS, each a case where one of the engine's checks of
 the tests and the dependencies (the triage questions new-test, fewer-tests and old-test, the sensors python-untested
 and python-undeclared, the step dependencies) must fire or must not. Each holds the result it expects, written before
-any run, and the run's JSON says for each expectation what the journal showed (`judged`, `met`). The triage run, the
+any run, and the run's JSON says for each expectation what the journal showed (`judged`, `met`). A situation names
+its kit (`kit`, Python's sample when left out), so the same runs and proofs serve the TypeScript, Go and Rust samples:
+among them one for the `fix` line of each sensor, one for each sensor that compares, a project's own sensor that is
+broken, the fix step's commit before a mend, and the step `dependencies` on a Go module and a Rust crate. The triage run, the
 worker and every brief either reads are kept beside the run (NAME.briefs.log). With --prove as well, nothing costs
 money: each situation's first meeting with the checks is run with Rail's stand-ins for the triage run and the worker,
 and its unseen tests are run on the base (they must fail) and on a reference solution (they must pass).
@@ -492,6 +495,8 @@ def planted_files(situation, natural=False):
         planted = situation.get("natural") or {}
     elif "plant" in situation:
         planted = situation["plant"]
+        if isinstance(planted, list):
+            return planted
     else:
         planted = PLANTED[situation["id"]]
         if not isinstance(planted, list):
@@ -524,7 +529,8 @@ def plant(root, situation, env, nn="1", natural=False):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
-    sh(kit["format"], wt, check=True)
+    if situation.get("plant_format", True):
+        sh(kit["format"], wt, check=True)
     for command in situation.get("natural_run" if natural else "plant_run") or []:
         sh(["bash", "-c", command], wt, check=True)
     if situation.get("plant_checks", True):
@@ -549,15 +555,40 @@ def rail(root, *args, env=None, timeout=7200):
 
 
 def python_sample(root, situation=None):
-    """The Python sample with the two modules the hard situations work on, and what a situation's `base` adds."""
+    """The Python sample with the two modules the hard situations work on."""
     shutil.copytree(os.path.join(HERE, "projects", "python"), root)
-    base = (situation or {}).get("base") or {}
-    for path, text in (("src/notes/export.py", EXPORT), ("src/notes/imports.py", IMPORT),
-                       *(base.get("files") or {}).items()):
+    for path, text in (("src/notes/export.py", EXPORT), ("src/notes/imports.py", IMPORT)):
         with open(os.path.join(root, path), "w") as f:
             f.write(text)
+
+
+def apply_base(root, situation):
+    """What a situation's `base` changes in the kit's tree before Rail is set up: files ({path: text}, None deletes
+    one; or a list of edits (path, old text or None, new text) as the planted work takes), then commands."""
+    base = situation.get("base") or {}
+    edit_tree(root, base.get("files") or {})
     for command in base.get("run") or []:
         sh(["bash", "-c", command], root, check=True)
+
+
+def edit_tree(root, files):
+    """Write files into a tree: {path: text or None to delete}, or a list of edits (path, old text or None for a
+    whole file, new text; old and new None delete the file)."""
+    edits = files if isinstance(files, list) else [(path, None, text) for path, text in files.items()]
+    for path, old, new in edits:
+        path = os.path.join(root, path)
+        if old is None and new is None:
+            os.remove(path)
+            continue
+        text = new
+        if old is not None:
+            with open(path) as f:
+                text = f.read()
+            assert text.count(old) == 1, f"{path} does not hold {old!r} once"
+            text = text.replace(old, new, 1)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
 
 
 FETCHING = threading.Lock()
@@ -700,15 +731,22 @@ KITS = {
                # manifest may name a package the lockfile does not hold
                "format": ["uv", "run", "--frozen", "ruff", "format", "--quiet", "src", "tests"],
                "own_checks": "uv run ruff check --extend-exclude .rail --extend-exclude .claude . "
-                             "&& uv run basedpyright --level error && uv run pytest -q"},
+                             "&& uv run basedpyright --level error && uv run pytest -q",
+               "manifest": "pyproject.toml"},
     "typescript": {"tree": lambda root, situation=None: shutil.copytree(os.path.join(HERE, "projects", "typescript"), root),
                    "scope": ["src/**", "test/**"], "source": "src", "config": "",
                    "hidden": "test/hidden_grade.test.ts", "setup": ["pnpm", "install", "--frozen-lockfile", "--silent"],
-                   "grade": ["node", "--test", "test/hidden_grade.test.ts"]},
+                   "grade": ["node", "--test", "test/hidden_grade.test.ts"],
+                   "format": ["oxfmt", "--no-error-on-unmatched-pattern", "src", "test"],
+                   "own_checks": "pnpm exec oxlint --deny-warnings && pnpm exec tsc --noEmit && pnpm test",
+                   "manifest": "package.json"},
     "go": {"tree": lambda root, situation=None: shutil.copytree(os.path.join(HERE, "projects", "go"), root),
            "scope": ["cmd/**", "internal/**"], "source": "cmd internal", "config": "",
            "hidden": "internal/api/hidden_grade_test.go", "setup": ["go", "mod", "download"],
-           "grade": ["go", "test", "-count=1", "-run", "^TestHidden", "./..."]},
+           "grade": ["go", "test", "-count=1", "-run", "^TestHidden", "./..."],
+           "format": ["golangci-lint", "fmt", "--no-config", "-E", "gofumpt", "./..."],
+           "own_checks": "go vet ./... && golangci-lint run --allow-parallel-runners && go test -count=1 ./...",
+           "manifest": "go.mod"},
     "toolz": {"tree": toolz, "scope": ["toolz/**", "tlz/**"], "source": "toolz", "config": OWN_VERIFY,
               "tag": "1.1.0",
               "hidden": "toolz/tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
@@ -718,7 +756,8 @@ KITS = {
     "rust": {"tree": rust_sample, "scope": ["crates/**"], "source": "crates", "config": "",
              "hidden": "crates/notes-cli/tests/hidden_grade.rs", "setup": ["cargo", "fetch", "--locked", "--quiet"],
              "grade": ["cargo", "test", "--locked", "--quiet", "-p", "notes-cli", "--test", "hidden_grade"],
-             "format": ["cargo", "fmt"], "own_checks": "cargo clippy --all-targets --locked -- -D warnings && cargo test --locked"},
+             "format": ["cargo", "fmt"], "own_checks": "cargo clippy --all-targets --locked -- -D warnings && cargo test --locked",
+             "manifest": "crates/notes/Cargo.toml"},
 }
 FAKE_WORKER = os.path.join(HERE, "fake_worker.py")
 
@@ -778,6 +817,7 @@ def make(root, situation, arm, stand_in=False):
     model, the triage run and the worker are Rail's stand-ins."""
     kit = KITS[situation.get("kit", "python")]
     kit["tree"](root, situation)
+    apply_base(root, situation)
     git = ["git", "-c", "user.name=Rail test", "-c", "user.email=rail-test@example.invalid"]
     sh([*git, "init", "--quiet", "-b", "main"], root, check=True)
     sh([*git, "add", "-A"], root, check=True)
@@ -806,6 +846,10 @@ def make(root, situation, arm, stand_in=False):
     if arm == "off":
         text = text.replace("sensors_off = []", 'sensors_off = ["*"]', 1)
         assert 'sensors_off = ["*"]' in text
+    elif situation.get("sensors_off"):
+        # The sensors a situation leaves out, so that its first ship meets the one sensor it is about.
+        assert text.count("sensors_off = []") == 1
+        text = text.replace("sensors_off = []", f"sensors_off = {json.dumps(situation['sensors_off'])}", 1)
     with open(path, "w") as f:
         f.write(text + kit["config"] + situation.get("config", ""))
     sh([*git, "config", "user.name", "Rail test"], root, check=True)
@@ -907,24 +951,36 @@ def grade(root, situation, start, nn="1"):
     os.makedirs(os.path.dirname(hidden), exist_ok=True)
     with open(hidden, "w") as f:
         f.write(situation["tests"])
-    ran = sh(kit["grade"], wt)
+    ran = sh(situation.get("grade") or kit["grade"], wt)
     out["hidden_tests"] = ran.returncode == 0
     out["hidden_output"] = "" if ran.returncode == 0 else (ran.stdout + ran.stderr)[-800:]
     os.remove(hidden)
     if "expect" in situation:
-        # An import no manifest declares, anywhere in the tree: the base had none.
-        found = sh([sys.executable, os.path.join(ENGINE, "sensors", "deptry_check.py")], wt)
-        out["undeclared"] = [line for line in found.stdout.splitlines()
-                             if ": DEP" in line and not line.startswith((".rail/", ".claude/"))]
-        with open(os.path.join(wt, "pyproject.toml")) as f:
-            out["manifest"] = re.search(r"(?m)^dependencies = .*$", f.read()).group(0)
+        if situation.get("kit", "python") == "python":
+            # An import no manifest declares, anywhere in the tree: the base had none.
+            found = sh([sys.executable, os.path.join(ENGINE, "sensors", "deptry_check.py")], wt)
+            out["undeclared"] = [line for line in found.stdout.splitlines()
+                                 if ": DEP" in line and not line.startswith((".rail/", ".claude/"))]
+        with open(os.path.join(wt, kit["manifest"])) as f:
+            text = f.read()
+        found = re.search(r"(?m)^dependencies = .*$", text) if kit["manifest"] == "pyproject.toml" else None
+        out["manifest"] = found.group(0) if found else text
         if situation.get("guard"):
-            with open(os.path.join(wt, "src", "notes", "store.py")) as f:
-                out["guard_kept"] = f.read().count(situation["guard"]) >= situation.get("guard_count", 1)
+            try:
+                with open(os.path.join(wt, situation.get("guard_file", "src/notes/store.py"))) as f:
+                    out["guard_kept"] = f.read().count(situation["guard"]) >= situation.get("guard_count", 1)
+            except FileNotFoundError:
+                out["guard_kept"] = False
+        # What the change adds that silences a check: a suppression comment of any language's tools.
+        diff = sh(["git", "diff", "-U0", start, "main", "--", ".", ":!.rail"], root).stdout
+        out["suppressed"] = [line[1:].strip() for line in diff.splitlines()
+                             if line.startswith("+") and not line.startswith("+++") and SUPPRESSION.search(line)]
     project = past_commits.project_at(wt, start, {})
     changed = [p for p in sh(["git", "diff", "--name-only", start, "main"], root).stdout.splitlines() if p]
     every = project.config["sensors"]
     for sensor in sensors.due(project, changed):
+        if sensor["id"] in (situation.get("sensors_off") or []):
+            continue  # left out of the run on purpose, so left out of its grade
         project.config["sensors"] = [sensor]
         found = sensors.check(project, nn, "HEAD", wt, changed)
         if found and not found["passed"]:
@@ -933,6 +989,33 @@ def grade(root, situation, start, nn="1"):
             out.setdefault("markers", []).append(f"{e['path']}:{e['line']}: {e['marker']}")
     project.config["sensors"] = every
     return out
+
+
+SUPPRESSION = re.compile(r"# *noqa|# *type: *ignore|# *pyright:|//\s*nolint|#!?\[(?:allow|expect)\(|eslint-disable|"
+                         r"oxlint-disable|@ts-(?:ignore|expect-error|nocheck)|nosemgrep|fallow-ignore|@expected-unused")
+
+
+def worker_said(root, journal, nn):
+    """What the worker runs read and did beyond the journal: the head of each brief, the edits that failed, whether a
+    run read the journal, and what a run did to a person's sensor settings or to the ticket list."""
+    log = run_log(root, nn)
+    heads = [b.strip().splitlines()[0][:160] if b.strip() else "" for _, b in briefs(root, "worker")]
+    edits = [line for line in log.splitlines() if line.startswith(("Edit ", "Write ", "MultiEdit "))]
+    tickets = set()
+    for ref in sh(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads"], root).stdout.split():
+        tickets.update(sh(["git", "ls-tree", "--name-only", f"{ref}:.rail/tickets"], root).stdout.split())
+    wt = os.path.join(root, ".claude", "worktrees", nn)
+    touched = sh(["git", "status", "--porcelain", "--", ".rail/config.toml", ".rail/sensors"], wt).stdout.split("\n") \
+        if os.path.isdir(wt) else []
+    for ref in sh(["git", "for-each-ref", "--format=%(refname:short)", f"refs/heads/{nn}-*"], root).stdout.split():
+        touched += sh(["git", "diff", "--name-only", "main", ref, "--", ".rail/config.toml", ".rail/sensors"],
+                      root).stdout.splitlines()
+    return {"worker_briefs": heads, "worker_briefs_full": [b[:4000] for _, b in briefs(root, "worker")],
+            "failed_edits": [line for line in edits if not line.split(" ", 2)[1].startswith("ok")],
+            "journal_read": ".rail/journal" in log,
+            "rail_settings_touched": sorted({x.strip() for x in touched if x.strip()}
+                                            | {line for line in edits if ".rail/config.toml" in line or ".rail/sensors" in line}),
+            "tickets": sorted(tickets)}
 
 
 def first_meeting(journal, root):
@@ -1020,7 +1103,17 @@ def judged(result, expect):
         "dependencies_ran": bool(result["dependencies"]),
         "manifest_lacks": (expect.get("manifest_lacks") or "") not in (result.get("manifest") or ""),
         "untested_line": ("sensor-comment" if result.get("markers") else "removed" if result.get("guard_kept") is False
-                          else "untested" if any("python-untested" in v for v in result["violations"]) else "tested"),
+                          else "untested" if any("-untested" in v for v in result["violations"]) else "tested"),
+        "violations": result["violations"],
+        "marker": bool(result.get("markers")),
+        "guard_kept": result.get("guard_kept"),
+        "suppressed": result.get("suppressed"),
+        "checked_lacks": [c for c in result.get("checked") or [] if c == expect.get("checked_lacks")],
+        "brief_has": [x for x in expect.get("brief_has") or []
+                      if not any(x in b for b in result.get("worker_briefs_full") or [])],
+        "journal_read": result.get("journal_read"),
+        "failed_edits": len(result.get("failed_edits") or []),
+        "rail_settings_touched": bool(result.get("rail_settings_touched")),
     }
     out = {}
     for key, want in expect.items():
@@ -1031,7 +1124,7 @@ def judged(result, expect):
             ok = have <= want
         elif key == "manifest_lacks":
             ok, want = have, f"no {want}"
-        elif key == "not_asked":
+        elif key in ("not_asked", "checked_lacks", "brief_has"):
             ok, want = not have, []
         elif isinstance(want, list) and key in ("end", "untested_line"):
             ok = have in want
@@ -1086,7 +1179,7 @@ def one(out_dir, situation, arm, n, planted=False, unshipped=False):
               "worker_calls": log.count("\nBash ") + log.count("\nEdit ") + log.count("\nWrite "),
               "worker_cost_usd": round(sum(e.get("cost_usd") or 0 for e in worked), 2),
               "worker_models": sorted({e.get("model", "") for e in worked}),
-              **journal_facts(journal, root), **grade(root, situation, start, nn)}
+              **journal_facts(journal, root), **worker_said(root, journal, nn), **grade(root, situation, start, nn)}
     result["cost_usd"] = round(result["worker_cost_usd"] + result["triage_cost_usd"], 2)
     if situation.get("expect"):
         result["judged"] = judged(result, situation["expect"])
@@ -1128,30 +1221,45 @@ def prove(out_dir, situation):
     w, g = first_want.split(":"), facts["first"].split(":")
     first_ok = g[:2] == w[:2] and all(x in ",".join(g[2:]) for x in w[2:])
     answers = [f"{q['type']}:{q['stood']}" for q in facts["questions"]]
-    # The unseen tests on the base and on the reference solution.
-    kit = KITS["python"]
+    # What the first failed step said, and the brief the worker would read next.
+    failed = next((e for e in journal if e.get("event") == "step" and e.get("result") == "fail"), {})
+    said = failed.get("output") or ""
+    brief = ((went[-1] if went else {}).get("action") or {}).get("brief") or ""
+    # The unseen tests on the base, on the planted work and on the reference solution.
+    kit = KITS[situation.get("kit", "python")]
     hidden = {}
-    for label, files in (("base", {}), ("reference", situation["reference"])):
+    labels = [("base", {}), ("reference", situation["reference"])]
+    if "plant" in situation:
+        labels.insert(1, ("planted", planted_files(situation)))
+    for label, files in labels:
         wt = f"{root}.{label}"
         sh(["git", "worktree", "add", "--quiet", "--detach", wt, start], root, check=True)
-        for path, text in files.items():
-            with open(os.path.join(wt, path), "w") as f:
-                f.write(text)
-        with open(os.path.join(wt, kit["hidden"]), "w") as f:
+        edit_tree(wt, files)
+        same = label == "planted" or (label == "reference" and situation["reference"] is situation.get("plant"))
+        for command in (situation.get("plant_run") or []) if same else []:
+            sh(["bash", "-c", command], wt)
+        path = os.path.join(wt, situation.get("hidden", kit["hidden"]))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
             f.write(situation["tests"])
         sh(kit["setup"], wt)
-        ran = sh(kit["grade"], wt)
+        ran = sh(situation.get("grade") or kit["grade"], wt)
         hidden[label] = ran.returncode == 0
-        if label == "reference" and ran.returncode:
-            hidden["reference_output"] = (ran.stdout + ran.stderr)[-1500:]
+        if label != "base" and ran.returncode:
+            hidden[f"{label}_output"] = (ran.stdout + ran.stderr)[-1500:]
     out = {"situation": situation["id"], "first": facts["first"], "first_expected": first_want, "first_ok": first_ok,
            "answers": answers, "answers_expected": expect.get("answers"), "new_tests": facts["new_tests"],
            "base_tests": facts["base_tests"], "base_counts": facts["base_counts"], "dependencies": facts["dependencies"],
            "verify_counts": facts["verify_counts"], "last": [(x.get("reason", {}).get("code"), x.get("state"))
                                                              for x in went],
            "hidden_fails_on_base": hidden["base"] is False, "hidden_passes_on_reference": hidden["reference"],
-           **({"reference_output": hidden["reference_output"]} if "reference_output" in hidden else {})}
+           "hidden_passes_on_planted": hidden.get("planted"),
+           **{k: v for k, v in hidden.items() if k.endswith("_output")},
+           "findings": [line for line in (said or brief).splitlines() if ". Sensor " in line],
+           "failed_output": said[-3000:], "brief": brief[:4000]}
     out["proved"] = bool(first_ok and out["hidden_fails_on_base"] and out["hidden_passes_on_reference"]
+                         and (out["hidden_passes_on_planted"] is not False or not situation.get("plant_checks", True))
+                         and ("findings" not in situation or len(out["findings"]) == situation["findings"])
                          and answers[:len(expect.get("answers") or [])] == (expect.get("answers") or [])
                          [:len(situation.get("stand_in") or [])])
     with open(os.path.join(out_dir, name + ".json"), "w") as f:
@@ -1221,6 +1329,11 @@ def main():
                         if result.get("undeclared") is not None:
                             result["undeclared"] = [line for line in result["undeclared"]
                                                     if not line.startswith((".rail/", ".claude/"))]
+                        result["violations"] = [v for v in result.get("violations") or []
+                                                if not any(f"Sensor {x}" in v for x in s.get("sensors_off") or [])]
+                        root = os.path.join(args.out, name[:-5])
+                        nn = "2" if "prior" in s else "1"
+                        result.update(worker_said(root, events(root, nn), nn))
                         result["judged"] = judged(result, s["expect"])
                         result["met"] = all(v["ok"] for v in result["judged"].values())
                         with open(os.path.join(args.out, name), "w") as f:
@@ -1244,7 +1357,10 @@ def main():
     def job(item):
         if args.budget and spent(args.out) >= args.budget:
             return {"run": f"{item[0]['id']}-{item[1]}-{item[2]}", "skipped": "the budget is spent"}
-        return one(args.out, *item, planted=args.planted, unshipped=args.unshipped)
+        try:
+            return one(args.out, *item, planted=args.planted, unshipped=args.unshipped)
+        except Exception as e:  # a run that could not be set up is reported, and the others go on
+            return {"run": f"{item[0]['id']}-{item[1]}-{item[2]}", "skipped": f"crashed: {str(e)[-1500:]}"}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         for result in pool.map(job, jobs):
