@@ -320,7 +320,7 @@ def step(project, run, patch_id, new):
     """Record the step `dependencies` for the dependencies the change adds. False when one fails it."""
     settings = project.config["dependencies"]
     registry = settings["record"]
-    looked, wrong = [], []
+    looked, wrong, others = [], [], []
     try:
         for dep in new:
             found = lookup(registry, dep)
@@ -328,13 +328,15 @@ def step(project, run, patch_id, new):
             problem = judge(found, settings["cooldown_days"])
             if problem:
                 wrong.append(problem)
+            elif found["exists"]:
+                others.append(looked[-1])
     except Unreachable as e:
         return run.record("dependencies", False, patch_id, "the record could not be reached", status="could_not_run",
                           output=f"The change adds {len(new)} dependency(ies) ({', '.join(d['name'] for d in new)}), and"
                                  f" the record that says whether each exists could not be read: {e}. Nothing was"
                                  " checked. `[dependencies] lookup = false` switches the lookup off for a machine"
                                  " that cannot reach it.")
-    listed = "\n".join(f"- {said(x)}" for x in looked if x["exists"])
+    listed = "\n".join(f"- {said(x)}" for x in others)  # those the record lets through: a refused one is above
     return run.record("dependencies", not wrong, patch_id,
                       f"{len(wrong)} of {len(new)} refused" if wrong else f"{len(new)} new: " + ", ".join(
                           x["name"] + (f" {x['version']}" if x.get("version") else "") for x in looked),

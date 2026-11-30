@@ -706,6 +706,30 @@ class Extras(ShopTest):
         self.assertIn("api/api.py adds '# type: ignore'", failed["action"]["brief"])
         self.assertNotIn("web/gen.py", failed["action"]["brief"])
 
+    def test_a_projects_sensors_are_due_for_its_own_files_and_not_for_those_of_a_project_below_it(self):
+        # A Python project at the root holds every path, and a Go module in a folder of it: a change to the Go
+        # module alone is not the root's, so the root's sensors, which need its environment, do not start.
+        tree = os.path.join(self.tmp, "nested")
+        for path, text in {"pyproject.toml": '[project]\nname = "notes"\nversion = "0.1.0"\n', "uv.lock": "version = 1\n",
+                           "src/notes.py": "TOTAL = 1\n", "README.md": "# Notes\n",
+                           "go/go.mod": "module example.com/notes\n\ngo 1.22\n",
+                           "go/main.go": "package main\n\nfunc main() {}\n"}.items():
+            os.makedirs(os.path.dirname(os.path.join(tree, path)), exist_ok=True)
+            with open(os.path.join(tree, path), "w") as f:
+                f.write(text)
+        p = self.fixture(tree=tree, config="sensors_off = []\n" + CONFIG)
+        engine()
+        from rail import project as projectmod, sensors
+        proj = projectmod.Project(p.root)
+
+        def due(*files):
+            found = sensors.due(proj, list(files))
+            return ({s["id"].split("-")[0] for s in found if s.get("project")}, {s["id"] for s in found if not s.get("project")})
+        self.assertEqual(due("go/main.go"), ({"go"}, {"duplication", "complexity"}))
+        self.assertEqual(due("src/notes.py"), ({"python"}, {"duplication", "complexity"}))
+        self.assertEqual(due("README.md")[0], {"python"})  # a file of the root's, in no project below
+        self.assertEqual(due("go/main.go", "src/notes.py")[0], {"go", "python"})
+
 
 if __name__ == "__main__":
     import unittest

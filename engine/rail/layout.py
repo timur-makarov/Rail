@@ -433,10 +433,7 @@ class Layout:
     def owners(self, path):
         """The projects a file is inside: those whose paths match it. Of the projects that hold their folder, such as
         a repository's root and a service below it, the file is inside the deepest one only."""
-        hit = [p for p in self.projects if match_any(p["paths"], path)]
-        whole = [p for p in hit if p["folder"] is not None and p["paths"] == [_join(p["folder"], "**")]]
-        deepest = max((len(p["folder"]) for p in whole), default=0)
-        return [p for p in hit if p not in whole or len(p["folder"]) == deepest]
+        return owners_among(self.projects, path)
 
     def workspace_of(self, path):
         """The workspace whose own file this is: a manifest, a lockfile or the workspace's file at its root. A change
@@ -608,6 +605,14 @@ def _scoped(paths, glob):
     """A profile's glob, for each of a project's paths that names a whole folder: web/** and **/*.test.* give
     web/**/*.test.*."""
     return [(path[:-2] + glob) for path in paths if path == "**" or path.endswith("/**")]
+
+
+def owners_among(projects, path):
+    """Layout.owners over any list of projects, such as those of several trees taken together."""
+    hit = [p for p in projects if match_any(p["paths"], path)]
+    whole = [p for p in hit if p["folder"] is not None and p["paths"] == [_join(p["folder"], "**")]]
+    deepest = max((len(p["folder"]) for p in whole), default=0)
+    return [p for p in hit if p not in whole or len(p["folder"]) == deepest]
 
 
 def extras(layouts):

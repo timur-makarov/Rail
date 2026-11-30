@@ -6,6 +6,7 @@ import datetime
 import http.server
 import json
 import os
+import subprocess
 import sys
 import threading
 import unittest
@@ -134,6 +135,10 @@ class NewDependencies(RailTest):
         (looked,) = [e for e in events(p, "step") if e["step"] == "dependencies" and e["result"] == "pass"][-1]["dependencies"]
         self.assertEqual((looked["name"], looked["version"], looked["licences"], looked["exists"]),
                          ("left-pad", "1.3.0", ["WTFPL"], True))
+        # What passed is on the merge, under Risk, for the person who reads it.
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        risk = p.git("log", "-1", "--format=%B", "main").split("## Risk\n")[1].split("\n## ")[0]
+        self.assertIn("New dependencies, as the public record of the registries has them:\n- left-pad 1.3.0 (npm;", risk)
 
     def test_a_version_or_a_package_younger_than_the_cooldown_fails_and_zero_days_lets_it_through(self):
         p = self.project("requirements.txt", "# none yet\n")
@@ -162,6 +167,49 @@ class NewDependencies(RailTest):
         z.write("package.json", '{"name": "x", "devDependencies": {"@acme/fresh": "^0.0.1"}}\n', base=z.worktree("1"))
         z.queue_reviews(clean())
         self.assertEqual(self.step(z.rail("advance", "1"))["result"], "pass")
+
+    def test_ci_looks_a_dependency_up_before_its_setup_installs_it_and_names_a_refused_one_once(self):
+        mark = os.path.join(self.tmp, "setup-ran")
+        env = {"MARK": mark}
+        p = self.fixture(config=self.config() + '\n[commands]\nsetup = \'echo ran >> "${MARK:-/dev/null}"\'\n', files={
+            "src/calc.py": "def add(a, b):\n    return a - b\n", "package.json": '{"name": "x", "dependencies": {}}\n'})
+        p.add(ticket(scope=("src/**", "package.json")))
+        p.rail("next")
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n", base=p.worktree("1"))
+        p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "1.3.0", "@acme/fresh": "0.0.1"}}\n',
+                base=p.worktree("1"))
+        failed = p.rail("advance", "1", expect=3)
+        brief = failed["action"]["brief"]
+        self.assertEqual(self.step(failed)["detail"], "1 of 2 refused")
+        self.assertEqual((brief.count("@acme/fresh"), brief.count("left-pad")), (1, 1), brief)  # each said once
+        self.assertIn("The others:\n- left-pad 1.3.0", brief)
+
+        p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "1.3.0"}}\n', base=p.worktree("1"))
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        branch = p.git("for-each-ref", "--format=%(refname:short)", "refs/heads/1-*").strip()
+        ci = os.path.join(self.tmp, "ci")
+        subprocess.run(["git", "clone", "--quiet", p.root, ci], check=True)
+        subprocess.run(["git", "checkout", "--quiet", "--detach", p.git("rev-parse", branch).strip()], cwd=ci, check=True)
+
+        # The record no longer has the package (a name that was taken down): CI stops before setup, which is
+        # what would install it on the runner.
+        gone = PACKAGES.pop(("npm", "left-pad"))
+        try:
+            refused = p.rail("ci", cwd=ci, env_extra={"RAIL_BRANCH": branch, **env}, expect=None)
+        finally:
+            PACKAGES[("npm", "left-pad")] = gone
+        self.assertEqual(refused["reason"]["code"], "CI_FAIL")
+        self.assertTrue(refused["action"]["brief"].startswith("Failed at 'dependencies':"), refused["action"]["brief"])
+        self.assertFalse(os.path.exists(mark))
+        self.assertFalse([s for s in refused["steps"] if s["step"].startswith("setup")])
+
+        passed = p.rail("ci", cwd=ci, env_extra={"RAIL_BRANCH": branch, **env})
+        self.assertEqual(passed["reason"]["code"], "CI_PASS")
+        names = [s["step"] for s in passed["steps"]]
+        self.assertEqual(names.count("dependencies"), 1)
+        self.assertLess(names.index("dependencies"), names.index("setup"))
+        self.assertTrue(os.path.exists(mark))
 
     def test_a_record_out_of_reach_is_could_not_run_and_costs_no_attempt(self):
         self.server.shutdown()

@@ -74,6 +74,13 @@ class Run:
             self.events.append(event(self.t.id, "step", **fields, **more))
         if detail:
             receipt["detail"] = detail
+        # What a runner's log keeps of a step: `rail ci` writes no journal, so its receipts say what each step took,
+        # how many tests ran and which sensors.
+        if duration_ms is not None:
+            receipt["duration_ms"] = duration_ms
+        for key in ("tests", "sensors"):
+            if more.get(key):
+                receipt[key] = more[key]
         self.steps.append(receipt)
         if status in TRIED and not passed and not self.failure:
             self.failure = (step, output or detail or "")
@@ -567,10 +574,13 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
     started: the checks end after the sensors.
     """
     # The dependencies the change adds to a manifest are looked up before verify, which may install them (rail docs
-    # kinds). A revert puts back what its ticket took out, which was there before.
+    # kinds). A revert puts back what its ticket took out, which was there before. CI has looked them up already,
+    # before its setup.
     from . import newdeps
-    run.new_dependencies = newdeps.added(project, ref) if project.config["dependencies"]["lookup"] \
-        and ticket.get("kind") != "revert" else []
+    looked_up = getattr(run, "looked_up", False)
+    if not looked_up:
+        run.new_dependencies = newdeps.added(project, ref) if project.config["dependencies"]["lookup"] \
+            and ticket.get("kind") != "revert" else []
 
     errors = lint(ticket, expect_id=nn)
     if accepted and not errors:
@@ -639,7 +649,7 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
                           output="ARCHITECTURE.md:\n" + "\n".join(f"- {p}" for p in problems)):
             return _stop(run, "doc-lint")
 
-    if run.new_dependencies and not newdeps.step(project, run, patch_id, run.new_dependencies):
+    if run.new_dependencies and not looked_up and not newdeps.step(project, run, patch_id, run.new_dependencies):
         return _stop(run, "dependencies")
 
     if not verify(project, nn, ref, cwd, changed, run, patch_id, again):
@@ -856,6 +866,11 @@ def ship_failed_brief(t, run):
 # --- merge -------------------------------------------------------------------------
 
 
+# What a ship writes between its steps and its `shipped` event beside them: the facts it gathered once for the patch,
+# and the questions a triage run was asked and what it answered. They end no ship's list of steps.
+SHIP_FACTS = ("base_tests", "new_tests", "base_counts", "question", "answered")
+
+
 def describe(project, t, ticket, tier):
     """The PR title and description. Locally they are the squash commit's subject and body."""
     title = ticket.title.strip()
@@ -866,7 +881,7 @@ def describe(project, t, ticket, tier):
             run_events.append(e)
         elif run_events and e.get("event") in ("step", "tier_raised"):
             run_events.append(e)
-        elif run_events:
+        elif run_events and e.get("event") not in SHIP_FACTS:
             break
     rows = []
     for e in reversed(run_events):

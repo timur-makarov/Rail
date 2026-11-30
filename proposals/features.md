@@ -780,6 +780,23 @@ version published yesterday fails.
 
 **Assumed, not verified.** The managers' cooldown settings were read, not run.
 
+#### A runner installs only the tools its change needs
+
+Size: S.
+
+**What it does.** `rail ci` installs the tools of every project of the repository before any check, whatever
+the change reaches: 21 tools and about 35 s of each job on GitHub's runner in a repository with a project of
+each of the four languages, for a ticket that touches one. The checks of a clean ticket took 10 to 36 s more.
+
+**How.** The tools needed are worked out from the projects the diff reaches (`steps.reached`), as setup and
+verify are, plus the tools of Rail's own sensors. Or the workflow keeps the tools folder between jobs
+(`actions/cache`, keyed by Rail's list of tools).
+
+**Kept when.** A runner job for a Python-only ticket in that repository installs no Go or Rust tool, and a
+ticket that reaches Go installs Go's.
+
+**Waits for.** Nothing.
+
 #### The tools Rail installs are checked against a hash
 
 Size: S.

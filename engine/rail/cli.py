@@ -2560,6 +2560,16 @@ def ci_setup(project, nn, head, changed, run):
     return not command or steps.run_command(project, project.root, nn, "setup", command, run)
 
 
+def ci_lookup(project, run, head, patch_id, revert=False):
+    """On a CI runner: the dependencies the pull request adds are looked up before setup, which installs them (rail
+    docs kinds). A ship looks them up before verify, and its setup ran at the claim, on the base branch's manifests.
+    False when the record refuses one or could not be read."""
+    from . import newdeps
+    run.new_dependencies = newdeps.added(project, head) if project.config["dependencies"]["lookup"] and not revert else []
+    run.looked_up = True  # steps.check does not ask again
+    return not run.new_dependencies or newdeps.step(project, run, patch_id, run.new_dependencies)
+
+
 def cmd_ci(project, args):
     """The `rail` check: the ship checks again, on the PR head. It writes nothing."""
     from .state import raised_tier
@@ -2581,7 +2591,7 @@ def cmd_ci(project, args):
     if text is None:
         # A PR with no ticket: the rail init PR, Dependabot, a person's own PR.
         tier, _ = raised_tier(project, changed)
-        if ci_setup(project, "", head, changed, run):
+        if ci_lookup(project, run, head, project.patch_id(head)) and ci_setup(project, "", head, changed, run):
             steps.verify(project, "", head, project.root, changed, run)
         brief = f"No ticket on branch {branch}. Its paths would make it {tier}."
         if not run.ok:  # the run's log is all a person has of this failure: no ticket's journal records it
@@ -2595,6 +2605,9 @@ def cmd_ci(project, args):
     if not run.record("shipped", bool(shipped), patch_id, None if shipped else "not shipped yet",
                       output="The ticket hasn't shipped this patch: run rail advance in its worktree."):
         return answer(nn, code="CI_FAIL", action={"kind": "rest", "brief": "not shipped yet"}, steps_=run.steps)
+    if not ci_lookup(project, run, head, patch_id, Ticket(text).get("kind") == "revert"):
+        return answer(nn, code="CI_FAIL", steps_=run.steps, action={
+            "kind": "rest", "brief": f"Failed at 'dependencies':\n{run.failure[1]}{tools.ci_note(project)}"})
     ci_setup(project, nn, head, changed, run)
     # A reviewer may have raised the tier after this ship.
     tier = highest(shipped[-1].get("tier", "AUTO"), *[e.get("to") for e in events if e.get("event") == "tier_raised"])
@@ -2657,8 +2670,16 @@ def render(result):
     if result["action"].get("model"):
         lines.append(f"model: {result['action']['model']}, effort {result['action']['effort']}")
     for s in result.get("steps", []):
+        said = [s["detail"]] if s.get("detail") else []
+        if s.get("tests"):
+            said.append(f"{s['tests'].get('ran')} tests ran, {s['tests'].get('skipped', 0)} skipped")
+        if s.get("sensors"):
+            said.append(f"{len(s['sensors'])} ran: " + ", ".join(
+                f"{x['id']}{'@' + x['folder'] if x.get('folder') else ''} {x['ms'] / 1000:.1f} s" for x in s["sensors"]))
+        if s.get("duration_ms") is not None:
+            said.append(f"{s['duration_ms'] / 1000:.1f} s")
         lines.append(f"  {s['step']}: {s['status']}" + (f", {s['result']}" if s.get("result") else "")
-                     + (f" ({s['detail']})" if s.get("detail") else ""))
+                     + (f" ({'; '.join(said)})" if said else ""))
     if result["action"].get("brief"):
         lines += ["", result["action"]["brief"]]
     for i, l in enumerate(result.get("leftovers") or []):
