@@ -3,7 +3,9 @@ rule this file writes, since Semgrep's own rules are in no repository, the code 
 Python and a Go project, and a TypeScript import of a package nothing declares. Each plants a mistake in a ticket's worktree and asks `rail sensors`, which runs the
 sensors the ship would and records nothing."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -173,3 +175,34 @@ class Undeclared(Gate):
         self.assertIn(": package left-pad is imported and no package.json declares it (fallow unlisted-dependencies)."
                       " Sensor typescript-deps", brief)
         self.assertIn("src/notes.ts:", brief)
+
+
+class PastCommits(RailTest):
+    """tests/past_commits.py, the tool that takes a project's past commits as tickets: one run of it on a clone."""
+
+    def test_a_commit_of_a_clone_is_judged_by_the_sensors_due_for_its_files(self):
+        missing = [tool for tool in ("uv", "vulture") if not have(tool)]
+        if missing:
+            said = f"this run needs {', '.join(missing)} on this machine"
+            self.fail(said) if STRICT else self.skipTest(said)
+        clone = os.path.join(self.tmp, "clone")
+        shutil.copytree(os.path.join(HERE, "projects", "python"), clone)
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=clone, check=True,
+                           capture_output=True)
+        git("init", "--quiet", "-b", "main")
+        git("add", "-A")
+        git("commit", "--quiet", "-m", "start")
+        edit(clone, "src/notes/store.py", "", "\n\ndef spare(text: str) -> str:\n    return text.lower()\n")
+        git("commit", "--quiet", "-am", "add a function nothing calls")
+        out = os.path.join(self.tmp, "report.json")
+        tool = os.path.join(HERE, "past_commits.py")
+        done = subprocess.run([sys.executable, tool, clone, "--commits", "2", "--only", "python-dead", "--out", out],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
+        with open(out) as f:
+            (commit,) = json.load(f)["commits"]  # the first commit has no parent to compare with
+        (found,) = commit["sensors"].values()
+        self.assertEqual((found["id"], found["status"]), ("python-dead", "fail"), found)
+        self.assertIn("nothing refers to the function 'spare'. Sensor python-dead", found["violations"][0])
