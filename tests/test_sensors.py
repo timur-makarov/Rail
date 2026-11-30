@@ -45,6 +45,15 @@ with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def step(answer, name):
     return [s for s in answer["steps"] if s["step"] == name][-1]
 
+
+def ran(answer):
+    """The `sensors` receipt: which sensors ran, each with the time it took, which is left out here."""
+    receipt = dict(step(answer, "sensors"))
+    took = receipt.pop("duration_ms")
+    assert took >= sum(x["ms"] for x in receipt["sensors"]) >= 0, receipt
+    return dict(receipt, sensors=[x["id"] for x in receipt["sensors"]])
+
+
 # Code for Rail's own sensors to find: a function long enough to count as a copy, and one with many branches.
 PRICING = '''def total(items, rate, limit):
     result = 0
@@ -162,7 +171,7 @@ class Sensors(RailTest):
         p.write("src/calc.py", FIXED, base=work)
         p.queue_reviews(CLEAN)
         shipped = p.rail("advance", "1")
-        self.assertEqual(step(shipped, "sensors"), {"step": "sensors", "status": "ran", "result": "pass"})
+        self.assertEqual(ran(shipped), {"step": "sensors", "status": "ran", "result": "pass", "sensors": ["words"]})
         self.assertEqual(shipped["steps"][[s["step"] for s in shipped["steps"]].index("checks") + 1]["step"], "sensors")
 
         p.add(ticket(title="More", check="grep -q more src/calc.py"))
@@ -170,8 +179,8 @@ class Sensors(RailTest):
         p.rail("next")
         p.write("src/calc.py", FIXED + "\n\ndef more():\n    return 1  # FIXME later\n", base=p.worktree("2"))
         failed = p.rail("advance", "2", expect=3)
-        self.assertEqual(step(failed, "sensors"), {"step": "sensors", "status": "ran", "result": "fail",
-                                                   "detail": "1 violations: words"})
+        self.assertEqual(ran(failed), {"step": "sensors", "status": "ran", "result": "fail", "sensors": ["words"],
+                                       "detail": "1 violations: words"})
         brief = failed["action"]["brief"]
         self.assertIn("src/calc.py:11: the word FIXME. Sensor words: Say it another way.", brief)  # no colour codes
         self.assertNotIn("src/calc.py:6", brief)
@@ -267,8 +276,8 @@ class Sensors(RailTest):
         p = self.claimed(self.project(sensor=crashing))
         p.write("src/calc.py", FIXED + "\n\nOTHER = 'FIXME'\n", base=p.worktree("1"))
         failed = p.rail("advance", "1", expect=3)
-        self.assertEqual(step(failed, "sensors"), {"step": "sensors", "status": "could_not_run", "result": "fail",
-                                                   "detail": "words: exit 4, which the sensor does not declare"})
+        self.assertEqual(ran(failed), {"step": "sensors", "status": "could_not_run", "result": "fail", "sensors": ["words"],
+                                       "detail": "words: exit 4, which the sensor does not declare"})
         brief = failed["action"]["brief"]
         self.assertIn("declares neither as clean (ok_exit) nor as violations (violations_exit)", brief)
         self.assertNotIn("install it here", brief)
@@ -284,12 +293,19 @@ class Sensors(RailTest):
         p = self.claimed(self.project(sensor=silent))
         p.write("src/calc.py", FIXED, base=p.worktree("1"))
         failed = p.rail("advance", "1", expect=3)
-        self.assertEqual(step(failed, "sensors"), {
-            "step": "sensors", "status": "could_not_run", "result": "fail",
+        self.assertEqual(ran(failed), {
+            "step": "sensors", "status": "could_not_run", "result": "fail", "sensors": ["words"],
             "detail": "words: exit 1 and no line of the form path:line: message"})
         brief = failed["action"]["brief"]
         self.assertIn("error: unknown option --strict", brief)
         self.assertIn("printed no line of the form path:line: message", brief)
+        # It is told once what happened: no tool is missing, and the exit code is one the sensor declares.
+        later = p.rail("next", "--ticket", "1")["action"]["brief"]
+        for told in (brief, later):
+            self.assertEqual(told.count("Nothing was checked:"), 1, told)
+            self.assertIn("printed no line of the form path:line: message", told)
+            self.assertNotIn("declares neither as clean", told)
+            self.assertNotIn("install it here", told)
 
     def test_a_sensor_whose_tool_is_missing_could_not_run_and_doctor_says_so_first(self):
         missing = SENSOR.replace("command = 'python3 \"$RAIL_SENSORS/find.py\"'", "command = 'no-such-linter --all src'")

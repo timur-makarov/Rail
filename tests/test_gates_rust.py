@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from railtest import Fixture, RailTest  # noqa: E402
+from railtest import ENGINE, Fixture, RailTest  # noqa: E402
 from test_languages import STRICT, card, edit, have, read, stand_ins  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +35,13 @@ SUPPRESSED = ("#[allow(clippy::unwrap_used)]\npub fn parsed_quietly(text: &str) 
 RECORDED = ("pub fn picked(items: &[u8], text: &str) -> u8 {\n    let n: u8 = text.parse().expect(\"a number\");\n"
             "    if n == 0 {\n        panic!(\"zero\");\n    }\n    items[usize::from(n)] + 1\n}\n")
 CLEAN_CODE = "pub fn doubled(x: u32) -> Option<u32> {\n    x.checked_mul(2)\n}\n"
+# Three lints of the set's `allow` that clippy warns of by default: a long list of arguments, a deep type, and a
+# doc comment's list item continued without an indent. None of them may fire.
+ALLOWED = ("/// Sums the parts:\n/// - the first\n/// and the rest.\n"
+           "pub fn summed(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) -> u32 {\n"
+           "    [a, b, c, d, e, f, g, h].into_iter().map(u32::from).sum()\n}\n\n"
+           "pub fn nested() -> Vec<Vec<Box<dyn Fn(Option<Vec<(u8, String)>>) -> Option<Vec<u8>>>>> {\n"
+           "    Vec::new()\n}\n")
 
 
 def line_of(root, path, text):
@@ -96,6 +103,11 @@ class RustGates(Sample):
         # The same change with clean code in its place passes.
         subprocess.run(["git", "checkout", "--quiet", "--", "."], cwd=work, check=True)
         edit(work, LIB, TESTS, CLEAN_CODE + "\n" + TESTS)
+        self.assertEqual(self.sensed(p, 0), "")
+
+    def test_the_lints_the_set_allows_report_nothing_though_clippy_warns_of_them_by_default(self):
+        p, work = self.claimed()
+        edit(work, LIB, TESTS, ALLOWED + "\n" + TESTS)
         self.assertEqual(self.sensed(p, 0), "")
 
     def test_old_code_and_tests_fail_nothing_and_code_that_does_not_build_is_no_clean_result(self):
@@ -191,17 +203,75 @@ class Untested(Sample):
              "fn halving_two_gives_one() {\n    assert_eq!(crate::halved(2), 1);\n}\n")
         self.assertEqual(self.sensed(p, 0), "")
 
+    def test_a_line_that_is_only_a_closing_brace_is_no_code(self):
+        p, work = self.claimed()
+        # No test passes the `if` and goes round the loop again, so rustc counts the two closing braces after the
+        # return as code that never ran. Each line that holds code ran.
+        edit(work, LIB, TESTS, "pub fn first_over(items: &[u32], most: u32) -> Option<u32> {\n    for &x in items {\n"
+             "        if x > most {\n            return Some(x);\n        }\n    }\n    None\n}\n\n" + TESTS)
+        edit(work, LIB, UNIT, "    #[test]\n    fn the_first_number_over_the_limit_is_found() {\n"
+             "        assert_eq!(first_over(&[11], 10), Some(11));\n        assert_eq!(first_over(&[], 10), None);\n"
+             "    }\n\n" + UNIT)
+        self.assertEqual(self.sensed(p, 0), "")
+
+    def test_a_line_that_is_only_a_string_of_a_table_is_code(self):
+        p, work = self.claimed()
+        # No test calls the function. A line that holds one string of its table is code no test ran, though it is
+        # all commas and brackets once its strings are blanked; the lines that close the table and the function
+        # are not.
+        edit(work, LIB, TESTS, "pub fn examples() -> [&'static str; 2] {\n    [\n        \"sd before after\",\n"
+             "        \"sd -F '((([])))' ''\",\n    ]\n}\n\n" + TESTS)
+        brief = self.sensed(p, 3)
+        first = line_of(work, LIB, '        "sd before after",')
+        for n in (first - 2, first, first + 1):
+            self.assertIn(f"{LIB}:{n}: no test ran this line", brief)
+        for n in (first + 2, first + 3):
+            self.assertNotIn(f"{LIB}:{n}:", brief)
+
     def test_an_old_line_fails_nothing_and_a_change_to_tests_alone_starts_nothing(self):
         p, work = self.claimed(base={LIB: HALVED + "\n"})
         edit(work, "crates/notes/tests/numbers.rs", "",
              "#[test]\nfn a_number_parses() {\n    assert_eq!(\"7\".parse::<u8>().ok(), Some(7));\n}\n")
         self.assertEqual(self.sensed(p, 0), "")
-        self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
+        build = p.path(".git/rail/cache/rust-untested/@")  # one for the clone's worktrees, outside each of them
+        self.assertFalse(os.path.exists(build))
 
         # The odd case of halved stays untested, and a change that tests the even case only fails nothing.
         edit(work, LIB, UNIT, HALVED_TEST + UNIT)
         self.assertEqual(self.sensed(p, 0), "")
-        self.assertTrue(os.path.isdir(os.path.join(work, "target", "rail-untested")))
+        self.assertTrue(os.path.isdir(os.path.join(build, "debug")))
+        self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
+
+    def test_two_checkouts_share_one_build_and_each_is_measured_on_its_own_code(self):
+        p, one = self.claimed()
+        edit(one, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(one, LIB, UNIT, HALVED_TEST + UNIT)
+        odd = line_of(one, LIB, "        return x / 2 + 1;")
+        self.assertIn(f"{LIB}:{odd}: no test ran this line", self.sensed(p, 3))
+
+        # Another checkout of the clone, as another ticket's worktree is, tests both cases. Its files are older
+        # than the build the first one left, which is all cargo looks at before it reuses a build: without the
+        # clean it would be measured on the first checkout's code and fail.
+        two = os.path.join(self.tmp, "two")
+        p.git("worktree", "add", "--quiet", "--detach", two, "main")
+        edit(two, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(two, LIB, UNIT, HALVED_TEST
+             + "    #[test]\n    fn an_odd_number_halves_up() {\n        assert_eq!(halved(3), 2);\n    }\n\n" + UNIT)
+        for folder, _, names in os.walk(os.path.join(two, "crates")):
+            for name in names:
+                os.utime(os.path.join(folder, name), (1_500_000_000, 1_500_000_000))
+        env = dict(os.environ, RAIL_BASE="main", RAIL_ENGINE=ENGINE)
+        sensor = [sys.executable, os.path.join(ENGINE, "sensors", "untested_rust.py")]
+        done = subprocess.run(sensor, cwd=os.path.join(two, "crates", "notes"), env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
+        build = p.path(".git/rail/cache/rust-untested/@")
+        self.assertEqual(read(os.path.join(build, "rail-checkout")).strip(), os.path.realpath(two))
+
+        # And the first, whose files are older than the second's build, is still measured on its own.
+        self.assertIn(f"{LIB}:{odd}: no test ran this line", self.sensed(p, 3))
+        self.assertEqual(read(os.path.join(build, "rail-checkout")).strip(), os.path.realpath(one))
+        for work in (one, two):
+            self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
 
     def test_a_file_no_crate_takes_in_fails_and_a_binary_the_tests_run_counts(self):
         p, work = self.claimed()

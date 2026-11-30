@@ -6,6 +6,7 @@ import datetime
 import http.server
 import json
 import os
+import subprocess
 import sys
 import threading
 import unittest
@@ -126,6 +127,10 @@ class NewDependencies(RailTest):
         self.assertEqual((self.step(failed)["result"], self.step(failed)["detail"]), ("fail", "1 of 1 refused"))
         self.assertIn("left-padd (package.json): the record has no package of that name on npm.", failed["action"]["brief"])
         self.assertEqual([s["status"] for s in failed["steps"] if s["step"] in ("verify", "checks")], ["not_run", "not_run"])
+        # The next worker run is given the same failure, not the ticket's first brief.
+        again = p.rail("next")
+        self.assertEqual(again["reason"]["code"], "STEP_FAILED", again)
+        self.assertIn("left-padd (package.json): the record has no package of that name on npm.", again["action"]["brief"])
 
         p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "1.3.0"}}\n', base=p.worktree("1"))
         p.queue_reviews(clean())
@@ -134,6 +139,10 @@ class NewDependencies(RailTest):
         (looked,) = [e for e in events(p, "step") if e["step"] == "dependencies" and e["result"] == "pass"][-1]["dependencies"]
         self.assertEqual((looked["name"], looked["version"], looked["licences"], looked["exists"]),
                          ("left-pad", "1.3.0", ["WTFPL"], True))
+        # What passed is on the merge, under Risk, for the person who reads it.
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        risk = p.git("log", "-1", "--format=%B", "main").split("## Risk\n")[1].split("\n## ")[0]
+        self.assertIn("New dependencies, as the public record of the registries has them:\n- left-pad 1.3.0 (npm;", risk)
 
     def test_a_version_or_a_package_younger_than_the_cooldown_fails_and_zero_days_lets_it_through(self):
         p = self.project("requirements.txt", "# none yet\n")
@@ -163,6 +172,63 @@ class NewDependencies(RailTest):
         z.queue_reviews(clean())
         self.assertEqual(self.step(z.rail("advance", "1"))["result"], "pass")
 
+    def test_ci_looks_a_dependency_up_before_its_setup_installs_it_and_names_a_refused_one_once(self):
+        mark = os.path.join(self.tmp, "setup-ran")
+        env = {"MARK": mark}
+        p = self.fixture(config=self.config() + '\n[commands]\nsetup = \'echo ran >> "${MARK:-/dev/null}"\'\n', files={
+            "src/calc.py": "def add(a, b):\n    return a - b\n", "package.json": '{"name": "x", "dependencies": {}}\n'})
+        p.add(ticket(scope=("src/**", "package.json")))
+        p.rail("next")
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n", base=p.worktree("1"))
+        p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "1.3.0", "@acme/fresh": "0.0.1"}}\n',
+                base=p.worktree("1"))
+        failed = p.rail("advance", "1", expect=3)
+        brief = failed["action"]["brief"]
+        self.assertEqual(self.step(failed)["detail"], "1 of 2 refused")
+        self.assertEqual((brief.count("@acme/fresh"), brief.count("left-pad")), (1, 1), brief)  # each said once
+        self.assertIn("The others:\n- left-pad 1.3.0", brief)
+
+        p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "1.3.0"}}\n', base=p.worktree("1"))
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        branch = p.git("for-each-ref", "--format=%(refname:short)", "refs/heads/1-*").strip()
+        ci = os.path.join(self.tmp, "ci")
+        subprocess.run(["git", "clone", "--quiet", p.root, ci], check=True)
+        subprocess.run(["git", "checkout", "--quiet", "--detach", p.git("rev-parse", branch).strip()], cwd=ci, check=True)
+
+        # The record no longer has the package (a name that was taken down): CI stops before setup, which is
+        # what would install it on the runner.
+        gone = PACKAGES.pop(("npm", "left-pad"))
+        try:
+            refused = p.rail("ci", cwd=ci, env_extra={"RAIL_BRANCH": branch, **env}, expect=None)
+        finally:
+            PACKAGES[("npm", "left-pad")] = gone
+        self.assertEqual(refused["reason"]["code"], "CI_FAIL")
+        self.assertTrue(refused["action"]["brief"].startswith("Failed at 'dependencies':"), refused["action"]["brief"])
+        self.assertFalse(os.path.exists(mark))
+        self.assertFalse([s for s in refused["steps"] if s["step"].startswith("setup")])
+
+        passed = p.rail("ci", cwd=ci, env_extra={"RAIL_BRANCH": branch, **env})
+        self.assertEqual(passed["reason"]["code"], "CI_PASS")
+        names = [s["step"] for s in passed["steps"]]
+        self.assertEqual(names.count("dependencies"), 1)
+        self.assertLess(names.index("dependencies"), names.index("setup"))
+        self.assertTrue(os.path.exists(mark))
+
+    def test_a_package_the_lock_already_held_for_another_is_looked_up_at_the_version_it_holds(self):
+        lock = '{"packages": {"node_modules/left-pad": {"version": "1.3.0"}}}\n'
+        p = self.fixture(config=self.config(), files={
+            "src/calc.py": "def add(a, b):\n    return a - b\n", "package.json": '{"name": "x", "dependencies": {}}\n',
+            "package-lock.json": lock})
+        p.add(ticket(scope=("src/**", "package.json")))
+        p.rail("next")
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n", base=p.worktree("1"))
+        # Declared with a range and no pin, and the lock is as it was: the version is the one the lock holds.
+        p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "^1.0.0"}}\n', base=p.worktree("1"))
+        p.queue_reviews(clean())
+        went = p.rail("advance", "1")
+        self.assertEqual((self.step(went)["result"], self.step(went)["detail"]), ("pass", "1 new: left-pad 1.3.0"))
+
     def test_a_record_out_of_reach_is_could_not_run_and_costs_no_attempt(self):
         self.server.shutdown()
         self.server.server_close()
@@ -174,6 +240,10 @@ class NewDependencies(RailTest):
         (e,) = [e for e in events(p, "step") if e["step"] == "dependencies"]
         self.assertEqual(e.get("counted"), False)
         self.assertIn("Nothing was checked.", failed["action"]["brief"])
+        # A second time in a row it is the tool that is down, and the ticket waits for a person (rail docs retries).
+        self.assertEqual(p.rail("next")["reason"]["code"], "STEP_FAILED")
+        self.assertEqual(p.rail("advance", "1", expect=3)["reason"]["code"], "TOOL_DOWN")
+        self.assertEqual(p.rail("next")["reason"]["code"], "WAITING_PERSON")
 
     def test_no_new_name_a_private_name_a_local_one_and_the_switch_run_no_lookup(self):
         p = self.project(text='{"name": "x", "dependencies": {"left-pad": "1.0.0"}}\n', extra='private = ["@acme/*"]\n')

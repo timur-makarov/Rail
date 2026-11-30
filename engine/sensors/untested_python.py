@@ -21,9 +21,17 @@ coverage or the report could not be read, 127 when uv is missing.
   nothing, as a `noqa` hides nothing from the other sensors. What can't run under a test is left out: an
   `if TYPE_CHECKING:` block, a body that is only `...` (a protocol, an overload), and an `if __name__ ==
   "__main__":` block. A test that starts Python in a subprocess counts too (coverage's `patch = subprocess`).
+- **One hash seed.** The tests run with `PYTHONHASHSEED=0` unless the machine sets one: a test that walks a set
+  of strings runs one branch or another by the seed, and the same change would fail one time and pass the next.
+- **A tool's settings.** `docs/conf.py`, `noxfile.py` and `setup.py` are read by Sphinx, nox and setuptools and
+  imported by no test: their lines are not measured.
 - **Lines.** coverage lists a statement at its first line; a statement that did not run is reported on each of its
   lines, so an added line inside it counts. A file of the change that no test imports is measured all the same
   (`source` is the folders of the changed files), so each of its lines is reported.
+- **A project installed as a copy.** After `pip install .` the tests import the copy in the environment, not the
+  files of the checkout: a change is then tested by nothing, here or in `verify`. A changed file that no test loaded
+  and whose module the environment finds in another file is that case, and the sensor says it could not run and
+  why, where it would have reported every changed line.
 """
 
 import ast
@@ -47,8 +55,10 @@ from rail.util import globmatch  # noqa: E402
 # The coverage each Python takes: 7.11 dropped 3.9 and 7.7 dropped 3.8. Only the first was run here.
 COVERAGE = ["coverage==7.17.5; python_version >= '3.10'", "coverage==7.10.7; python_version == '3.9'",
             "coverage==7.6.1; python_version < '3.9'"]
+# A tool's own settings written as Python, which the tool reads and no test imports: Sphinx, nox, setuptools.
+TOOL_FILES = ["**/docs/conf.py", "**/doc/conf.py", "**/noxfile.py", "**/setup.py"]
 EXCLUDE = [
-    r"if (typing\.)?TYPE_CHECKING:",
+    r"if (\w+\.)?TYPE_CHECKING:",  # `typing.TYPE_CHECKING`, and under any name the module is imported as
     r"^\s*(((async )?def .*?)?\)(\s*->.*?)?:\s*)?\.\.\.\s*(#|$)",   # coverage's own, for a body of `...`
     r"^if __name__ == ['\"]__main__['\"]:",
 ]
@@ -77,7 +87,30 @@ cov = coverage.Coverage(config_file=rc)
 cov.combine()
 cov.save()
 cov.json_report(outfile=out)
-end(pytest=True, code=0, version=coverage.__version__)
+# A changed file in a folder of which nothing ran, whose module this environment finds in another file: the tests
+# ran a copy. The folder the run started in is left out of the search, as the copy is what an import finds without it.
+import os
+data = cov.get_data()
+ran = {os.path.dirname(os.path.realpath(name)) for name in data.measured_files() if data.lines(name)}
+here = os.path.realpath(os.getcwd())
+sys.path[:] = [entry for entry in sys.path if entry and os.path.realpath(entry) != here]
+copies = []
+for path in sys.argv[4:]:
+    if os.path.dirname(os.path.realpath(path)) in ran:
+        continue
+    parts = path[:-3].replace(os.sep, "/").split("/")
+    if parts[-1] == "__init__":
+        parts.pop()
+    for at in range(len(parts) - 1):
+        try:
+            spec = importlib.util.find_spec(".".join(parts[at:]))
+        except Exception:
+            spec = None
+        if spec and spec.origin and os.path.isfile(spec.origin):
+            if os.path.realpath(spec.origin) != os.path.realpath(path):
+                copies.append([path, spec.origin])
+            break
+end(pytest=True, code=0, version=coverage.__version__, copies=copies)
 """
 
 
@@ -90,7 +123,7 @@ def sources():
     """The changed Python files that tests could run: not a test file, not generated, not a stub, and not in a
     project of its own below this one (a member of a uv workspace), whose own tests the sensor runs there."""
     data = profile()
-    away = [*data.get("tests", []), *data.get("generated", [])]
+    away = [*data.get("tests", []), *data.get("generated", []), *TOOL_FILES]
     return [path for path in untested.changed([".py"])
             if not any(globmatch(g, path) for g in away) and not nested(path, data.get("manifests", []))]
 
@@ -219,9 +252,12 @@ def main():
     # The project's own settings for coverage and pytest-cov are not read.
     env = {k: v for k, v in os.environ.items() if not k.startswith(("COVERAGE_", "COV_CORE_"))}
     env.pop("VIRTUAL_ENV", None)  # uv warns when it differs from the project's environment
+    # A test that walks a set of strings runs one branch or another by the hash seed: with a seed of the run's own,
+    # the same change would fail one time and pass the next.
+    env.setdefault("PYTHONHASHSEED", "0")
     with tempfile.TemporaryDirectory(prefix="rail-untested-") as tmp:
         rc, out, status = settings(tmp, files), os.path.join(tmp, "coverage.json"), os.path.join(tmp, "status.json")
-        command = [*base, "python", "-c", INSIDE, rc, out, status]
+        command = [*base, "python", "-c", INSIDE, rc, out, status, *files]
         ran = subprocess.run(command, capture_output=True, text=True, errors="replace", env=env)
         said = ended(status)
         if said.get("pytest") is False:
@@ -229,13 +265,21 @@ def main():
             if not extra:
                 print("pytest is neither in the project's environment nor on PATH.", file=sys.stderr)
                 return 2
-            ran = subprocess.run([*base[:3], "--with", extra, *base[3:], "python", "-c", INSIDE, rc, out, status],
-                                 capture_output=True, text=True, errors="replace", env=env)
+            ran = subprocess.run([*base[:3], "--with", extra, *command[3:]], capture_output=True, text=True,
+                                 errors="replace", env=env)
             said = ended(status)
         if ran.returncode or said.get("code") != 0:
             why = (f"the tests failed under coverage (pytest ended with {said['code']})" if said.get("code")
                    else f"coverage did not run (uv ended with {ran.returncode})")
             print(f"Nothing was measured: {why}.\n{ran.stdout[-3000:]}{ran.stderr[-3000:]}", file=sys.stderr)
+            return 2
+        if said.get("copies"):
+            path, origin = said["copies"][0]
+            print(f"Nothing was measured: the tests import the project from a copy in its environment, not from this"
+                  f" checkout ({path} is loaded from {origin}). A change is then tested by nothing, in this sensor"
+                  " or in verify. Install the project so that its environment points at the checkout: an editable"
+                  " install (`pip install -e .`, `uv pip install -e .`), which the project's `setup` command should"
+                  " make.", file=sys.stderr)
             return 2
         try:
             with open(out, encoding="utf-8") as f:

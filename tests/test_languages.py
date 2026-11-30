@@ -399,6 +399,17 @@ def shell(command, cwd):
     return done.returncode, done.stdout + done.stderr
 
 
+def registry_reachable(timeout=10):
+    """Whether npm's registry answers: a test that installs packages from it skips where it does not, and fails
+    there under `python3 tests/run.py --languages`."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen("https://registry.npmjs.org/typescript/latest", timeout=timeout) as answer:
+            return answer.status == 200
+    except OSError:
+        return False
+
+
 def fake_key():
     """Text shaped like a private key, made here so that no file of Rail's own holds one."""
     body = base64.b64encode(b"".join(hashlib.sha256(bytes([i])).digest() for i in range(24))).decode()
@@ -879,6 +890,79 @@ def edit(root, path, old, new):
         f.write(text.replace(old, new, 1) if old else text + new)
 
 
+YARN = "4.19.0"  # Yarn's release that a Yarn workspace here holds in .yarn/releases, as `yarn set version` leaves it
+TSCONFIG = {"compilerOptions": {"target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext",
+                                "lib": ["ES2023"], "types": [], "strict": True, "noEmit": True,
+                                "allowImportingTsExtensions": True, "verbatimModuleSyntax": True},
+            "include": ["src"]}
+
+
+def node_tree(root, manager):
+    """A shop whose package.json names its members in `workspaces`: a library, an app that uses it by a version
+    range, and a cli with a package of its own; installed once by `manager`, which writes the lockfile."""
+    def package(name, **more):
+        return json.dumps({"name": name, "version": "1.0.0", "private": True, "type": "module", **more}, indent=2) + "\n"
+    test = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+    web_config = json.loads(json.dumps(TSCONFIG))
+    web_config["compilerOptions"]["baseUrl"] = "."  # TypeScript 5.9 takes it; 6.0 refuses it as deprecated
+    files = {
+        ".gitignore": "node_modules/\n.claude/worktrees/\n.yarn/*\n!.yarn/releases\n.pnp.*\n",
+        "ARCHITECTURE.md": "# Architecture\n\nA shop's packages in one workspace.\n\n## Areas\n| Area | Paths | Holds |\n"
+                           "|---|---|---|\n| packages | packages/** | the money library, the cart page and the cli |\n",
+        "package.json": json.dumps({"name": "shop", "private": True, "workspaces": ["packages/*"],
+                                    "devDependencies": {"typescript": "5.9.3"}}, indent=2) + "\n",
+        "packages/lib/package.json": package("@shop/lib", exports="./src/money.ts",
+                                             scripts={"test": 'node --test "test/**/*.test.ts"'}),
+        "packages/lib/tsconfig.json": json.dumps(TSCONFIG, indent=2) + "\n",
+        "packages/lib/src/money.ts": "export function total(prices: number[]): number {\n"
+                                     "  return prices.reduce((sum, price) => sum + price, 0);\n}\n",
+        "packages/lib/test/money.test.ts": test + 'import { total } from "../src/money.ts";\n\n'
+                                           'test("a total", () => {\n  assert.equal(total([250, 100]), 350);\n});\n',
+        "packages/web/package.json": package("@shop/web", scripts={"test": 'node --test "test/**/*.test.ts"'},
+                                             dependencies={"@shop/lib": "^1.0.0"}),
+        "packages/web/tsconfig.json": json.dumps(web_config, indent=2) + "\n",
+        "packages/web/src/cart.ts": 'import { total } from "@shop/lib";\n\n'
+                                    "export function cartTotal(prices: number[]): string {\n"
+                                    "  return `${total(prices)} cents`;\n}\n",
+        "packages/web/test/cart.test.ts": test + 'import { cartTotal } from "../src/cart.ts";\n\n'
+                                          'test("a cart", () => {\n  assert.equal(cartTotal([1, 2]), "3 cents");\n});\n',
+        "packages/cli/package.json": package("@shop/cli", scripts={"test": 'node --test "test/**/*.test.ts"'},
+                                             dependencies={"is-even": "1.0.0"}),
+        "packages/cli/src/parity.ts": 'import isEven from "is-even";\n\n'
+                                      "export function parity(n: number): string {\n"
+                                      '  return isEven(n) ? "even" : "odd";\n}\n',
+        "packages/cli/test/parity.test.ts": test + 'import { parity } from "../src/parity.ts";\n\n'
+                                            'test("two is even", () => {\n  assert.equal(parity(2), "even");\n});\n',
+    }
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), "w") as f:
+            f.write(text)
+    if manager == "yarn":
+        dist = os.path.join(root, ".yarn", "dist")
+        os.makedirs(dist)
+        subprocess.run(["npm", "pack", "--silent", f"@yarnpkg/cli-dist@{YARN}"], cwd=dist, check=True,
+                       capture_output=True)
+        subprocess.run(["tar", "xzf", f"yarnpkg-cli-dist-{YARN}.tgz"], cwd=dist, check=True)
+        os.makedirs(os.path.join(root, ".yarn", "releases"))
+        shutil.copyfile(os.path.join(dist, "package", "bin", "yarn.js"),
+                        os.path.join(root, ".yarn", "releases", f"yarn-{YARN}.cjs"))
+        shutil.rmtree(dist)
+        with open(os.path.join(root, ".yarnrc.yml"), "w") as f:
+            f.write(f"yarnPath: .yarn/releases/yarn-{YARN}.cjs\n")
+    install = {"npm": ["npm", "install", "--ignore-scripts"], "bun": ["bun", "install", "--ignore-scripts"],
+               "yarn": ["yarn", "install"]}[manager]
+    done = subprocess.run(install, cwd=root, capture_output=True, text=True, env=dict(os.environ, YARN_ENABLE_TELEMETRY="0"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    for folder, names, _ in os.walk(root):
+        if "node_modules" in names:
+            shutil.rmtree(os.path.join(folder, "node_modules"))
+            names.remove("node_modules")
+    for leftover in (".pnp.cjs", ".pnp.loader.mjs", ".yarn/install-state.gz", ".yarn/cache"):
+        path = os.path.join(root, leftover)
+        shutil.rmtree(path) if os.path.isdir(path) else os.path.exists(path) and os.unlink(path)
+
+
 class Projects(RailTest):
     """Each language's project from rail init on, with the commands its profile gives it and no remote. Each step
     checks that the ticket ends where it should; the cases of each feature are in that feature's own tests.
@@ -1260,6 +1344,87 @@ class Projects(RailTest):
 
     def test_python(self):
         self.project("python")
+
+    def test_a_workspace_named_in_package_json_under_npm(self):
+        self.node_workspace("npm")
+
+    def test_a_workspace_named_in_package_json_under_bun(self):
+        self.node_workspace("bun")
+
+    def test_a_workspace_named_in_package_json_under_yarn(self):
+        self.node_workspace("yarn")
+
+    def node_workspace(self, manager):
+        """A workspace that the `workspaces` of its package.json names, installed by the real manager from npm's
+        registry. A ticket in the library sets up and checks the library and the app that uses it, each with the
+        member's own commands; a ticket in two members that use nothing of each other sets up both and checks both.
+        The app's tsconfig.json holds an option the TypeScript of the workspace's root accepts and the newer one on
+        this machine refuses, so its type check passes only with the root's devDependencies installed and found from
+        the member's folder; the cli's test imports a package only the cli depends on, so its tests pass only where
+        the app's install left the cli's dependencies in place."""
+        missing = [tool for tool in ("node", "tsc", "oxlint", "oxfmt", manager) if not have(tool)]
+        if not missing and not registry_reachable():
+            missing = ["npm's registry"]
+        if missing:
+            why = f"the {manager} workspace needs {', '.join(missing)} on this machine"
+            self.fail(why) if STRICT else self.skipTest(why)
+        made = os.path.join(self.tmp, f"{manager}-made")
+        node_tree(made, manager)
+        p = Fixture(os.path.join(self.tmp, f"{manager}-shop"), tree=made, init=False)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        done = p.rail("init")
+        self.assertIn(f"found packages/cli (typescript, {manager}, no tsconfig.json: type checking off), packages/lib (typescript, {manager}), packages/web"
+                      f" (typescript, {manager}). ", step(done, "projects")["detail"])
+        found = {f["name"]: f for f in initmod.found(p.root)}
+        self.assertEqual({name: (f["member"], f["uses"]) for name, f in found.items()}, {
+            "packages/cli": ("@shop/cli", []), "packages/lib": ("@shop/lib", []),
+            "packages/web": ("@shop/web", ["packages/lib"])})
+        p.write(".rail/config.toml", stand_ins(read(p.path(".rail/config.toml"))))
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "set up Rail")
+
+        nn = p.add(card("Refuse a negative price", ("packages/lib/**",),
+                        "cd packages/lib && node --test test/negative.test.ts",
+                        "A negative price lowers the total of a cart, and nothing refuses it."))["ticket"]
+        claimed = p.rail("next", "--ticket", nn)
+        self.assertEqual(ran(claimed, "setup"), ["packages/lib", "packages/web"], claimed["steps"])
+        work = p.worktree(nn)
+        edit(work, "packages/lib/test/negative.test.ts", "", 'import assert from "node:assert/strict";\n'
+             'import { test } from "node:test";\n\nimport { total } from "../src/money.ts";\n\n'
+             'test("a negative price is refused", () => {\n  assert.throws(() => total([250, -100]));\n});\n')
+        stopped = p.rail("advance", nn, expect=3)
+        self.assertEqual(failed(stopped), ["verify:packages/lib"], stopped["steps"])
+        edit(work, "packages/lib/src/money.ts", "  return prices.reduce",
+             '  if (prices.some((price) => price < 0)) {\n    throw new Error("a price is negative");\n  }\n'
+             "  return prices.reduce")
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", nn)
+        self.assertEqual(ran(shipped, "verify"), ["packages/lib", "packages/web"], shipped["steps"])
+        self.assertEqual(p.rail("advance", nn)["state"], "merged")
+        # Yarn's own folder, which holds its release, is inside no project where the root is no package, and
+        # nobody is asked about it: it is installed code, as node_modules is.
+        self.assertEqual(self.journal(p, nn, "question"), [])
+
+        # Two members that use nothing of each other: each one's setup leaves the other's dependencies installed.
+        node = "yarn node" if manager == "yarn" else "node"  # Yarn's packages are found through its loader
+        nn = p.add(card("Answer odd inputs", ("packages/cli/**", "packages/web/**"),
+                        f"cd packages/cli && {node} --test test/fraction.test.ts",
+                        "The cli calls a fraction odd, and the cart page shows an empty cart as 0 cents."))["ticket"]
+        claimed = p.rail("next", "--ticket", nn)
+        self.assertEqual(ran(claimed, "setup"), ["packages/cli", "packages/web"], claimed["steps"])
+        work = p.worktree(nn)
+        test = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+        edit(work, "packages/cli/src/parity.ts", "  return isEven", '  if (!Number.isInteger(n)) {\n    return "neither";\n  }\n  return isEven')
+        edit(work, "packages/cli/test/fraction.test.ts", "", test + 'import { parity } from "../src/parity.ts";\n\n'
+             'test("a fraction is neither", () => {\n  assert.equal(parity(1.5), "neither");\n});\n')
+        edit(work, "packages/web/src/cart.ts", "  return `", '  if (prices.length === 0) {\n    return "nothing";\n  }\n  return `')
+        edit(work, "packages/web/test/empty.test.ts", "", test + 'import { cartTotal } from "../src/cart.ts";\n\n'
+             'test("an empty cart", () => {\n  assert.equal(cartTotal([]), "nothing");\n});\n')
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", nn)
+        self.assertEqual(ran(shipped, "verify"), ["packages/cli", "packages/web"], shipped["steps"])
+        self.assertEqual(p.rail("advance", nn)["state"], "merged")
 
     def test_typescript(self):
         self.project("typescript")

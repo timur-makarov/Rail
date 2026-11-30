@@ -607,6 +607,92 @@ class Workspaces(RailTest):
         files["tools/report/package.json"] = '{"name": "notes-report"}'
         self.assertEqual(sorted(derived(files).by_name), ["tools/report"])
 
+    def test_the_workspaces_of_a_package_json_under_npm(self):
+        # npm links a member by its name whatever the range says, so any version of a member's package is a use.
+        found = derived({
+            "package.json": '{"name": "shop", "private": true, "workspaces": ["./apps/*/", "packages/*", "!packages/old"],'
+                            ' "devDependencies": {"typescript": "5.9.3"}}',
+            "package-lock.json": "{}", "tsconfig.json": "{}",
+            "apps/web/package.json": '{"name": "@shop/web", "dependencies": {"@shop/ui": "^1.0.0", "react": "^19.0.0"}}',
+            "apps/web/tsconfig.json": "{}", "apps/web/src/main.ts": "",
+            "apps/admin/package.json": '{"name": "@shop/admin", "devDependencies": {"@shop/ui": "*"},'
+                                       ' "peerDependencies": {"@shop/web": "1.0.0"}}',
+            "packages/ui/package.json": '{"name": "@shop/ui"}', "packages/ui/tsconfig.json": "{}",
+            "packages/old/package.json": '{"name": "@shop/old", "dependencies": {"@shop/ui": "^1.0.0"}}'})
+        self.assertEqual(shown(found, "folder", "member", "uses", "workspace", "manager"), {
+            "apps/admin": ("apps/admin", "@shop/admin", ["apps/web", "packages/ui"], "", "npm"),
+            "apps/web": ("apps/web", "@shop/web", ["packages/ui"], "", "npm"),
+            "packages/old": ("packages/old", None, [], None, "pnpm"),  # left out by `!`: a project of its own
+            "packages/ui": ("packages/ui", "@shop/ui", [], "", "npm")})
+        web = found.by_name["apps/web"]
+        # npm in a member's folder installs that member alone, so a member installs the whole workspace from its root.
+        self.assertEqual(web["setup"], 'npm ci --ignore-scripts --prefix "$(npm prefix)"')
+        self.assertEqual(web["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
+                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' && npx --no-install oxlint"
+                         " --deny-warnings && npx --no-install tsc --noEmit && npm test && { git diff --quiet"
+                         " \"$RAIL_BASE\"...HEAD -- ':(top)package-lock.json' || npm audit; }")
+        self.assertEqual([f["run"] for f in web["fix"]], [
+            'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}', "oxfmt --no-error-on-unmatched-pattern {files}"])
+        engine()
+        from rail import layout
+        self.assertEqual(layout.reach(found, found, ["packages/ui/src/button.ts"]), ["packages/ui", "apps/web", "apps/admin"])
+        self.assertEqual(layout.reach(found, found, ["package-lock.json"]), ["packages/ui", "apps/web", "apps/admin"])
+        self.assertEqual(layout.reach(found, found, ["package.json"]), ["packages/ui", "apps/web", "apps/admin"])
+        self.assertEqual(layout.reach(found, found, ["apps/admin/src/main.ts"]), ["apps/admin"])
+
+    def test_the_workspaces_of_a_package_json_under_yarn_and_bun(self):
+        files = {"package.json": '{"name": "notes", "workspaces": {"packages": ["tools/*"], "nohoist": ["**/x"]}}',
+                 "yarn.lock": "", "src/notes.ts": "",
+                 "tools/report/package.json": '{"name": "notes-report", "dependencies": {"notes": "workspace:^"}}',
+                 "tools/report/tsconfig.json": "{}",
+                 "tools/count/package.json": '{"name": "notes-count", "dependencies": {"notes-report": "^0.1.0"}}'}
+        found = derived(files)
+        # The root is a project, as in a pnpm workspace, when a member depends on its package.
+        self.assertEqual(shown(found, "folder", "member", "uses", "manager"), {
+            "root": ("", "notes", [], "yarn"), "tools/count": ("tools/count", "notes-count", ["tools/report"], "yarn"),
+            "tools/report": ("tools/report", "notes-report", ["root"], "yarn")})
+        report = found.by_name["tools/report"]
+        # Yarn installs the whole workspace from any folder; a member finds the root's tsc only with `run -T`.
+        self.assertEqual(report["setup"], "yarn install --immutable")
+        self.assertIn("yarn exec -- oxlint --deny-warnings && yarn run -T tsc --noEmit && yarn test", report["verify"])
+        self.assertEqual(found.by_name["root"]["setup"], "yarn install --immutable")  # at the root, -T names the root
+        engine()
+        from rail import layout
+        self.assertEqual(layout.reach(found, found, ["src/notes.ts"]), ["root", "tools/report", "tools/count"])
+        files["bun.lock"] = files.pop("yarn.lock")
+        found = derived(files)
+        self.assertEqual(shown(found, "manager", "setup"), {
+            name: ("bun", "bun install --frozen-lockfile --ignore-scripts") for name in ("root", "tools/count", "tools/report")})
+        self.assertIn("bunx oxlint --deny-warnings && bunx tsc --noEmit && bun run test",
+                      found.by_name["tools/report"]["verify"])
+        # With no member that depends on it, the root holds the tools and is no project.
+        files["tools/report/package.json"] = '{"name": "notes-report"}'
+        self.assertEqual(sorted(derived(files).by_name), ["tools/count", "tools/report"])
+
+    def test_a_pnpm_workspace_file_wins_over_the_workspaces_of_its_package_json(self):
+        # pnpm reads its own file only, and links a member only with `workspace:`.
+        found = derived({
+            "package.json": '{"name": "shop", "workspaces": ["libs/*"]}', "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+            "pnpm-lock.yaml": "", "apps/web/package.json": '{"name": "web", "dependencies": {"api": "^1.0.0"}}',
+            "apps/api/package.json": '{"name": "api"}', "libs/x/package.json": '{"name": "x"}'})
+        self.assertEqual(shown(found, "member", "uses"), {"apps/api": ("api", []), "apps/web": ("web", []),
+                                                          "libs/x": (None, [])})
+        # A `workspaces` field that is no list names no member.
+        found = derived({"package.json": '{"name": "shop", "workspaces": "apps/*"}', "apps/web/package.json": "{}"})
+        self.assertEqual(shown(found, "member"), {"root": (None,)})
+
+    def test_a_workspace_file_that_names_no_member_is_no_workspace_and_one_that_names_the_root_makes_it_a_member(self):
+        # A pnpm-workspace.yaml kept for its catalogs: the root's package is the project, as with no such file.
+        files = {"package.json": '{"name": "ni"}', "pnpm-workspace.yaml": "packages: []\ncatalogs:\n  dev:\n    vitest: ^4\n",
+                 "pnpm-lock.yaml": "", "src/ni.ts": "", "test/fixtures/app/package.json": '{"name": "app"}'}
+        self.assertEqual(shown(derived(files), "folder", "workspace"), {"root": ("", None)})
+        # "." names the root's package as a member, whatever the members depend on.
+        files.update({"pnpm-workspace.yaml": "packages:\n  - '.'\n  - adapters/*\n",
+                      "adapters/bun/package.json": '{"name": "@ni/bun", "peerDependencies": {"ni": ">=1"}}'})
+        found = derived(files)
+        self.assertEqual(shown(found, "member", "uses"), {"adapters/bun": ("@ni/bun", []), "root": ("ni", [])})
+        self.assertEqual(found.by_name["root"]["setup"], "pnpm install --frozen-lockfile --ignore-scripts")
+
     def test_a_go_work_file(self):
         found = derived({
             "go.work": "go 1.24\n\nuse (\n\t./api\n\t./lib/money\n)\n", "go.work.sum": "",
@@ -705,6 +791,30 @@ class Extras(ShopTest):
         self.assertEqual(rules["result"], "fail")
         self.assertIn("api/api.py adds '# type: ignore'", failed["action"]["brief"])
         self.assertNotIn("web/gen.py", failed["action"]["brief"])
+
+    def test_a_projects_sensors_are_due_for_its_own_files_and_not_for_those_of_a_project_below_it(self):
+        # A Python project at the root holds every path, and a Go module in a folder of it: a change to the Go
+        # module alone is not the root's, so the root's sensors, which need its environment, do not start.
+        tree = os.path.join(self.tmp, "nested")
+        for path, text in {"pyproject.toml": '[project]\nname = "notes"\nversion = "0.1.0"\n', "uv.lock": "version = 1\n",
+                           "src/notes.py": "TOTAL = 1\n", "README.md": "# Notes\n",
+                           "go/go.mod": "module example.com/notes\n\ngo 1.22\n",
+                           "go/main.go": "package main\n\nfunc main() {}\n"}.items():
+            os.makedirs(os.path.dirname(os.path.join(tree, path)), exist_ok=True)
+            with open(os.path.join(tree, path), "w") as f:
+                f.write(text)
+        p = self.fixture(tree=tree, config="sensors_off = []\n" + CONFIG)
+        engine()
+        from rail import project as projectmod, sensors
+        proj = projectmod.Project(p.root)
+
+        def due(*files):
+            found = sensors.due(proj, list(files))
+            return ({s["id"].split("-")[0] for s in found if s.get("project")}, {s["id"] for s in found if not s.get("project")})
+        self.assertEqual(due("go/main.go"), ({"go"}, {"duplication", "complexity"}))
+        self.assertEqual(due("src/notes.py"), ({"python"}, {"duplication", "complexity"}))
+        self.assertEqual(due("README.md")[0], {"python"})  # a file of the root's, in no project below
+        self.assertEqual(due("go/main.go", "src/notes.py")[0], {"go", "python"})
 
 
 if __name__ == "__main__":

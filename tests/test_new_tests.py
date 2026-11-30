@@ -100,6 +100,12 @@ class NewTests(RailTest):
                       f" file(s) the change touches: `{LOADS}` green,", section)
         self.assertIn(f"- A triage run was asked about that (Q1) and answered `kept`: Read the ticket. It named: {ASKS}",
                       section)
+        # What the ship found and asked between its steps and `shipped` hides no step from the merge's Evidence.
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        body = p.git("log", "-1", "--format=%B", "main")
+        evidence = body.split("## Evidence\n")[1].split("\n## ")[0]
+        for row in ("| verify | ran, pass |", f"| check: {LOADS} | ran, pass |"):
+            self.assertIn(row, evidence)
 
     def test_a_check_line_that_fails_on_the_old_code_ends_the_run_before_verify(self):
         p = self.project(check=CHECK_ADD)

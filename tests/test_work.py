@@ -570,6 +570,9 @@ class Mend(RailTest):
         worked = events(p, name="worked")
         self.assertEqual([(e["code"], e.get("checked"), e.get("mends"), e["resumed"]) for e in worked],
                          [("IMPLEMENT", "checks", None, False), ("IMPLEMENT", "pass", "checks", True)])
+        # Which check failed is on the event too: the step's name says only its family.
+        self.assertTrue(worked[0]["checked_detail"].endswith("assert calc.add(2, 3) == 5\": exit 1"), worked[0])
+        self.assertNotIn("checked_detail", worked[1])
         self.assertEqual(events(p, name="step"), [])  # nothing a ship counts: no attempt
         shipped = p.rail("advance", "1")
         self.assertNotEqual(shipped["state"], "implementing", shipped)

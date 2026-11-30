@@ -9,8 +9,9 @@ with what the steps below built.
 
 ## How to read this page
 
-- **Next, in this order** holds the steps the owner confirmed on 2026-11-26 and 2026-11-27. Nothing in them
-  waits for anything but an earlier step, unless a step says so.
+- **Next, in this order** holds the steps the owner confirmed on 2026-11-26 and 2026-11-27, and the three of
+  2026-11-30 after them. Steps 2 to 12 are built and hold only what was left of them; 13 to 15 are next.
+  Nothing in them waits for anything but an earlier step, unless a step says so.
 - **Waits for a condition** groups the rest by what has to be true first: tools on the machine, model tests,
   real tickets, a deploy target, more people, the owner taking up a feature set aside.
 - **Dropped** names what the owner decided not to build, so that it is not proposed again.
@@ -413,6 +414,105 @@ number. The run cost 448 calls to GitHub's REST API, 64 for each merged ticket.
 - `pnpm --filter NAME` exits 0 when it matches no package, for a member's name as for the root's. Rail reads
   the names from the members' own `package.json`, so a member's filter matches; nothing checks that it did.
 
+### 13. One ship gives every fact it can
+
+Size: M.
+
+**What it does.** The ship stops at its first failing step. A change with a lint error, a failing test and a
+missing check costs three ships and three attempts. The steps that do not depend on each other all run, and
+the brief holds every failure.
+
+**How.**
+
+- `verify`'s parts stop being joined with `&&`: each is run and reported under its own name. The sensors run
+  whether `verify` passed or not.
+- What does depend stays in order: nothing runs after a failed `setup`, and the triage and the review still
+  wait for a clean ship.
+- The triage step answers every open question of a patch before the change goes back, where it stops now at
+  the first answer that stops. Seen in a worker run on toolz (2026-11-29, `rail docs sensors`): a change with
+  five `SENSOR` comments had them refused one a ship, which took five rounds, a stuck diagnosis and 1.50
+  dollars where the six other runs that went back cost 0.25 to 0.70.
+- The retry budget counts ships, so one ship with three failures is one attempt where it was three. The
+  signatures that tell "the same failure again" apart (`rail docs retries`) are made to hold for a set of
+  failures.
+- Files that change: `engine/rail/steps.py`, `engine/rail/layout.py`, `engine/rail/retries.py`,
+  `engine/docs/loop.md`, `engine/docs/retries.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model: a change with three independent failures gets all three in one brief
+and one attempt; a failed `setup` still stops the ship; the same set of failures twice in a row is "the same
+failure again", and a set that lost one failure is not.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** That a worker mends several failures from one brief as well as one at a time: no
+model run.
+
+### 14. A real project, from an empty repository to merged tickets on GitHub
+
+Size: M, most of it runs and not code.
+
+**What it does.** Everything so far was tried on Rail's samples, on planted situations and on other people's
+past commits. No product has been built by Rail's loop from its first ticket. One small product is: a new
+repository on GitHub, `rail init`, and its tickets worked by `rail work` on GitHub's runners with a real
+worker, reviewer and triage run, until the product does what its first request says.
+
+**How.**
+
+- A product of two languages with a surface each, so that projects within a repository, a web surface and a
+  dependency or two are all met: a Python service with a TypeScript page in front of it, in
+  `timur-makarov/throw-away-repo` or a repository beside it. The request is written first and not changed to
+  fit what the run finds.
+- Twelve tickets or more, written with `rail-grill` and `rail-slice` as a person would, AUTO and PERSON among
+  them, at least two that change code an earlier ticket wrote, one refactor, one that adds a dependency.
+- Nothing is mended by hand in the product. A fault of Rail's that stops a ticket is fixed in Rail with a test,
+  and the ticket goes on.
+- What is written down for each ticket, from the journal and `rail stats`: ships, attempts, which step failed,
+  each sensor finding and what the worker did with it, each triage question and its answer, each write outside
+  the scope, the time a ship took, the dollars, and whether a person had to act and why.
+
+**Kept when.** It decides nothing by itself: it gives the numbers three decisions wait for. A write outside
+the scope refused when it is made (**A write outside the ticket's scope is refused when it is made**) is
+decided on how many such writes there were and what they cost. The cost of the tests running twice
+(**One run of the tests serves `verify` and the untested-line sensor**) is read off the ship times. Each fix
+line that a worker did not follow is reworded and tried again.
+
+**Waits for.** **One ship gives every fact it can**, so that the run measures the loop as it will be.
+
+**Open decision.** Whether there is a ceiling on what the run spends. The worker runs of 2026-11-30 cost 0.25
+to 1.50 dollars a ticket, so twelve tickets are 5 to 20 dollars.
+
+### 15. One run of the tests serves `verify` and the untested-line sensor
+
+Size: M.
+
+**What it does.** A ship runs the project's tests twice where the untested-line sensor is due: once as the
+`tests` part of `verify`, once under coverage. On Rail's samples the second run adds 0.5 to 9 seconds
+(`rail docs sensors`); on a project whose tests take minutes it doubles the ship. One run under coverage gives
+both: whether the tests pass, and which added lines they ran.
+
+**How.**
+
+- Where the sensor is due for a project, its command runs first and its record of the test run (the exit
+  code, the counted tests, the output) is what the `tests` part of `verify` reports. Where it is not due,
+  `verify` runs its part as now.
+- The run is still the profile's own test command with coverage laid over it, so a project that puts its own
+  `verify` in the config keeps two runs, and the page says so.
+- In Rust the instrumented build is not the build `verify`'s clippy part makes, so the two builds stay; only
+  the second run of the tests goes.
+- Files that change: `engine/rail/steps.py`, `engine/rail/sensors.py`, the four `engine/sensors/untested_*.py`,
+  `engine/docs/sensors.md`, `engine/docs/loop.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model, in each of the four languages: the tests are started once in a ship (a
+test that counts its own runs says so); a failing test fails `verify` with the output it had; the counted
+tests are the same numbers; a line no test ran is still a finding. And the ship of each sample takes less time
+than it does now, by about the time of one test run.
+
+**Waits for.** **A real project, from an empty repository to merged tickets on GitHub**, whose ship times say
+how much there is to win.
+
+**Assumed, not verified.** That coverage changes no test's result. One case is known: a Python test that
+walked a set passed or failed with the hash seed, which the sensor now fixes at 0 and `verify` does not.
+
 ## Waits for a condition
 
 Each group names what has to be true before its features are built or kept. Within a group the features stand
@@ -604,10 +704,21 @@ work found and left, each small and each its own change.
 | Rust | A package with a target that builds on nightly only (a bench with `#![feature(test)]`) cannot be checked: 51 of ripgrep's last 200 commits | Leave out the targets that do not build, and say which |
 | Python | `python-types` reads added lines only, so a caller that a changed signature breaks is seen by `verify`'s errors alone | `compare = "base"` for the sensor, once its run on a base with no environment is settled |
 | Python | No Poetry or pip project goes through a gate test | A gate test for each, on a machine with Poetry |
-| TypeScript | Not run: Yarn PnP, the workspaces of npm, Yarn and Bun, a `tsconfig.json` made only of `references` | A fixture for each |
+| TypeScript | Not run: Yarn PnP, a `tsconfig.json` made only of `references` | A fixture for each |
 | TypeScript | `verbatimModuleSyntax` reports every import in a package with no `"type": "module"` | Leave the option out where the package is CommonJS |
-| All | Semgrep reads the security rules outside `audit`, a choice made by folder. No rule that is left was read by a person, and the cut set was not run over past commits | Run the past commits again with the cut set, and read each rule that still fails often |
+| All | Semgrep reads the security rules outside an `audit` folder that do not call themselves audit rules. No rule that is left was read by a person, and the cut set was counted from the recorded findings of the past commits, not run over them | Run the past commits again with the cut set, and read each rule that still fails often |
+| Go | gosec's G204 reports every command given a variable, a function's parameter as much as a request's text: it is the one rule that catches `sh -c` with input, so it stays | A rule of Rail's own for a shell given input, and G204 off |
+| Rust | `verify`'s own `cargo clippy -- -D warnings` fails on three lints that `rust-lint`'s set allows (`type_complexity`, `too_many_arguments`, `doc_lazy_continuation`), and the profile forbids `#[allow(`, so a worker must mend them | Pass the set's allow list to `verify`'s clippy too, which would override a project's own `[lints]` for the three |
+| Python | The profile's rule against `@pytest.mark.skip` refuses `@pytest.mark.skipif(` too, since a rule matches part of a line | Rules that match a pattern, or a token's end |
+| All | The seed's rule `todo-names-its-ticket` matches `TODO:` inside a string (a test with the title `"#TODO:"` failed `rules`) | The same: a rule that reads comments and not strings |
 
+- A project's own tool that looks for its settings in the folders above reads a file outside the repository
+  when one is there. Seen on 2026-11-30: with no `[tool.basedpyright]` in the project, `verify`'s type check
+  read a broken `pyrightconfig.json` that another job had left in `/tmp`, two folders above the clone, and a
+  ticket went round "red base" for 28 minutes. `--project .` does not stop the search. Rail's own sensors hand
+  each tool Rail's settings and are not exposed; `verify`'s parts run the project's tools as the project set
+  them up. What could be built: `rail doctor` names a settings file of a known tool in a folder above the
+  repository's top.
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
 - Candidate rule sets, checked 2026-11-25 on their repositories and not built. Each would enter a profile only
@@ -652,39 +763,6 @@ model and is marked as not tested until a model run shows the worker then writes
 **Assumed, not verified.** That a denial with a reason makes a headless worker write elsewhere and go on: a
 proposal's author reported it for Claude Code 2.1.332; it was not run in Rail.
 
-#### One ship gives every fact it can
-
-Size: M.
-
-**What it does.** The ship stops at its first failing step. A change with a lint error, a failing test and a
-missing check costs three ships and three attempts. The steps that do not depend on each other all run, and
-the brief holds every failure.
-
-**How.**
-
-- `verify`'s parts stop being joined with `&&`: each is run and reported under its own name. The sensors run
-  whether `verify` passed or not.
-- What does depend stays in order: nothing runs after a failed `setup`, and the triage and the review still
-  wait for a clean ship.
-- The triage step answers every open question of a patch before the change goes back, where it stops now at
-  the first answer that stops. Seen in a worker run on toolz (2026-11-29, `rail docs sensors`): a change with
-  five `SENSOR` comments had them refused one a ship, which took five rounds, a stuck diagnosis and 1.50
-  dollars where the six other runs that went back cost 0.25 to 0.70.
-- The retry budget counts ships, so one ship with three failures is one attempt where it was three. The
-  signatures that tell "the same failure again" apart (`rail docs retries`) are made to hold for a set of
-  failures.
-- Files that change: `engine/rail/steps.py`, `engine/rail/layout.py`, `engine/rail/retries.py`,
-  `engine/docs/loop.md`, `engine/docs/retries.md`, `CHANGELOG.md`.
-
-**Kept when.** Gate cases, no model: a change with three independent failures gets all three in one brief
-and one attempt; a failed `setup` still stops the ship; the same set of failures twice in a row is "the same
-failure again", and a set that lost one failure is not.
-
-**Waits for.** Nothing.
-
-**Assumed, not verified.** That a worker mends several failures from one brief as well as one at a time: no
-model run.
-
 #### The tests that ran are counted
 
 Size: S.
@@ -693,16 +771,16 @@ Size: S.
 (`rail docs languages`): no test at all fails the step, and fewer tests than the last merged change ran raise
 the triage question `fewer-tests` (`rail docs triage`). What is left:
 
-- The base's count is the one a merged ticket's ship recorded, which may come from another machine. A count
-  taken on the same machine, from a run of the base's tests, would end the answer `machine`.
+- Where the journal holds a count, the base's tests are counted on the same machine only when that count is
+  higher than the change's. A fall is missed when the last merged ticket was shipped where fewer tests run.
+  Counting the base's tests at every ship would see it, and costs a setup and a test run each time.
 - A runner whose summary is none of the shapes read is not counted. A result file (JUnit XML) would be read
   whatever the runner prints.
-- The question's wording was answered by no model run.
 
-**Kept when.** Gate cases, no model, for each: a count that differs between two machines raises nothing; a
-runner with a reporter of its own is counted from its result file.
+**Kept when.** Gate cases, no model, for each: a fall is seen whatever the journal holds; a runner with a
+reporter of its own is counted from its result file.
 
-**Waits for.** The owner restarting the model tests, for the wording.
+**Waits for.** Nothing.
 
 #### A new test is run against the old code
 
@@ -717,13 +795,15 @@ triage`). What is left:
   to name one file, for each profile.
 - Rust's unit tests are in the source files, which are put back with the rest, so only tests under `tests/`
   count there.
-- The question's wording was answered by no model run on a ticket of each kind: one that changes behaviour
-  and one that only moves code.
+- A test that names something the change adds does not build on the old code in Go or Rust, so its command
+  is red and nothing is asked, whatever the test asserts (14 of the 18 Go worker runs whose new tests were red
+  there). Reading a build failure as "could not run", and asking when the commands that did build are green,
+  would ask about every new function too: it needs its own measure on past commits first.
 
-**Kept when.** A model run answers `unproven` on tickets whose tests prove nothing and `kept` on tickets
-that keep behaviour, over a set of both.
+**Kept when.** For each point taken up, a gate case, and on the three histories of `rail docs triage` the
+share of changes that are then asked about.
 
-**Waits for.** The owner restarting the model tests.
+**Waits for.** Nothing.
 
 #### A test runs each added line
 
@@ -735,25 +815,27 @@ docs sensors`). A line that cannot have a test is answered with a `SENSOR(NN)` c
 judges, and not with a `not tested:` line of the ticket: one way to excuse a sensor's finding, not two. What
 is left:
 
-- The tests run twice, in `verify` and in the sensor. One run with coverage on that serves both would halve
-  the time; Go's `-race` and coverage together are slower than either.
-- Rust builds a second time in each ticket's worktree, since an instrumented build cannot share `verify`'s
-  target folder. A target folder that the worktrees of one repository share would take the build away from
-  every ticket but the first.
+- The tests run twice, in `verify` and in the sensor: step 15 under "Next, in this order". Go's `-race` and
+  coverage together are slower than either.
+- `verify`'s own Rust build is made from nothing in each ticket's worktree (381 s on fd). The instrumented
+  build is shared by a clone's worktrees, under a lock and with a clean of the workspace's own crates when
+  the checkout changes; the same could serve `verify`, at the price of one ticket's `verify` at a time for a
+  clone. A project that sets one `CARGO_TARGET_DIR` for all its checkouts has the fault the sensor guards
+  against in `verify` itself: cargo reuses another checkout's build when no file is newer than it. `rail
+  doctor` does not say so.
 - Rust's doc tests count for nothing, and a match arm on one line counts as run when its pattern was tried.
-- A Python project installed into its environment as a copy is measured in the copy, and every changed line
-  reads as not run. The sensor could find that out and say it could not run.
-- A vitest project with no coverage provider stops at its first ticket, with a message that names the
-  package to add. `rail doctor` could say so before any ticket, or `rail init` could add the package.
-- A workspace named in the `workspaces` field of `package.json` (npm, Yarn, Bun) is one project to the
-  engine, so its members' tests run from the root or not at all. Only `pnpm-workspace.yaml` is read. Seen on
-  zod, where the sensor could run on none of 27 commits.
-- No worker has met a finding of these sensors in a model run.
+- Under Yarn's Plug'n'Play (no `node_modules`): the coverage provider cannot be lent to vitest, and
+  `typescript-types` finds no compiler in the project and runs the machine's, which can stop at the
+  project's `tsconfig.json` and so check nothing. `yarn run -T tsc` where a `.pnp.cjs` is above would mend
+  the second.
+- Yarn 1 is taken for Yarn 2 and later, as both write `yarn.lock`: its setup never stops on a lockfile out
+  of date and its audit part always fails. The lockfile's first line tells them apart.
+- A project whose `test` script calls a package manager Rail has no lines for (zod's `nub`) cannot be set
+  up, so nothing of it runs.
 
-**Kept when.** A gate case for each point above that is taken up. A model run in which a worker meets an
-added line with no test and writes the test.
+**Kept when.** A gate case for each point above that is taken up.
 
-**Waits for.** Nothing but for the last, which waits for the owner restarting the model tests.
+**Waits for.** Nothing.
 
 #### A new dependency is looked up
 
@@ -777,6 +859,23 @@ version published yesterday fails.
 **Waits for.** Nothing.
 
 **Assumed, not verified.** The managers' cooldown settings were read, not run.
+
+#### A runner installs only the tools its change needs
+
+Size: S.
+
+**What it does.** `rail ci` installs the tools of every project of the repository before any check, whatever
+the change reaches: 21 tools and about 35 s of each job on GitHub's runner in a repository with a project of
+each of the four languages, for a ticket that touches one. The checks of a clean ticket took 10 to 36 s more.
+
+**How.** The tools needed are worked out from the projects the diff reaches (`steps.reached`), as setup and
+verify are, plus the tools of Rail's own sensors. Or the workflow keeps the tools folder between jobs
+(`actions/cache`, keyed by Rail's list of tools).
+
+**Kept when.** A runner job for a Python-only ticket in that repository installs no Go or Rust tool, and a
+ticket that reaches Go installs Go's.
+
+**Waits for.** Nothing.
 
 #### The tools Rail installs are checked against a hash
 
@@ -804,6 +903,26 @@ version; a file whose hash was changed by hand installs nothing.
 **Assumed, not verified.** That `uv tool install` takes a requirements file with hashes for the tool's own
 environment.
 
+#### A project whose tests cannot run as root
+
+Size: M.
+
+**What it does.** A cloud session and most containers run as root, and root may read and write any file. A
+test that expects a permission error then fails or panics, so `verify` fails on the base branch and no
+ticket of the project can ship there. Seen on past commits run on such a machine: cobra's tests failed on
+all 49 of the 100 commits that hold the test (`TestFailGenFishCompletionFile`), and sd's on 4; as another
+user, on a copy of the clone that user owns, cobra ran on all 100. Rail would run a project's `setup`,
+`verify`, checks and sensors as an unprivileged user when it finds itself root.
+
+**How.** Not designed. What it has to settle: who owns the worktree and the caches (the tool box, the
+package managers' stores, the shared Rust build), the home folder of that user, and what `rail doctor` says
+where no such user can be made.
+
+**Kept when.** A gate case run as root: a project with a test that expects a permission error passes
+`verify`, and its sensors measure it.
+
+**Waits for.** Nothing.
+
 #### A run on macOS
 
 Size: S.
@@ -814,7 +933,7 @@ tests/run.py --languages` on a Mac, with what it finds mended.
 
 **Kept when.** The run passes on macOS on ARM, or each failure has a line here.
 
-**Waits for.** A Mac.
+**Waits for.** The owner taking it up again: set aside on 2026-11-30.
 
 #### Mutation score on changed lines
 
@@ -2653,6 +2772,14 @@ Stated here once, as facts the features rest on.
   the base ran is a question, a change's tests are run against the old code, and an added line no test ran
   fails. A new dependency is looked up before `verify`, and an import of a package no manifest declares fails
   (2026-11-29).
+- What is tested is tested where it decides something: a check gets a case it must catch and a near case it
+  must let through, with the expected result written down before the run, and a test that turns out too easy
+  or wrong is corrected before its result is used. What needs no decision of the owner's is done and reported
+  afterwards (2026-11-30).
+- Next after the round of checks on tests and dependencies, in this order: **One ship gives every fact it
+  can**, a real project taken from an empty repository to merged tickets on GitHub, and one run of the tests
+  that serves `verify` and the untested-line sensor. The wording that no model run has tested, and **Mutation
+  score on changed lines**, wait for the owner's word. The run on macOS is set aside (2026-11-30).
 
 ## Dropped
 
