@@ -45,6 +45,15 @@ with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 def step(answer, name):
     return [s for s in answer["steps"] if s["step"] == name][-1]
 
+
+def ran(answer):
+    """The `sensors` receipt: which sensors ran, each with the time it took, which is left out here."""
+    receipt = dict(step(answer, "sensors"))
+    took = receipt.pop("duration_ms")
+    assert took >= sum(x["ms"] for x in receipt["sensors"]) >= 0, receipt
+    return dict(receipt, sensors=[x["id"] for x in receipt["sensors"]])
+
+
 # Code for Rail's own sensors to find: a function long enough to count as a copy, and one with many branches.
 PRICING = '''def total(items, rate, limit):
     result = 0
@@ -162,7 +171,7 @@ class Sensors(RailTest):
         p.write("src/calc.py", FIXED, base=work)
         p.queue_reviews(CLEAN)
         shipped = p.rail("advance", "1")
-        self.assertEqual(step(shipped, "sensors"), {"step": "sensors", "status": "ran", "result": "pass"})
+        self.assertEqual(ran(shipped), {"step": "sensors", "status": "ran", "result": "pass", "sensors": ["words"]})
         self.assertEqual(shipped["steps"][[s["step"] for s in shipped["steps"]].index("checks") + 1]["step"], "sensors")
 
         p.add(ticket(title="More", check="grep -q more src/calc.py"))
@@ -170,8 +179,8 @@ class Sensors(RailTest):
         p.rail("next")
         p.write("src/calc.py", FIXED + "\n\ndef more():\n    return 1  # FIXME later\n", base=p.worktree("2"))
         failed = p.rail("advance", "2", expect=3)
-        self.assertEqual(step(failed, "sensors"), {"step": "sensors", "status": "ran", "result": "fail",
-                                                   "detail": "1 violations: words"})
+        self.assertEqual(ran(failed), {"step": "sensors", "status": "ran", "result": "fail", "sensors": ["words"],
+                                       "detail": "1 violations: words"})
         brief = failed["action"]["brief"]
         self.assertIn("src/calc.py:11: the word FIXME. Sensor words: Say it another way.", brief)  # no colour codes
         self.assertNotIn("src/calc.py:6", brief)
@@ -267,8 +276,8 @@ class Sensors(RailTest):
         p = self.claimed(self.project(sensor=crashing))
         p.write("src/calc.py", FIXED + "\n\nOTHER = 'FIXME'\n", base=p.worktree("1"))
         failed = p.rail("advance", "1", expect=3)
-        self.assertEqual(step(failed, "sensors"), {"step": "sensors", "status": "could_not_run", "result": "fail",
-                                                   "detail": "words: exit 4, which the sensor does not declare"})
+        self.assertEqual(ran(failed), {"step": "sensors", "status": "could_not_run", "result": "fail", "sensors": ["words"],
+                                       "detail": "words: exit 4, which the sensor does not declare"})
         brief = failed["action"]["brief"]
         self.assertIn("declares neither as clean (ok_exit) nor as violations (violations_exit)", brief)
         self.assertNotIn("install it here", brief)
@@ -276,6 +285,27 @@ class Sensors(RailTest):
         self.assertIn("could not run 'sensors': words: exit 4, which the sensor does not declare", later)
         self.assertIn("the tool crashed, or its command or config is wrong", later)
         self.assertNotIn("install it here", later)
+
+    def test_the_exit_code_of_violations_with_no_line_that_names_a_file_is_not_read_as_clean(self):
+        # Many tools exit 1 for a setting they do not know, as they do for findings.
+        silent = SENSOR.replace("command = 'python3 \"$RAIL_SENSORS/find.py\"'",
+                                "command = 'echo \"error: unknown option --strict\"; exit 1'")
+        p = self.claimed(self.project(sensor=silent))
+        p.write("src/calc.py", FIXED, base=p.worktree("1"))
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(ran(failed), {
+            "step": "sensors", "status": "could_not_run", "result": "fail", "sensors": ["words"],
+            "detail": "words: exit 1 and no line of the form path:line: message"})
+        brief = failed["action"]["brief"]
+        self.assertIn("error: unknown option --strict", brief)
+        self.assertIn("printed no line of the form path:line: message", brief)
+        # It is told once what happened: no tool is missing, and the exit code is one the sensor declares.
+        later = p.rail("next", "--ticket", "1")["action"]["brief"]
+        for told in (brief, later):
+            self.assertEqual(told.count("Nothing was checked:"), 1, told)
+            self.assertIn("printed no line of the form path:line: message", told)
+            self.assertNotIn("declares neither as clean", told)
+            self.assertNotIn("install it here", told)
 
     def test_a_sensor_whose_tool_is_missing_could_not_run_and_doctor_says_so_first(self):
         missing = SENSOR.replace("command = 'python3 \"$RAIL_SENSORS/find.py\"'", "command = 'no-such-linter --all src'")
@@ -304,7 +334,87 @@ class Sensors(RailTest):
                 ("command = 'python3 \"$RAIL_SENSORS/find.py\"'", "command = ' '", "config: sensors[0] needs a command"),
                 ('fix = "Say it another way."', 'ok_exit = ["0"]', "config: sensors[0].ok_exit must be a list of exit codes"),
                 ('paths = ["src/**"]', "paths = [1]", "config: sensors[0].paths must be a list of strings"),
+                ('fix = "Say it another way."', 'compare = "all"',
+                 'config: sensors[0].compare is "base" or "tool"; got "all"'),
                 ('fix = "Say it another way."', "exit = [1]", "config: unknown key 'sensors[0].exit'"))):
             self.assertIn(old, SENSOR)
             p = self.fixture(name=f"p{n}", config=CONFIG + SENSOR.replace(old, new))
             self.assertIn(said, p.rail("status", expect=None)["reason"]["message"])
+
+
+# A stand-in for a dead-code tool: it reports every function of src/ whose name is nowhere else in src/, and
+# writes down where it ran.
+DEAD = '''import os
+import re
+import sys
+
+with open(os.environ["DEAD_LOG"], "a") as f:
+    f.write(os.getcwd() + "\\n")
+texts = {}
+for root, _, names in os.walk("src"):
+    for name in sorted(n for n in names if n.endswith(".py")):
+        with open(os.path.join(root, name)) as f:
+            texts[os.path.join(root, name)] = f.read()
+everything = "\\n".join(texts.values())
+found = 0
+for path, text in sorted(texts.items()):
+    for n, line in enumerate(text.splitlines(), 1):
+        m = re.match(r"def (\\w+)\\(", line)
+        if m and len(re.findall(rf"\\b{m.group(1)}\\b", everything)) == 1:
+            print(f"{path}:{n}: nothing calls {m.group(1)}")
+            found += 1
+sys.exit(1 if found else 0)
+'''
+DEAD_SENSOR = '''
+[[sensors]]
+id = "dead"
+paths = ["src/**"]
+command = 'python3 "$RAIL_SENSORS/dead.py"'
+compare = "base"
+fix = "Remove it."
+'''
+CALLS = "def add(a, b):\n    return helper(a) - b\n\n\ndef helper(a):\n    return a\n\n\ndef old():\n    return 0\n"
+
+
+class Compare(RailTest):
+    """A sensor that compares: what a change causes counts on a line it does not add (rail docs sensors)."""
+
+    def test_code_a_change_leaves_with_no_caller_fails_and_what_the_base_has_never_does(self):
+        log = os.path.join(self.tmp, "dead.log")
+        p = self.fixture(config=CONFIG + DEAD_SENSOR, files={".rail/sensors/dead.py": DEAD, "src/calc.py": CALLS})
+        plain = p.rail
+        p.rail = lambda *args, **kw: plain(*args, **{**kw, "env_extra": {"DEAD_LOG": log, **(kw.get("env_extra") or {})}})
+        p.add(ticket())
+        p.rail("next")
+        work = p.worktree("1")
+        # The base has two functions nothing calls, `add` and `old`. The change takes the last call of `helper` away.
+        p.write("src/calc.py", CALLS.replace("return helper(a) - b", "return a + b"), base=work)
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(step(failed, "sensors")["detail"], "1 violations: dead")
+        brief = failed["action"]["brief"]
+        self.assertIn("src/calc.py:5: nothing calls helper. Sensor dead: Remove it.", brief)  # a line it did not add
+        self.assertNotIn("nothing calls add", brief)
+        self.assertNotIn("nothing calls old", brief)
+        self.assertIn("Each is on a line this change adds, or, for dead, is something this change causes on a line"
+                      " it may not touch: the base branch does not have it.", brief)
+        # `rail sensors` finds the same in work that is not committed.
+        self.assertIn("nothing calls helper", p.rail("sensors", "1", expect=3)["action"]["brief"])
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n\n\ndef old():\n    return 0\n", base=work)
+        p.queue_reviews(CLEAN)
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+        # The base was read once, in a checkout of its own: its findings are kept for the base's commit.
+        with open(log) as f:
+            ran = f.read().splitlines()
+        self.assertEqual(len([path for path in ran if os.path.realpath(path) != os.path.realpath(work)]), 1)
+        self.assertEqual(len(ran), 4)
+
+    def test_a_sensor_whose_tool_compares_counts_every_line_it_prints(self):
+        sensor = SENSOR.replace('fix = "Say it another way."', 'fix = "Say it another way."\ncompare = "tool"')
+        p = self.fixture(config=CONFIG + sensor, files={
+            ".rail/sensors/find.py": FIND, ".rail/sensors/words.txt": "FIXME\n", "src/calc.py": LEGACY})
+        p.add(ticket())
+        p.rail("next")
+        p.write("src/calc.py", FIXED, base=p.worktree("1"))  # the FIXME is on a line of the base
+        failed = p.rail("advance", "1", expect=3)
+        self.assertIn("src/calc.py:6: the word FIXME. Sensor words", failed["action"]["brief"])

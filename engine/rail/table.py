@@ -651,7 +651,9 @@ def _render_step_failed(x):
         from . import sensors
         # A sensor that ended with an exit it doesn't declare crashed or is set up wrongly: no tool is missing.
         crashed = e.get("step") == "sensors" and "could not run (" not in (e.get("detail") or "")
-        told = MISSING_HELP if not crashed else "" if sensors.HELP in output else sensors.HELP
+        unread = "no line of the form" in (e.get("detail") or "")
+        said = sensors.HELP in output or sensors.UNREAD in output
+        told = MISSING_HELP if not crashed else "" if said else sensors.UNREAD if unread else sensors.HELP
         return (f"The last ship of ticket {nn} could not run '{e.get('step')}': {e.get('detail', '')}{end}"
                 f"{told} Then run: rail advance {nn}".replace("\n\n Then", "\n\nThen")
                 + (f"\n{NOT_COUNTED}" if e.get("counted") is False else "")
@@ -714,7 +716,9 @@ def _render_implement(x):
         lines += [f"Every Check: above already passed on the base branch before any work, so the contract can't tell done"
                   f" from not done. A new test in a file these checks already run does not change the contract. Add a Check:"
                   f" line that fails now and passes once the work is done, such as one that runs your new test by name: edit"
-                  f" the Done Contract in {x['ticket_file']}, then run rail amend {nn} \"why\".", ""]
+                  f" the Done Contract in {x['ticket_file']}, then run rail amend {nn} \"why\". When the ticket keeps"
+                  f" behaviour the same on purpose (a refactor), the checks that pass now are its contract: add no check"
+                  f" of the code's shape, such as one that a file exists.", ""]
     again = x.get("restarted")
     if again and again.get("type") == "stuck":
         # Not tested with a model run: the wording of this paragraph.

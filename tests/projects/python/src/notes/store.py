@@ -13,7 +13,7 @@ class Note(TypedDict):
 class Store:
     def __init__(self, path: str = ":memory:") -> None:
         # One connection, used from the server's handler thread as well as the thread that made it.
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db: sqlite3.Connection = sqlite3.connect(path, check_same_thread=False)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS notes"
             " (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL)"
@@ -23,13 +23,15 @@ class Store:
         if not title:
             raise ValueError("a note needs a title")
         with self.db:
-            row = self.db.execute("INSERT INTO notes (title, done) VALUES (?, 0)", (title,))
-        if row.lastrowid is None:
-            raise RuntimeError("the insert gave the note no id")
-        return {"id": row.lastrowid, "title": title, "done": False}
+            rows: list[tuple[int]] = self.db.execute(
+                "INSERT INTO notes (title, done) VALUES (?, 0) RETURNING id", (title,)
+            ).fetchall()
+        return {"id": rows[0][0], "title": title, "done": False}
 
     def all(self) -> list[Note]:
-        rows = self.db.execute("SELECT id, title, done FROM notes ORDER BY id").fetchall()
+        rows: list[tuple[int, str, int]] = self.db.execute(
+            "SELECT id, title, done FROM notes ORDER BY id"
+        ).fetchall()
         return [{"id": i, "title": title, "done": bool(done)} for i, title, done in rows]
 
     def finish(self, note_id: int) -> bool:

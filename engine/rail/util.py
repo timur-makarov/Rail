@@ -118,6 +118,12 @@ def globs_overlap(a, b):
 AFTER_SHELL = []  # called after every shell command: what the engine remembers about git and GitHub may be old
 
 
+def shell_ended():
+    """A shell command ended: it may have changed the repository, and time has passed on GitHub."""
+    for forget in AFTER_SHELL:
+        forget()
+
+
 # The exit codes a shell gives a command it could not start: 127 when it isn't found, 126 when it is found but
 # can't be run (not executable, a directory). A check that ends this way checked nothing.
 COULD_NOT_RUN = {126: "found but could not be run", 127: "command not found"}
@@ -185,6 +191,8 @@ def run_shell(command, cwd, env_extra=None, timeout=None, stdin=None):
     """Run a command through the shell (see `shell`), with `stdin` as its input. Returns (exit code or None on
     timeout, output, ms)."""
     env = with_tools(dict(os.environ))
+    # Where Rail's own scripts live: a profile's command names them by it (rail docs languages).
+    env["RAIL_ENGINE"] = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env.update(env_extra or {})
     start = time.monotonic()
     proc = subprocess.Popen(
@@ -201,8 +209,7 @@ def run_shell(command, cwd, env_extra=None, timeout=None, stdin=None):
         code = None
     if code != 0 and errors:  # with stdin, stderr is kept apart so stdout stays clean JSON
         output = (output or "") + errors
-    for forget in AFTER_SHELL:
-        forget()  # the command may have changed the repository, and time has passed on GitHub
+    shell_ended()
     return code, output or "", int((time.monotonic() - start) * 1000)
 
 

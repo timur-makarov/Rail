@@ -184,7 +184,10 @@ setup = ".claude/skills/rail-verify/SKILL.md"
 
 [[rules]]                                 # reader: ship and CI; structure rules on added lines (rail docs rules)
 id = "no-new-suppressions"
-forbid = ["eslint-disable", "@ts-ignore", "# noqa", ".skip("]
+# A test skipped: Jest's, Vitest's, Mocha's and node:test's forms, and pytest's and unittest's (`test.skip(` is in
+# `pytest.skip(` and `unittest.skip(`). Not `.skip(` alone, which an iterator or a query builder has too.
+forbid = ["eslint-disable", "@ts-ignore", "# noqa", "it.skip(", "test.skip(", "describe.skip(", "suite.skip(",
+          "concurrent.skip(", "mark.skip("]
 allow = []
 fix = "Fix the cause instead of silencing the check."
 

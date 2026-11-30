@@ -4,6 +4,7 @@ import json
 import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import cast, override
 
 from notes.store import Store
 
@@ -11,6 +12,19 @@ DONE = re.compile(r"^/notes/(\d+)/done$")
 # A fault to switch on from outside, for a check that drives the running service:
 # the list comes back empty.
 FAULT = "NOTES_FAULT"
+
+
+def title_of(body: bytes) -> str:
+    """The title a request's JSON body gives: "" when it gives none."""
+    match cast("object", json.loads(body or b"{}")):
+        case {"title": str(title)}:
+            return title
+        case {"title": object()}:
+            raise ValueError("a title is text")
+        case dict():
+            return ""
+        case _:
+            raise ValueError("the body is not a JSON object")
 
 
 def handler(store: Store) -> type[BaseHTTPRequestHandler]:
@@ -42,11 +56,11 @@ def handler(store: Store) -> type[BaseHTTPRequestHandler]:
         def create(self) -> None:
             length = int(self.headers.get("Content-Length") or 0)
             try:
-                title = json.loads(self.rfile.read(length) or b"{}").get("title", "")
-                self.answer(201, store.add(title))
-            except (ValueError, AttributeError) as error:
+                self.answer(201, store.add(title_of(self.rfile.read(length))))
+            except ValueError as error:
                 self.answer(400, {"error": str(error)})
 
+        @override
         def log_message(self, format: str, *args: object) -> None:
             pass  # the tests read the answers, not a log
 

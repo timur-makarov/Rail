@@ -6,9 +6,10 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
-from . import config as configmod, doclint, flakes, gitx, rules, tools
+from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
 from .project import PRODUCT_SPEC, event, events_path, ticket_path
 from .state import raised_tier
 from .util import cloud
@@ -49,6 +50,7 @@ class Run:
         self.failure = None  # (step, output)
         self.rebased = False
         self.size = None
+        self.fixed = []      # the files the fix step changed and committed
 
     def record(self, step, passed, patch_id=None, detail=None, duration_ms=None, output="", status="ran",
                counted=True, cost_usd=None, signed=None, **more):
@@ -73,6 +75,13 @@ class Run:
             self.events.append(event(self.t.id, "step", **fields, **more))
         if detail:
             receipt["detail"] = detail
+        # What a runner's log keeps of a step: `rail ci` writes no journal, so its receipts say what each step took,
+        # how many tests ran and which sensors.
+        if duration_ms is not None:
+            receipt["duration_ms"] = duration_ms
+        for key in ("tests", "sensors"):
+            if more.get(key):
+                receipt[key] = more[key]
         self.steps.append(receipt)
         if status in TRIED and not passed and not self.failure:
             self.failure = (step, output or detail or "")
@@ -84,6 +93,8 @@ class Run:
                 continue  # a project with no sensor has no such step
             if name == "product" and not self.project.config["surfaces"]:
                 continue  # nor has a project with no surface
+            if name == "dependencies" and not getattr(self, "new_dependencies", None):
+                continue  # nor has a change that adds no dependency
             self.steps.append({"step": name, "status": "not_run"})
 
     @property
@@ -119,8 +130,17 @@ def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None,
             run.events.append(event(nn, "flake", step=step, command=command, patch_id=patch_id,
                                     codes=["timeout" if code is None else code, 0]))
             shown += f"\n\n{flakes.TOLD}"
+    more = {}
+    if code == 0 and family(step) == "verify":
+        # "It passed" is true of a run that collected no test: the runner's own count is read (rail docs languages).
+        tests = counted.counts(output)
+        if tests:
+            more["tests"] = tests
+        if counted.none_ran(tests):
+            return run.record(step, False, patch_id, "no test ran", ms, output=f"{shown}\n\n{counted.none_ran(tests)}",
+                              signed="no test ran", **more)
     return run.record(step, code == 0, patch_id, detail, ms, output=shown,
-                      status="could_not_run" if missing else "ran")
+                      status="could_not_run" if missing else "ran", **more)
 
 
 # --- claim -----------------------------------------------------------------------
@@ -202,17 +222,88 @@ def install_tools(project, ref, run):
     languages). It is a receipt and no step of the ticket's: a tool that could not be installed shows as the check
     that could not run for the lack of it. Returns whether nothing is missing now."""
     from . import toolbox
+    began = time.monotonic()
     try:
         done, failed = toolbox.ensure(project, ref, project.config["commands"]["timeout_secs"])
     except Exception as e:  # a list that can't be read, a tree that can't be derived: the checks say what is missing
         done, failed = [], [("the tools", str(e))]
     if done:
         run.steps.append({"step": "tools", "status": "ran", "result": "pass",
-                          "detail": f"installed {toolbox.versioned(done)} into {toolbox.bin_dir()}"})
+                          "detail": f"installed {toolbox.versioned(done)} into {toolbox.bin_dir()}",
+                          "duration_ms": int((time.monotonic() - began) * 1000)})
     if failed:
         run.steps.append({"step": "tools", "status": "unavailable",
                           "detail": "; ".join(f"{name}: {tail(output, 3)}" for name, output in failed)})
     return not failed
+
+
+FIX_FILES = 200  # the files one run of a fix command is given: a command line has a longest length
+
+
+def fixed_said(files):
+    """What a brief says of the files the fix step changed."""
+    return (f"Rail's fix step ran the formatter and the safe fixes on the files you changed, and committed what they"
+            f" changed: {', '.join(files)}. Read a file again before you edit it.")
+
+
+def fix(project, t, run, message):
+    """Before the checks: each fix step of the projects that own the files a change touches (rail docs languages),
+    in the project's folder, on those of the files that still exist and match the step's `files`. A step with no
+    {files} in it runs as it is. What the steps changed in a file of the change is committed as a commit of its own;
+    what they changed anywhere else is put back, so a fix never widens a change. A step that fails changes nothing
+    here: the checks that follow say what is wrong. Returns the files committed. A project this checkout has not set
+    up is set up first, and a setup that fails is the run's failure."""
+    import fnmatch
+    import posixpath
+    import shlex
+    from . import sensors
+    ref, wt = t.ref, t.worktree
+    changed = [path for path in project.changed_files(ref) if os.path.isfile(os.path.join(wt, path))]
+    tree = project.layout(ref)
+    todo = []
+    for p in tree.projects:
+        mine = [path for path in changed if p["fix"] and p in tree.owners(path)]
+        steps_ = [(step, [path for path in mine
+                          if any(fnmatch.fnmatchcase(posixpath.basename(path), glob) for glob in step["files"])])
+                  for step in p["fix"]]
+        if any(files for _, files in steps_):
+            todo.append((p, [(step, files) for step, files in steps_ if files]))
+    if not todo:
+        return []
+    before = set(gitx.dirty(wt, exclude=[".rail/journal"]))
+    env = {"RAIL_TICKET": t.id, "RAIL_BASE": project.base_ref, "RAIL_ENGINE": sensors.ENGINE}
+    odd = []
+    for p, steps_ in todo:
+        if not setup_projects(project, t.id, wt, [p], run):
+            break
+        for step, files in steps_:
+            here = [posixpath.relpath(path, p["folder"] or ".") for path in files]
+            groups = [here[i:i + FIX_FILES] for i in range(0, len(here), FIX_FILES)] if "{files}" in step["run"] \
+                else [[]]
+            for group in groups:
+                command = step["run"].replace("{files}", " ".join(shlex.quote(path) for path in group))
+                code, output, _ = run_shell(command, folder_of(wt, p), env, configmod.timeout(project.config, "fix"))
+                if code != 0:
+                    said = "ran out of time" if code is None else f"exited {code}: {tail(output, 3)}"
+                    odd.append(f"{step['run'].split(' {files}')[0]} in {p['name']} {said}")
+    after = [path for path in gitx.dirty(wt, exclude=[".rail/journal"]) if path not in before]
+    stray = [path for path in after if path not in changed]
+    if stray:  # a formatter that takes a whole package, or a fix that reached a file the change did not touch
+        tracked = set(gitx.git(["ls-files", "--cached", "-z", "--", *gitx.literal(stray)], wt).stdout.split("\0"))
+        if tracked & set(stray):
+            gitx.git(["checkout", "--quiet", "HEAD", "--", *gitx.literal(sorted(tracked & set(stray)))], wt)
+        for path in set(stray) - tracked:
+            try:
+                os.remove(os.path.join(wt, path))
+            except OSError:
+                pass
+    kept = gitx.stage(wt, [path for path in after if path in changed])
+    if kept:
+        gitx.git(["commit", "--quiet", "-m", message, "--", *gitx.literal(kept)], wt)
+    if kept or odd:
+        run.steps.append({"step": "fix", "status": "ran", "result": "pass", "detail": "; ".join(
+            ([f"changed and committed {', '.join(kept)}"] if kept else []) + odd)})
+    return kept
 
 
 def setup(project, t, run, cwd=None):
@@ -287,6 +378,16 @@ def base_test_files(project, ref):
     return [old for kind, old, _ in test_changes(project, ref) if old and match_any(globs, old)] if globs else []
 
 
+@contextlib.contextmanager
+def swapped(env):
+    """The environment of commands that run in a worktree where some files were swapped for another commit's.
+    Python keeps a compiled file for as long as its source has the same size and the same second of change, so a
+    file swapped for one of the same size within a second would run as the other: `a - b` as `a + b`. These runs
+    keep their compiled files in a folder of their own, and leave none behind for the runs that follow."""
+    with tempfile.TemporaryDirectory(prefix="rail-swapped-") as held:
+        yield dict(env, PYTHONPYCACHEPREFIX=held)
+
+
 def base_tests(project, t, ticket, ref, patch_id):
     """Run verify and each Check: line once more with the base's version of the test files the change edits, and
     return the base_tests event: per command, green, red, could_not_run or timed_out, with the output's tail of a red
@@ -311,12 +412,13 @@ def base_tests(project, t, ticket, ref, patch_id):
     try:
         gitx.git(["checkout", "--quiet", base, "--", *files], wt)
         results = []
-        for step, command, timeout, where in commands:
-            code, output, _ = run_shell(command, where, env, timeout)
-            result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
-                "green" if code == 0 else "red"
-            results.append({"step": step, "command": command, "result": result,
-                            **({"output": tail(output, 40)} if result == "red" else {})})
+        with swapped(env) as apart:
+            for step, command, timeout, where in commands:
+                code, output, _ = run_shell(command, where, apart, timeout)
+                result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
+                    "green" if code == 0 else "red"
+                results.append({"step": step, "command": command, "result": result,
+                                **({"output": tail(output, 40)} if result == "red" else {})})
         return event(t.id, "base_tests", patch_id=patch_id, base=base[:12], files=files, commands=results)
     except Exception:
         return None  # a fact the engine couldn't gather: the ship goes on without it
@@ -324,6 +426,123 @@ def base_tests(project, t, ticket, ref, patch_id):
         # The worktree goes back to the change, as after base_checks: ignored files such as installed dependencies stay.
         gitx.git(["reset", "--quiet", "--hard", head], wt, check=False)
         gitx.git(["clean", "-fdq"], wt, check=False)
+
+
+def new_test_files(project, ref):
+    """What the new_tests fact works on: (the files matching [tests] paths that the change adds or edits, the status
+    rows of the other files it touches). A rename counts as a file taken away and a file added."""
+    globs = project.config["tests"]["paths"]
+    rows = gitx.out(["diff", "--name-status", "--no-renames", f"{project.base_ref}...{ref}", *PRODUCT_SPEC], project.root)
+    tests, others = [], []
+    for row in rows.splitlines():
+        status, path = row.split("\t")[0][:1], row.split("\t")[-1]
+        if globs and match_any(globs, path):
+            if status != "D":
+                tests.append(path)
+        elif os.path.basename(path) != "REVIEW.md":
+            others.append((status, path))
+    return tests, others
+
+
+def new_tests(project, t, ticket, ref, patch_id):
+    """Run each Check: line and verify once more with the change's tests and the base's version of every other file
+    the change touches, and return the new_tests event: per command, green, red, could_not_run or timed_out. A test
+    the change adds shows that the work was done only when it fails without the work: when every command passes on
+    the base's code, the triage step is asked (rail docs triage). The Check: lines run first and the run ends at the
+    first command that does not pass, since one is enough. It runs after a ship's steps have passed, once for a
+    patch, and fails no step by itself. None when the change adds or edits no file under [tests] paths, touches
+    nothing else, is a revert, already has its event, or something went wrong."""
+    if any(e.get("event") == "new_tests" and e.get("patch_id") == patch_id for e in t.events):
+        return None
+    if ticket.get("kind") == "revert":
+        return None  # its change is another ticket's change taken out again, tests included
+    tests, others = new_test_files(project, ref)
+    if not tests or not others:
+        return None
+    keep_alive(project, t)  # it may commit an event: before the head the worktree is put back to is read
+    wt, env = t.worktree, {"RAIL_TICKET": t.id, "RAIL_BASE": project.base_ref}
+    head, base = gitx.rev(ref, project.root), gitx.rev(project.base_ref, project.root)
+    verify = project.config["commands"]["verify"]
+    limit = configmod.timeout(project.config, "verify")
+    commands = [("checks", command, project.config["commands"]["timeout_secs"], wt) for command in ticket.checks()] \
+        + [(f"verify:{p['name']}", p["verify"], limit, folder_of(wt, p))
+           for p in reached(project, ref, project.changed_files(ref)) if p["verify"]] \
+        + ([("verify", verify, limit, wt)] if verify else [])
+    if not commands:
+        return None
+    try:
+        had = [path for status, path in others if status != "A"]
+        for at in range(0, len(had), 200):
+            gitx.git(["checkout", "--quiet", base, "--", *had[at:at + 200]], wt)
+        for status, path in others:
+            if status == "A" and os.path.lexists(os.path.join(wt, path)):
+                os.remove(os.path.join(wt, path))
+        results = []
+        with swapped(env) as apart:
+            for step, command, timeout, where in commands:
+                if not os.path.isdir(where):
+                    continue  # a project the change adds: the base has no such folder
+                code, output, _ = run_shell(command, where, apart, timeout)
+                result = "timed_out" if code is None else "could_not_run" if could_not_run(code) else \
+                    "green" if code == 0 else "red"
+                results.append({"step": step, "command": command, "result": result,
+                                **({"output": tail(output, 15)} if result == "red" else {})})
+                if result != "green":
+                    break
+        return event(t.id, "new_tests", patch_id=patch_id, base=base[:12], tests=tests,
+                     put_back=[path for _, path in others], commands=results)
+    except Exception:
+        return None  # a fact the engine couldn't gather: the ship goes on without it
+    finally:
+        gitx.git(["reset", "--quiet", "--hard", head], wt, check=False)
+        gitx.git(["clean", "-fdq"], wt, check=False)
+
+
+def base_counts(project, t, ref, patch_id, run):
+    """Count the base branch's tests on this machine, and return the base_counts event: for each verify step of this
+    ship that ran fewer tests than the base branch's journal last recorded for it, or that the journal holds no count
+    of (a project's first tickets), what the same command runs on the base branch's code here, in a scratch worktree
+    after the project's setup. The journal's count may come from another machine, which has a service or a tool this
+    one lacks; the count taken here is a fact about the change (rail docs triage). It runs once for a patch, and
+    only for such a step, since it costs a setup and a test run. None when there is no such step, the patch
+    already has its event, or something went wrong."""
+    if any(e.get("event") == "base_counts" and e.get("patch_id") == patch_id for e in t.events):
+        return None
+    fell = {}
+    for e in run.events:
+        if e.get("event") == "step" and e.get("result") == "pass" and isinstance(e.get("tests"), dict):
+            before = counted.on_base(project, e["step"])
+            if not before or e["tests"]["ran"] < before["ran"]:
+                fell[e["step"]] = before
+    if not fell:
+        return None
+    keep_alive(project, t)
+    base = gitx.rev(project.base_ref, project.root)
+    layout = project.layout(project.base_ref)
+    try:
+        here, set_up = {}, set()
+        with scratch(project, base) as path:
+            env = {"RAIL_TICKET": "", "RAIL_BASE": project.base_ref}
+            for step in fell:
+                setup, verify, folder = project.config["commands"]["setup"], project.config["commands"]["verify"], ""
+                if step != "verify":
+                    p = layout.by_name.get(step.split(":", 1)[1])
+                    if not p or not p["verify"]:
+                        continue  # a project the base does not have
+                    setup, verify, folder = p["setup"], p["verify"], p["folder"] or ""
+                where = os.path.join(path, folder) if folder else path
+                if setup and (setup, where) not in set_up:
+                    set_up.add((setup, where))
+                    run_shell(setup, where, env, configmod.timeout(project.config, "setup"))
+                code, output, _ = run_shell(verify, where, env, configmod.timeout(project.config, "verify"))
+                tests = counted.counts(output) if code == 0 else None
+                if tests:
+                    here[step] = tests
+        return event(t.id, "base_counts", patch_id=patch_id, base=base[:12], steps=here,
+                     journal={step: {"ran": b["ran"], "skipped": b["skipped"], "ticket": b["ticket"]}
+                              for step, b in fell.items() if b})
+    except Exception:
+        return None  # a fact the engine couldn't gather: the ship goes on without it
 
 
 @contextlib.contextmanager
@@ -341,8 +560,8 @@ def scratch(project, commit):
 
 # --- ship and CI -------------------------------------------------------------------
 
-CHECKS = ["ticket-lint", "assumptions", "scope", "rules", "migration", "size", "doc-lint", "verify", "checks",
-          "sensors", "product"]
+CHECKS = ["ticket-lint", "assumptions", "scope", "rules", "migration", "size", "doc-lint", "dependencies", "verify",
+          "checks", "sensors", "product"]
 
 
 def _stop(run, step):
@@ -357,6 +576,15 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
     over [size] cap is offered a split (a split_offered event, and no failure). Without `drive` the product is not
     started: the checks end after the sensors.
     """
+    # The dependencies the change adds to a manifest are looked up before verify, which may install them (rail docs
+    # kinds). A revert puts back what its ticket took out, which was there before. CI has looked them up already,
+    # before its setup.
+    from . import newdeps
+    looked_up = getattr(run, "looked_up", False)
+    if not looked_up:
+        run.new_dependencies = newdeps.added(project, ref) if project.config["dependencies"]["lookup"] \
+            and ticket.get("kind") != "revert" else []
+
     errors = lint(ticket, expect_id=nn)
     if accepted and not errors:
         # The contract and tier freeze at acceptance: only `rail amend` changes them.
@@ -424,6 +652,9 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
                           output="ARCHITECTURE.md:\n" + "\n".join(f"- {p}" for p in problems)):
             return _stop(run, "doc-lint")
 
+    if run.new_dependencies and not looked_up and not newdeps.step(project, run, patch_id, run.new_dependencies):
+        return _stop(run, "dependencies")
+
     if not verify(project, nn, ref, cwd, changed, run, patch_id, again):
         return _stop(run, "verify")
 
@@ -485,6 +716,8 @@ def base_fails_verify(project, step="verify"):
             run_shell(setup, where, env, configmod.timeout(project.config, "setup"))
         code, output, _ = run_shell(verify, where, env, configmod.timeout(project.config, "verify"))
         # verify that can't start on the base proves nothing about the base: the ticket's own failure stands
+        if code == 0 and counted.none_ran(counted.counts(output)):
+            return f"{tail(output)}\n\n{counted.none_ran(counted.counts(output))}"  # no test runs there either
         if code is None or code == 0 or could_not_run(code):  # None: it timed out, which proves nothing either
             return None
         return tail(output) or f"verify exits {code} on the base branch and prints nothing."
@@ -517,6 +750,10 @@ def ship(project, f, run):
 
     project.use_trees(ref)  # a manifest the change adds is a project in its own ship, with its profile's rules and paths
     install_tools(project, ref, run)  # and its tools are installed before its checks run
+    run.fixed = fix(project, t, run, f"{t.id}: formatter and safe fixes")
+    if run.failure:  # the setup of a project the fix reached
+        run.not_run(*CHECKS)
+        return run
     patch_id = project.patch_id(ref)
     text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
     tier = check(project, t.id, Ticket(text or ""), ref, wt, f.tier, run, patch_id, accepted=f.accepted,
@@ -569,9 +806,14 @@ def ship(project, f, run):
     # Every check passed: the facts of this patch that raise a question for the triage step. An answer that stopped
     # this same patch still stands, and fails the step again.
     from . import triage
-    held = base_tests(project, t, Ticket(text or ""), ref, patch_id)
-    if held:
-        run.events.append(held)
+    old = base_tests(project, t, Ticket(text or ""), ref, patch_id)
+    # Old tests that fail on the new code raise `old-test`, and `fewer-tests` is then not asked: no count is taken.
+    lost = any(c.get("result") == "red"
+               for c in (old or triage.base_tests_of(t.events, patch_id) or {}).get("commands") or [])
+    for held in (old, new_tests(project, t, Ticket(text or ""), ref, patch_id),
+                 None if lost else base_counts(project, t, ref, patch_id, run)):
+        if held:
+            run.events.append(held)
     if not triage.raise_at_ship(project, f, run, ref, patch_id):
         return run
     head = gitx.rev(ref, project.root)
@@ -582,46 +824,58 @@ def ship(project, f, run):
 def precheck(project, f):
     """The ship's checks on a ticket's committed work, for `rail work`, which runs them after its worker stops. It
     leaves out the rebase, the split offer, the second run that names a flake, the product and the triage, and it
-    writes no event, so it is no attempt: the ship's own run is the one that counts. Returns (the step that failed or
-    None, its output, why the failure is not the worker's to mend or None)."""
+    writes no event, so it is no attempt: the ship's own run is the one that counts. The fix step runs first, as in
+    a ship, and its commit may be pushed by a save before the ship: [skip ci]. Returns (the step that failed or None,
+    its output, why the failure is not the worker's to mend or None, the files the fix step changed, the failed
+    step's detail)."""
     t, ref = f.t, f.t.ref
     run = Run(project, t)
     project.use_trees(ref)
     install_tools(project, ref, run)
-    text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
-    check(project, t.id, Ticket(text or ""), ref, t.worktree, f.tier, run, project.patch_id(ref), accepted=f.accepted,
-          drive=False)
+    fixed = fix(project, t, run, f"{t.id}: formatter and safe fixes [skip ci]")
     if not run.failure:
-        return None, "", None
+        text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
+        check(project, t.id, Ticket(text or ""), ref, t.worktree, f.tier, run, project.patch_id(ref),
+              accepted=f.accepted, drive=False)
+    if not run.failure:
+        return None, "", None, fixed, ""
     step, output = run.failure
     failed = [s for s in run.steps if s.get("result") == "fail"][-1]
+    detail = failed.get("detail") or ""
     # What a ship does not count as an attempt is not the worker's to mend either.
     if failed["status"] == "could_not_run":
-        return step, output, "the machine could not start it"
+        return step, output, "the machine could not start it", fixed, detail
     if family(step) in ("verify", "checks", "sensors"):
         down = tools.down(project)
         if down:
-            return step, output, f"a tool the project declares is out of reach ({tools.down_said(down)})"
+            return step, output, f"a tool the project declares is out of reach ({tools.down_said(down)})", fixed, detail
     if family(step) == "verify" and base_fails_verify(project, step):
-        return step, output, "it fails on the base branch too"
-    return step, output, None
+        return step, output, "it fails on the base branch too", fixed, detail
+    return step, output, None, fixed, detail
 
 
 def ship_failed_brief(t, run):
     step, output = run.failure
     if any(s.get("status") == "could_not_run" for s in run.steps):
         from . import sensors
-        told = "" if sensors.HELP in output else f"\n\n{MISSING_HELP}"  # a sensor that crashed says so itself
+        said = sensors.HELP in output or sensors.UNREAD in output  # a sensor that crashed says so itself
+        told = "" if said else f"\n\n{MISSING_HELP}"
         return (f"Ship of ticket {t.id} could not run '{step}'.\n{output}{told} Then run: rail advance {t.id}\n"
                 f"{NOT_COUNTED}")
     if any(e.get("tools_down") for e in run.events):
         return f"Ship of ticket {t.id} failed at '{step}'.\n{output}\n\nThen run: rail advance {t.id}"
     tried = tried_help(step, ticket_path(t.id))
+    fixed = run.fixed
     return (f"Ship of ticket {t.id} failed at '{step}'.\n{output}\n\nFix it in the worktree, then run: rail advance {t.id}"
-            + (f"\n{tried}" if tried else ""))
+            + (f"\n{tried}" if tried else "") + (f"\n{fixed_said(fixed)}" if fixed else ""))
 
 
 # --- merge -------------------------------------------------------------------------
+
+
+# What a ship writes between its steps and its `shipped` event beside them: the facts it gathered once for the patch,
+# and the questions a triage run was asked and what it answered. They end no ship's list of steps.
+SHIP_FACTS = ("base_tests", "new_tests", "base_counts", "question", "answered")
 
 
 def describe(project, t, ticket, tier):
@@ -634,7 +888,7 @@ def describe(project, t, ticket, tier):
             run_events.append(e)
         elif run_events and e.get("event") in ("step", "tier_raised"):
             run_events.append(e)
-        elif run_events:
+        elif run_events and e.get("event") not in SHIP_FACTS:
             break
     rows = []
     for e in reversed(run_events):
@@ -662,10 +916,16 @@ def describe(project, t, ticket, tier):
             by = f" by {', '.join(models)}" if models else ""
             rows.append(f"| {role} | ran, {len(ledger.runs(role))} runs{by}, {said} |")
     lockfiles = [p for p in changed if os.path.basename(p) in rules.LOCKFILES]
+    looked = next((e.get("dependencies") or [] for e in reversed(run_events)
+                   if e.get("event") == "step" and e.get("step") == "dependencies" and e.get("result") == "pass"), [])
     migrations = "No migrations." if not ticket.get("reversibility") else (
         f"Migrations: {ticket.get('reversibility')}; rollback: {ticket.get('rollback')}.")
     risk = (f"{tier}. Touches {', '.join(ticket.scope)}. {migrations} "
             f"Changed lockfiles: {', '.join(lockfiles) or 'none'}.")
+    if looked:
+        from . import newdeps
+        risk += "\n\nNew dependencies, as the public record of the registries has them:\n" + "\n".join(
+            f"- {newdeps.said(x)}" for x in looked)
     risk += "".join(f"\n\nThe reviewer found what a revert doesn't undo: {said}" for said in ledger.asked_for_person())
     advisory = [ledger.describe(fid, with_answer=False) for fid in ledger.open_advisory()]
     external = ticket.get("external_id", "") or ""

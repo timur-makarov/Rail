@@ -1,0 +1,763 @@
+{
+ "more-itertools": {
+  "url": "https://github.com/more-itertools/more-itertools.git",
+  "head": "aa9977698a5e6ae15d3fdfac08a5fc5621c4e179",
+  "profile": "python",
+  "command": "python3 -m unittest discover -q",
+  "commits_read": 400,
+  "tests_and_other_files": 145,
+  "red": 121,
+  "green": 24,
+  "red_with_own_tests": 0,
+  "results": [
+   {
+    "commit": "737c261c2127",
+    "subject": "Merge pull request #1314 from more-itertools/version-11.2.0",
+    "tests": [
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     ".github/workflows/python-app.yml",
+     "docs/versions.rst",
+     "more_itertools/__init__.py",
+     "more_itertools/more.pyi",
+     "more_itertools/recipes.py",
+     "pyproject.toml",
+     "setup.cfg",
+     "tox.ini"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The merged commits revert the PR 1194 and PR 1182 changes so tail no longer rejects a negative n and iter_index drops its negative start handling, but the commit only deletes the tests of those checks and adds none for the restored behaviour, so the remaining tests pass on the parent too."
+   },
+   {
+    "commit": "30ada7dd5973",
+    "subject": "Merge pull request #1242 from areiche2/areiche2-sortable-note",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "A docstring note on output order plus a test of ordering the parent already produces."
+   },
+   {
+    "commit": "e4d2a4a2a972",
+    "subject": "Merge pull request #1126 from veeceey/fix/issue-813-replace-marker",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The fix keeps the internal _marker away from user predicates in replace and locate, but the changed tests only loosen the predicates to accept any number of arguments, which also accepts the marker padded windows the parent passes, and nothing asserts the marker is absent."
+   },
+   {
+    "commit": "8962760bc0a1",
+    "subject": "Merge pull request #1105 from nathanjmcdougall/typos",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "docs/conf.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Typo fixes in docs/conf.py and a test comment."
+   },
+   {
+    "commit": "8fa3b81c8dd9",
+    "subject": "Merge pull request #1076 from more-itertools/rhettinger-update_3_10",
+    "tests": [
+     "tests/test_more.py",
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     ".github/workflows/python-app.yml",
+     "README.rst",
+     "docs/api.rst",
+     "more_itertools/more.py",
+     "more_itertools/more.pyi",
+     "more_itertools/recipes.py",
+     "more_itertools/recipes.pyi",
+     "pyproject.toml",
+     "tox.ini"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The merged commits remove the public zip_equal, UnequalIterablesError and pairwise exports, but the tests of those functions were deleted and no test checks they are gone, while the parent still has them, so every remaining test passes there."
+   },
+   {
+    "commit": "771272192545",
+    "subject": "Merge pull request #1065 from rhettinger/improve_coverage",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/recipes.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Coverage work: pragma comments, an equivalent try/except/else reshuffle and a set_partitions test of behaviour the parent already has."
+   },
+   {
+    "commit": "569e0ad654a8",
+    "subject": "Merge pull request #998 from rhettinger/sample_simplification",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Simplification of the sampling formula to an equivalent expression, with a reproducibility test the parent already satisfies."
+   },
+   {
+    "commit": "50cde16acafb",
+    "subject": "Merge pull request #951 from rhettinger/one",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Rewrite of one() that keeps its results, with a test made less specific."
+   },
+   {
+    "commit": "1371ea1a0a81",
+    "subject": "Merge pull request #947 from more-itertools/flake8-to-ruff",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     ".gitignore",
+     "Makefile",
+     "more_itertools/more.pyi",
+     "pyproject.toml",
+     "requirements/development.txt",
+     "setup.cfg"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Lint tooling moves from flake8 and black to ruff, with formatting of a stub and lint fixes in tests."
+   },
+   {
+    "commit": "8927b5ccc52a",
+    "subject": "Merge pull request #873 from more-itertools/issue-871-sliding",
+    "tests": [
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     "more_itertools/recipes.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Performance fast path for sliding_window that keeps its results."
+   },
+   {
+    "commit": "0a23a6f85fc2",
+    "subject": "Merge pull request #877 from more-itertools/is-sorted-pdnt",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Docstring clarification and an equivalent rewrite of is_sorted, with a NaN case the parent already handles the same way."
+   },
+   {
+    "commit": "4bd0bd876273",
+    "subject": "Merge fix for issue 832 (distinct_permutations)",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Only the distinct_permutations docstring changes in the code, and the tests are reorganised around behaviour the parent already has."
+   },
+   {
+    "commit": "399df10fca8a",
+    "subject": "Merge pull request #793 from james-wasson/ichunked",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Speed up of ichunked that keeps its results, with tests rewritten to avoid the private cache."
+   },
+   {
+    "commit": "4a1ae072d5a8",
+    "subject": "Merge branch 'bjrtx-master'",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "docs/conf.py",
+     "docs/index.rst",
+     "docs/toctree.rst",
+     "more_itertools/more.pyi",
+     "more_itertools/recipes.py",
+     "more_itertools/recipes.pyi"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Docs table of contents and black formatting."
+   },
+   {
+    "commit": "b67ab031df51",
+    "subject": "Merge branch 'haukex-coverage100'",
+    "tests": [
+     "tests/test_more.py",
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     ".gitignore",
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Coverage work: tests of existing behaviour, a corrected test call and removal of dead code in nth_permutation."
+   },
+   {
+    "commit": "9429fbe0b598",
+    "subject": "Merge pull request #762 from DimitriPapadopoulos/codespell",
+    "tests": [
+     "tests/test_more.py",
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     "docs/versions.rst",
+     "more_itertools/more.py",
+     "more_itertools/recipes.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Spelling fixes in docs, comments and one error message."
+   },
+   {
+    "commit": "5d130e559cba",
+    "subject": "Merge pull request #755 from pochmann/patch-5",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Optimisation of first() that keeps its results, with the exception chaining test relaxed."
+   },
+   {
+    "commit": "d2d10433782f",
+    "subject": "Merge pull request #753 from hugovk/test-latest",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     ".github/workflows/python-app.yml",
+     "pyproject.toml",
+     "tox.ini"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "CI and packaging for Python 3.12 and removal of old version guards in tests."
+   },
+   {
+    "commit": "4b0fac94edd7",
+    "subject": "Merge pull request #731 from more-itertools/sync-cpython-20220711",
+    "tests": [
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     "more_itertools/recipes.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Sync of the convolve and sliding_window recipes with CPython, asked for as a code update rather than a behaviour change."
+   },
+   {
+    "commit": "ffcfe0b4e63c",
+    "subject": "Merge pull request #647 from more-itertools/version-9.0.0",
+    "tests": [
+     "tests/test_more.py",
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     ".github/workflows/python-app.yml",
+     "README.rst",
+     "docs/versions.rst",
+     "more_itertools/__init__.py",
+     "more_itertools/more.py",
+     "more_itertools/more.pyi",
+     "more_itertools/recipes.py",
+     "more_itertools/recipes.pyi",
+     "pyproject.toml",
+     "setup.cfg"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Release 9.0.0: version bump, CI and changelog, with removal of deprecated code that no merged message asks for as a change."
+   },
+   {
+    "commit": "9a1168a13e38",
+    "subject": "Merge pull request #645 from more-itertools/capitulate-on-windowed",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "windowed should now yield nothing for an empty iterable, but no test in the commit calls windowed on empty input, so the reworked tests pass on the parent."
+   },
+   {
+    "commit": "ceae2d530d10",
+    "subject": "Merge pull request #630 from nanouasyn/tail_optimization",
+    "tests": [
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     "more_itertools/recipes.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Memory optimisation of tail that keeps its results."
+   },
+   {
+    "commit": "5049304bdc8f",
+    "subject": "Merge pull request #595 from Masynchin/master",
+    "tests": [
+     "tests/test_more.py"
+    ],
+    "others": [
+     "more_itertools/more.py"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Replacing starmap with zip by map in difference, plus black formatting."
+   },
+   {
+    "commit": "fb0cc8468254",
+    "subject": "Merge pull request #550 from MarcinKonowalczyk/iter-except-docs",
+    "tests": [
+     "tests/test_recipes.py"
+    ],
+    "others": [
+     "docs/conf.py",
+     "more_itertools/recipes.py",
+     "more_itertools/recipes.pyi"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Docs and a test for catching several exceptions in iter_except, which the parent already supports."
+   }
+  ],
+  "answers": {
+   "kept": 20,
+   "unproven": 4
+  }
+ },
+ "pflag": {
+  "url": "https://github.com/spf13/pflag.git",
+  "head": "7b3c6eb4194a1d06e9e0eec9c24860a9c0045ad2",
+  "profile": "go",
+  "command": "go test ./...",
+  "commits_read": 240,
+  "tests_and_other_files": 113,
+  "red": 35,
+  "green": 6,
+  "red_with_own_tests": 72,
+  "results": [
+   {
+    "commit": "f3a68a10eace",
+    "subject": "Merge pull request #534 from gdpu11/fix/native-integer-ranges",
+    "tests": [
+     "native_int_range_test.go"
+    ],
+    "others": [
+     ".github/workflows/ci.yaml",
+     "int.go",
+     "uint.go"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The fix only changes results on 32 bit platforms, where int and uint are 32 bits; on this 64 bit machine ParseInt and ParseUint with bit size 0 equal bit size 64, and CI runs the new test only with GOARCH=386."
+   },
+   {
+    "commit": "43b8d8254acc",
+    "subject": "Merge pull request #523 from yuefdev/docs/non-interspersed-arguments",
+    "tests": [
+     "example_test.go"
+    ],
+    "others": [
+     "README.md"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "README section and an example of non interspersed parsing the parent already supports."
+   },
+   {
+    "commit": "3d32e71abc0b",
+    "subject": "Merge pull request #450 from thaJeztah/fix_linting",
+    "tests": [
+     "bool_func_test.go",
+     "bool_slice_test.go",
+     "bool_test.go",
+     "errors_test.go",
+     "flag_test.go",
+     "func_test.go",
+     "golangflag_test.go",
+     "ip_slice_test.go",
+     "ipnet_slice_test.go",
+     "text_test.go"
+    ],
+    "others": [
+     ".github/workflows/ci.yaml",
+     ".golangci.yaml",
+     "bool_slice.go",
+     "bytes.go",
+     "count.go",
+     "duration_slice.go",
+     "errors.go",
+     "flag.go",
+     "golangflag.go",
+     "ip_slice.go",
+     "ipnet_slice.go",
+     "string.go",
+     "string_array.go",
+     "text.go",
+     "time.go",
+     "uint64.go"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "CI action updates and lint fixes that keep behaviour."
+   },
+   {
+    "commit": "0491e5702ad2",
+    "subject": "Merge pull request #448 from thaJeztah/fix_go_version",
+    "tests": [
+     "bool_func_go1.21_test.go",
+     "bool_func_test.go",
+     "func_go1.21_test.go",
+     "func_test.go"
+    ],
+    "others": [
+     ".github/workflows/ci.yaml",
+     "flag.go"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Go version compatibility: errors.Is replaced and Go 1.21 tests moved behind a build tag."
+   },
+   {
+    "commit": "8a6c85f2ae48",
+    "subject": "Merge pull request #409 from ShawnJeffersonWang/master",
+    "tests": [
+     "flag_test.go"
+    ],
+    "others": [
+     "flag.go"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The new test only checks that Parse of an empty list returns nil, which the parent already does because parseArgs returns nil for no arguments; the only difference is that the parent resets Args, which no test checks."
+   },
+   {
+    "commit": "5ca813443bd2",
+    "subject": "Merge pull request #419 from spf13/ci",
+    "tests": [
+     "flag_test.go"
+    ],
+    "others": [
+     ".editorconfig",
+     ".github/.editorconfig",
+     ".github/dependabot.yaml",
+     ".github/workflows/ci.yaml",
+     ".golangci.yaml"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Adds GitHub Actions, editorconfig and a govet fix in a test."
+   }
+  ],
+  "answers": {
+   "kept": 4,
+   "unproven": 2
+  }
+ },
+ "ufo": {
+  "url": "https://github.com/unjs/ufo.git",
+  "head": "f06c800d0c59f2a4a1b9ba65eb6cb61a84419be6",
+  "profile": "typescript",
+  "command": "{work}/node_modules/.bin/vitest run",
+  "commits_read": 300,
+  "tests_and_other_files": 71,
+  "red": 46,
+  "green": 13,
+  "red_with_own_tests": 12,
+  "results": [
+   {
+    "commit": "018167768365",
+    "subject": "chore: lint",
+    "tests": [
+     "test/query.test.ts",
+     "test/resolve.test.ts",
+     "test/url.test.ts"
+    ],
+    "others": [
+     "src/punycode.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Lint fixes: parentheses in punycode and removed eslint comments."
+   },
+   {
+    "commit": "51b056564d55",
+    "subject": "chore: lint with eslint v9",
+    "tests": [
+     "test/encoding.test.ts",
+     "test/parse.test.ts",
+     "test/url.test.ts",
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     ".eslintignore",
+     ".eslintrc",
+     "eslint.config.mjs"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Moves to the eslint v9 config and lint fixes in tests."
+   },
+   {
+    "commit": "666091db37a0",
+    "subject": "style: lint with prettier defaults",
+    "tests": [
+     "test/normalize.test.ts",
+     "test/parse.test.ts",
+     "test/resolve.test.ts",
+     "test/url.test.ts",
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     ".prettierrc",
+     "src/parse.ts",
+     "src/query.ts",
+     "src/url.ts",
+     "src/utils.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Prettier formatting with trailing commas."
+   },
+   {
+    "commit": "9713f2f1a512",
+    "subject": "fix(joinRelativeURL): avoid lookbehind regex for browser compatibility (#228)",
+    "tests": [
+     "test/join.test.ts"
+    ],
+    "others": [
+     "src/utils.ts"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The fix removes a lookbehind regex for browsers that lack it, but Node on this machine supports lookbehind, so the old code already joins the new protocol relative case correctly."
+   },
+   {
+    "commit": "d6ce0377da19",
+    "subject": "perf(withFragment): early return when no hash changes required",
+    "tests": [
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     "src/utils.ts"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The message says the early return removes the implicit hash removal, but the commit deletes the test that covered clearing an existing hash and adds no test of the new result, so the remaining cases give the same output on the parent."
+   },
+   {
+    "commit": "3b66d62b58ca",
+    "subject": "refactor(resolveUrl): decouple from $URL (#186)",
+    "tests": [
+     "test/resolve.test.ts"
+    ],
+    "others": [
+     "src/utils.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Refactor of resolveURL off $URL with the same results."
+   },
+   {
+    "commit": "3cd8c3fead23",
+    "subject": "fix: stringify protocol-relative URLs (#207)",
+    "tests": [
+     "test/parse.test.ts",
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     "src/parse.ts"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The new stringifyParsedURL case runs \"//test.com\" through parsePath, which keeps it as a pathname and prints it unchanged on the parent, so it never reaches the parseURL path the fix changes."
+   },
+   {
+    "commit": "716cf8d79b12",
+    "subject": "feat: generic types for `getQuery` and `parseQuery` (#131)",
+    "tests": [
+     "test/query.test.ts"
+    ],
+    "others": [
+     ".gitignore",
+     "package.json",
+     "src/query.ts",
+     "src/utils.ts",
+     "test/types.test-d.ts"
+    ],
+    "result": "green",
+    "answer": "unproven",
+    "why": "The feature is only in the TypeScript types, and its type test test/types.test-d.ts is not run by the vitest run command, while the added getQuery value cases already pass on the parent."
+   },
+   {
+    "commit": "bca49966ca8d",
+    "subject": "test: add more tests for full coverage (#127)",
+    "tests": [
+     "test/encoding.test.ts"
+    ],
+    "others": [
+     "src/encoding.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Adds tests for full coverage and fixes docstring spelling."
+   },
+   {
+    "commit": "09ea077780fc",
+    "subject": "chore: lint",
+    "tests": [
+     "test/query.test.ts"
+    ],
+    "others": [
+     "src/encoding.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Lint reformatting of encode and a test file."
+   },
+   {
+    "commit": "80cd389a4ce2",
+    "subject": "style: lint with prettier",
+    "tests": [
+     "test/base.test.ts",
+     "test/double-slash.test.ts",
+     "test/is-same.test.ts",
+     "test/join.test.ts",
+     "test/normalize.test.ts",
+     "test/punycode.test.ts",
+     "test/query.test.ts",
+     "test/resolve.test.ts",
+     "test/trailing-slash.test.ts",
+     "test/url.test.ts",
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     ".prettierrc",
+     "package.json",
+     "pnpm-lock.yaml",
+     "src/encoding.ts",
+     "src/parse.ts",
+     "src/punycode.ts",
+     "src/query.ts",
+     "src/url.ts",
+     "src/utils.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Prettier formatting of sources and tests."
+   },
+   {
+    "commit": "0ab8f055bbda",
+    "subject": "refactor: update repository",
+    "tests": [
+     "test/base.test.ts",
+     "test/double-slash.test.ts",
+     "test/is-same.test.ts",
+     "test/join.test.ts",
+     "test/normalize.test.ts",
+     "test/punycode.test.ts",
+     "test/query.test.ts",
+     "test/resolve.test.ts",
+     "test/trailing-slash.test.ts",
+     "test/url.test.ts",
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     ".eslintrc",
+     "LICENSE",
+     "package.json",
+     "pnpm-lock.yaml",
+     "renovate.json",
+     "src/encoding.ts",
+     "src/index.ts",
+     "src/parse.ts",
+     "src/query.ts",
+     "src/url.ts",
+     "src/utils.ts"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Repository update that reformats sources in a new style."
+   },
+   {
+    "commit": "f0241d4b1a76",
+    "subject": "chore: update repo and use vitest",
+    "tests": [
+     "test/base.test.ts",
+     "test/doubleSlash.test.ts",
+     "test/is-same.test.ts",
+     "test/join.test.ts",
+     "test/normalize.test.ts",
+     "test/punycode.test.ts",
+     "test/query.test.ts",
+     "test/resolve.test.ts",
+     "test/trailing-slash.test.ts",
+     "test/url.test.ts",
+     "test/utilities.test.ts"
+    ],
+    "others": [
+     ".github/workflows/ci.yml",
+     "jest.config.js",
+     "package.json",
+     "tsconfig.json",
+     "yarn.lock"
+    ],
+    "result": "green",
+    "answer": "kept",
+    "why": "Tooling: switch from jest to vitest and repository updates."
+   }
+  ],
+  "answers": {
+   "kept": 9,
+   "unproven": 4
+  }
+ }
+}

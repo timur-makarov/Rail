@@ -41,4 +41,9 @@ fn a_mistake_exits_2_and_says_what_is_wrong() {
     let usage = run(&path, &["remove"]);
     assert_eq!(usage.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&usage.stderr).starts_with("usage: "));
+    let nothing = Command::new(env!("CARGO_BIN_EXE_notes-cli"))
+        .output()
+        .expect("the command runs");
+    assert_eq!(nothing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&nothing.stderr).starts_with("usage: "));
 }

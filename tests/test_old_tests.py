@@ -135,6 +135,24 @@ class OldTests(RailTest):
         self.assertIn(f"- A triage run was asked about that (Q1) and answered `contract`: Read the ticket. It named: {ASKS}",
                       section)
 
+    def test_an_answer_stands_for_a_later_patch_with_the_same_edits_of_the_tests_and_not_for_other_edits(self):
+        p = self.project(body=f"{ASKS}\n")
+        self.change(p, tests__test_calc=WEAKER)
+        p.queue_reviews(said("contract", evidence=ASKS), clean())
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        # The worker mends the code and leaves the tests as they were: the same fact, and the answer stands.
+        wt = p.worktree("1")
+        p.write("src/calc.py", CALC.format(op="+", negated="a") + "\n# tidied\n", base=wt)
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        self.assertEqual(len(events(p, "question")), 1)
+        self.assertEqual(len(events(p, "base_tests")), 2)  # the old tests ran again on the new patch, and were red
+        # Another edit of the old tests is another fact, and is asked about.
+        p.write("tests/test_calc.py", WEAKER + "\n# and one more edit\n", base=wt)
+        p.queue_reviews(said("contract", evidence=ASKS), clean())
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        self.assertEqual([q["id"] for q in events(p, "question")], ["Q1", "Q2"])
+
     def test_moved_names_a_test_file_the_change_touches(self):
         p = self.project()
         moved = TEST.format(first="assert calc.negate(-2) == -2\n")

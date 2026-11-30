@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -45,5 +47,34 @@ func TestAMistakeSaysWhatIsWrong(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("notes %s: got %v, want %q", args, err, want)
 		}
+	}
+}
+
+// broken is an output that refuses every write.
+type broken struct{}
+
+func (broken) Write([]byte) (int, error) { return 0, errors.New("the output is closed") }
+
+// What fails before or around a request is said, never dropped.
+func TestAFailureOnTheWayIsSaid(t *testing.T) {
+	server := httptest.NewServer(api.Handler(&notes.Store{}))
+	if err := run([]string{"add", server.URL, "write the report"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"list", server.URL}, broken{}); err == nil {
+		t.Error("a list written to a closed output gave no error")
+	}
+	if err := call("POST", server.URL+"/notes", make(chan int), nil); err == nil {
+		t.Error("a body that is no JSON gave no error")
+	}
+	if err := call("GET", "http://127.0.0.1:1/\x7f", nil, nil); err == nil {
+		t.Error("an address that is no URL gave no error")
+	}
+	server.Close()
+	if err := run([]string{"list", server.URL}, io.Discard); err == nil {
+		t.Error("a server that is gone gave no error")
+	}
+	if err := run([]string{"serve", "no address"}, io.Discard); err == nil {
+		t.Error("serving on an address that is none gave no error")
 	}
 }

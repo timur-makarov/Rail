@@ -383,8 +383,8 @@ class AfterDropped(RailTest):
     """Ticket 2 comes after ticket 1, and ticket 1 is dropped: on AUTO the decision is the contract writer's, and a
     script that drives Rail with next, work and advance goes through it."""
 
-    def chain(self):
-        p = self.fixture(config=WORK)
+    def chain(self, p=None):
+        p = p or self.fixture(config=WORK)
         p.add(ticket(title="Add a status code", scope=("api/**",), check="grep -q 201 api/handlers.py"))
         p.add(ticket(front=('after = ["1"]',)))
         p.rail("drop", "1", "--reason", "not needed")
@@ -421,10 +421,24 @@ class AfterDropped(RailTest):
         done = p.rail("work", "2")
         self.assertEqual(done["reason"]["code"], "WORKED")
         self.assertEqual(p.work_log()[-1]["ran"][0]["code"], 0, p.work_log()[-1]["ran"][0]["output"])
-        self.assertEqual([e["code"] for e in events(p, ref="2-fix-add", name="worked", nn="2")], ["AFTER_DROPPED"])
+        # The ticket's journal went with its branch, and the drop mark keeps what the run cost.
+        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*"), "")
+        with open(p.path(".git", "rail", "ids", "2.dropped")) as f:
+            self.assertEqual(json.load(f)["dropped"]["cost_usd"], 0.25)
         after = p.rail("advance", "2")
         self.assertEqual(after["state"], "dropped")
         self.assertEqual(p.rail("next")["reason"]["code"], "NO_WORK")
+
+    def test_with_a_remote_the_runs_cost_goes_into_the_mark_on_the_counter_branch(self):
+        p = self.chain(self.remote_pair(config=WORK)[0])
+        p.queue_work({"run": [rail_in_worker("drop", "2", "--reason", shlex.quote("it only made sense with the status code"))]})
+        self.assertEqual(p.rail("work", "2")["reason"]["code"], "WORKED")
+        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*", "refs/remotes/origin/2-*"), "")
+        p.git("fetch", "--quiet", "origin", "+refs/heads/rail/ids:refs/remotes/origin/rail/ids")
+        log = p.git("log", "--format=%s%x1f%b%x1e", "origin/rail/ids").split("\x1e")
+        newest = next(body for subject, _, body in (e.strip().partition("\x1f") for e in log) if subject == "rail drop 2")
+        self.assertEqual(json.loads(newest)["dropped"]["cost_usd"], 0.25)
+        self.assertEqual(p.rail("stats")["stats"]["drops"]["cost_usd"], 0.25)
 
 
 def budget(**caps):
@@ -556,10 +570,31 @@ class Mend(RailTest):
         worked = events(p, name="worked")
         self.assertEqual([(e["code"], e.get("checked"), e.get("mends"), e["resumed"]) for e in worked],
                          [("IMPLEMENT", "checks", None, False), ("IMPLEMENT", "pass", "checks", True)])
+        # Which check failed is on the event too: the step's name says only its family.
+        self.assertTrue(worked[0]["checked_detail"].endswith("assert calc.add(2, 3) == 5\": exit 1"), worked[0])
+        self.assertNotIn("checked_detail", worked[1])
         self.assertEqual(events(p, name="step"), [])  # nothing a ship counts: no attempt
         shipped = p.rail("advance", "1")
         self.assertNotEqual(shipped["state"], "implementing", shipped)
         self.assertEqual(events(p, name="worked")[0]["model"], "claude-sonnet-5-5")
+
+    def test_the_fix_step_runs_before_the_checks_and_the_worker_is_told_which_files_it_changed(self):
+        fix = """for f in {files}; do sed "s/[[:space:]]*$//" "$f" > "$f.t" && mv "$f.t" "$f"; done"""
+        p = self.claimed(config=MEND + f"\n[[projects]]\nname = \"sums\"\npaths = [\"src/**\"]\nfix = '{fix}'\n")
+        spaced = WRONG.replace(":\n", ":   \n", 1)
+        self.assertNotEqual(spaced, WRONG)
+        p.queue_work({"write": {"src/calc.py": spaced}, "session": "s-1"}, {"write": {"src/calc.py": FIXED}})
+        done = p.rail("work", "1")
+        self.assertEqual(done["steps"][-1]["detail"], "after 1 more run of the worker, checks failed first")
+        _, second = p.work_log()
+        self.assertIn("'checks' failed.", second["brief"])
+        self.assertIn("\nRail's fix step ran the formatter and the safe fixes on the files you changed, and committed"
+                      " what they changed: src/calc.py. Read a file again before you edit it.", second["brief"])
+        # Its commit may be pushed by a save before the ship, so it starts no CI run.
+        subjects = p.git("log", "--format=%s", "main..1-fix-add").splitlines()
+        self.assertIn("1: formatter and safe fixes [skip ci]", subjects)
+        self.assertEqual(events(p, name="step"), [])
+        self.assertNotEqual(p.rail("advance", "1")["state"], "implementing")
 
     def test_the_rounds_end_at_mend_rounds_and_the_ship_is_what_counts_the_attempt(self):
         p = self.claimed(config=MEND + "mend_rounds = 1\n")

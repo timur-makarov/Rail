@@ -202,29 +202,53 @@ def _yaml_list(text, key):
     return items
 
 
-def _pnpm(tree, folders, files):
-    found = []
+def _package_globs(data):
+    """The member globs of a package.json's `workspaces` field (npm, Yarn, Bun): a list, or {"packages": [...]}."""
+    globs = data.get("workspaces")
+    if isinstance(globs, dict):
+        globs = globs.get("packages")
+    return [g for g in globs if isinstance(g, str)] if isinstance(globs, list) else None
+
+
+def _node(tree, folders, files):
+    """The workspaces of JavaScript's package managers: a pnpm-workspace.yaml's `packages`, and the `workspaces` of
+    a package.json with no pnpm-workspace.yaml beside it (pnpm reads only its own file). A member uses another whose
+    package it names among its dependencies: with `workspace:` in a pnpm workspace, which links nothing else, and
+    with any version in the others, where npm and Bun link a member by its name whatever the range says."""
+    roots = {}
     for path in files:
-        if posixpath.basename(path) != "pnpm-workspace.yaml":
-            continue
-        root = posixpath.dirname(path)
-        globs = _yaml_list(tree.text(path), "packages")
+        if posixpath.basename(path) == "pnpm-workspace.yaml":
+            roots[posixpath.dirname(path)] = (_yaml_list(tree.text(path), "packages"), True)
+    for folder in sorted(folders):
+        globs = _package_globs(tree.json(_join(folder, "package.json")))
+        if globs is not None and folder not in roots:
+            roots[folder] = (globs, False)
+    found = []
+    for root, (globs, strict) in sorted(roots.items()):
+        globs = [g.strip().rstrip("/") for g in globs if g.strip()]
+        globs = [("!" if g.startswith("!") else "") + re.sub(r"^(\./)+", "", g.lstrip("!")) for g in globs]
         members = {}
         for folder in _members(root, folders, [g for g in globs if not g.startswith("!")],
                                [g[1:] for g in globs if g.startswith("!")]):
             members[folder] = tree.json(_join(folder, "package.json")).get("name") or posixpath.basename(folder)
+        # A file that names no member, such as a pnpm-workspace.yaml kept for its catalogs or settings, makes no
+        # workspace: the root's package is the one project there.
+        if not members:
+            continue
+
         def wanted(folder):
             data, named = tree.json(_join(folder, "package.json")), set()
             for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
                 group = data.get(key)
                 named |= {name for name, spec in (group.items() if isinstance(group, dict) else [])
-                          if isinstance(spec, str) and spec.startswith("workspace:")}
+                          if isinstance(spec, str) and (spec.startswith("workspace:") or not strict)}
             return named
 
         # The root's package.json is the workspace's own file: it holds the tools, not a package of the product.
-        # It is one when a member depends on it: then the root is a member too.
+        # It is one when a member depends on it, or when the globs name the root itself ("."): then the root is a
+        # member too.
         own = tree.json(_join(root, "package.json")).get("name")
-        if own and any(own in wanted(folder) for folder in members):
+        if own and ("." in globs or any(own in wanted(folder) for folder in members)):
             members[root] = own
         names = {name: folder for folder, name in members.items()}
         uses = {folder: sorted({names[n] for n in wanted(folder) if n in names and names[n] != folder})
@@ -321,11 +345,11 @@ def _manager(profile, names, folder, space):
 
 
 def _commands(manager, member, type_check):
-    """(setup, the parts of verify) for a project: a part is {part, tool, run}. A member of a workspace runs the
-    commands that name it. A part named `types` is left out where type checking is off, and an `audit` runs only when
-    the change touches the lockfile."""
+    """(setup, the parts of verify, the fix steps) for a project: a part is {part, tool, run}, a fix step
+    {tool, files, run}. A member of a workspace runs the commands that name it. A part named `types` is left out
+    where type checking is off, and an `audit` runs only when the change touches the lockfile."""
     if not manager:
-        return "", []
+        return "", [], []
     named = member if member and re.fullmatch(r"[\w@./+-]+", member) else shlex.quote(member or "")
     setup = (manager.get("member_setup") if member else None) or manager["setup"]
     parts = []
@@ -336,18 +360,23 @@ def _commands(manager, member, type_check):
         if part["part"] == "audit":
             run = f'{{ git diff --quiet "$RAIL_BASE"...HEAD -- {shlex.quote(":(top)" + manager["lock"])} || {run}; }}'
         parts.append({"part": part["part"], "tool": part["tool"], "run": run})
-    return setup.replace("{name}", named), parts
+    fixes = [{"tool": step["tool"], "files": list(step.get("files") or ["*"]),
+              "run": ((step.get("member") if member else None) or step["run"]).replace("{name}", named)}
+             for step in manager.get("fix") or []]
+    return setup.replace("{name}", named), parts, fixes
 
 
 class Layout:
     """The projects of one tree: `projects`, sorted by name, each
 
-        {name, folder, paths, profile, manager, setup, verify, parts, uses, workspace, member, type_check, entry}
+        {name, folder, paths, profile, manager, setup, verify, parts, fix, uses, workspace, member, type_check, entry}
 
     `folder` is where the project's commands run ("" for the repository's root, None for a project that an entry of
     [[projects]] declares and no manifest marks, whose commands run at the root). `parts` are the parts of the
-    profile's verify, [] once an entry replaced it. `workspace` is its workspace's root folder, `member` its package
-    name there. `entry`: a [[projects]] entry changed or declared it."""
+    profile's verify, [] once an entry replaced it. `fix` are the profile's fix steps (rail docs languages), which go
+    with its verify: an entry that replaces `verify` drops them, and an entry's own `fix` is one step. `workspace`
+    is its workspace's root folder, `member` its package name there. `entry`: a [[projects]] entry changed or
+    declared it."""
 
     def __init__(self, tree, config):
         self.tree = tree
@@ -363,7 +392,7 @@ class Layout:
         tree.load([p for p in self.files if posixpath.basename(p) in (
             "pyproject.toml", "Cargo.toml", "package.json", "go.mod", "go.work", "pnpm-workspace.yaml")
             and not match_any(other, p)] + [p for p in self.files if COVERAGE.match(p)])
-        self.workspaces = (_uv(tree, marks.get("python") or set()) + _pnpm(tree, marks.get("typescript") or set(), self.files)
+        self.workspaces = (_uv(tree, marks.get("python") or set()) + _node(tree, marks.get("typescript") or set(), self.files)
                            + _cargo(tree, marks.get("rust") or set()) + _go_work(tree, marks.get("go") or set(), self.files))
         found = []
         for name, profile in languages().items():
@@ -386,10 +415,10 @@ class Layout:
                 # Where the manager's filter does not match the package at a workspace's root, that package runs
                 # the lines a project outside a workspace runs, in the root.
                 plain = bool(space and manager and folder == space["root"] and manager.get("root_plain"))
-                setup, parts = _commands(manager, None if plain else member, type_check)
+                setup, parts, fixes = _commands(manager, None if plain else member, type_check)
                 found.append({"name": folder or ROOT, "folder": folder, "paths": [_join(folder, "**")], "profile": name,
                               "manager": manager["name"] if manager else None, "setup": setup,
-                              "verify": " && ".join(part["run"] for part in parts), "parts": parts,
+                              "verify": " && ".join(part["run"] for part in parts), "parts": parts, "fix": fixes,
                               "uses": list(space["uses"].get(folder) or []) if space else [],
                               "workspace": space["root"] if space else None, "member": member,
                               "type_check": type_check, "entry": False})
@@ -406,7 +435,8 @@ class Layout:
             p = by_name.get(entry["name"])
             if p is None:
                 p = {"name": entry["name"], "folder": None, "paths": [], "profile": None, "manager": None, "setup": "",
-                     "verify": "", "parts": [], "uses": [], "workspace": None, "member": None, "type_check": None}
+                     "verify": "", "parts": [], "fix": [], "uses": [], "workspace": None, "member": None,
+                     "type_check": None}
                 found.append(p)
                 by_name[p["name"]] = p
             p["entry"] = True
@@ -415,7 +445,9 @@ class Layout:
             if "setup" in entry:
                 p["setup"] = entry["setup"]
             if "verify" in entry:
-                p["verify"], p["parts"] = entry["verify"], []
+                p["verify"], p["parts"], p["fix"] = entry["verify"], [], []
+            if "fix" in entry:
+                p["fix"] = [{"tool": "", "files": ["*"], "run": entry["fix"]}] if entry["fix"] else []
             if "uses" in entry:
                 p["uses"] = sorted(set(p["uses"]) | set(entry["uses"]))  # an entry adds to what the files show
         self.projects = sorted(found, key=lambda p: p["name"])
@@ -425,10 +457,7 @@ class Layout:
     def owners(self, path):
         """The projects a file is inside: those whose paths match it. Of the projects that hold their folder, such as
         a repository's root and a service below it, the file is inside the deepest one only."""
-        hit = [p for p in self.projects if match_any(p["paths"], path)]
-        whole = [p for p in hit if p["folder"] is not None and p["paths"] == [_join(p["folder"], "**")]]
-        deepest = max((len(p["folder"]) for p in whole), default=0)
-        return [p for p in hit if p not in whole or len(p["folder"]) == deepest]
+        return owners_among(self.projects, path)
 
     def workspace_of(self, path):
         """The workspace whose own file this is: a manifest, a lockfile or the workspace's file at its root. A change
@@ -553,17 +582,17 @@ def check(layout):
 
 def reach(branch, base, files):
     """The names of the projects a change of these files reaches, in the order their checks run: a project before
-    the projects that use it. A file reaches the projects it is inside, on the branch and on the base, and every
-    project that uses one of them, through `uses` to the end. A workspace's own file reaches the workspace's members.
+    the projects that use it. A file reaches the projects it is inside, on the branch and, where the base has the
+    file, on the base, and every project that uses one of them, through `uses` to the end. A file the change adds
+    was no project's on the base: a new project's file does not reach the project its folder was in. A workspace's own file reaches the workspace's members
+    and not the project whose folder holds the workspace's, such as a Python project at the root above rust/.
     A file inside no project reaches every project. The projects are the branch's: one the change removes has no
     checks left to run."""
     hit, everything = set(), False
     for path in files:
-        for layout in (branch, base):
-            hit.update(p["name"] for p in layout.owners(path))
+        for layout in (branch, base) if path in base.tree.names else (branch,):
             space = layout.workspace_of(path)
-            if space:
-                hit.update(layout.members(space))
+            hit.update(layout.members(space) if space else (p["name"] for p in layout.owners(path)))
         # Inside no project: judged on the branch where the file still is, and on the base where the change removed it.
         where = branch if path in branch.tree.names else base
         everything = everything or not (where.owners(path) or where.workspace_of(path))
@@ -600,6 +629,14 @@ def _scoped(paths, glob):
     """A profile's glob, for each of a project's paths that names a whole folder: web/** and **/*.test.* give
     web/**/*.test.*."""
     return [(path[:-2] + glob) for path in paths if path == "**" or path.endswith("/**")]
+
+
+def owners_among(projects, path):
+    """Layout.owners over any list of projects, such as those of several trees taken together."""
+    hit = [p for p in projects if match_any(p["paths"], path)]
+    whole = [p for p in hit if p["folder"] is not None and p["paths"] == [_join(p["folder"], "**")]]
+    deepest = max((len(p["folder"]) for p in whole), default=0)
+    return [p for p in hit if p not in whole or len(p["folder"]) == deepest]
 
 
 def extras(layouts):

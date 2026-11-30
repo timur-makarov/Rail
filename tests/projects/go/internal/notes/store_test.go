@@ -37,7 +37,7 @@ func TestFinishingMarksOneNote(t *testing.T) {
 func TestNotesAddedAtOnceEachGetTheirOwnID(t *testing.T) {
 	var store Store
 	var wait sync.WaitGroup
-	for i := 0; i < 50; i++ {
+	for range 50 {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()

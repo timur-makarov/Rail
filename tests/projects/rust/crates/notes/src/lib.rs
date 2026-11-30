@@ -79,10 +79,13 @@ impl Notes {
     }
 
     pub fn render(&self) -> String {
-        self.items
-            .iter()
-            .map(|note| format!("[{}] {}\n", if note.done { 'x' } else { ' ' }, note.title))
-            .collect()
+        let mut text = String::new();
+        for note in &self.items {
+            text.push_str(if note.done { "[x] " } else { "[ ] " });
+            text.push_str(&note.title);
+            text.push('\n');
+        }
+        text
     }
 
     /// The notes in the file; a file that isn't there yet holds none.

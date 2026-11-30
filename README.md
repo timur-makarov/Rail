@@ -45,8 +45,8 @@ PERSON ticket to the person who merges.
 **The engine decides what "done" means.** `rail advance` commits the change and runs the ship checks in
 order: a rebase onto the base branch, ticket lint, open assumptions, scope, structure rules, the migration
 fields of a migration ticket (`reversibility` and `rollback`), size, the architecture map (the `## Areas`
-table in `ARCHITECTURE.md`), the project's own `verify` command (tests, lint, scans), each `Check:` line, and any
-sensor the project has set up (a tool whose findings fail only on the lines the change adds). A failure sends the ticket back with the output. A failure counts as stuck only when it
+table in `ARCHITECTURE.md`), the project's own `verify` command (tests, lint, scans), each `Check:` line, and the
+sensors: tools whose findings fail only on what the change adds, Rail's own for each language and any the project has set up. Before the checks, a fix step runs the formatter and the linters' safe fixes on the files the change touches and commits the result. A failure sends the ticket back with the output. A failure counts as stuck only when it
 repeats: when a step fails the same way twice in a row, a second opinion (`rail consult`) advises once, and
 after one more failure the ticket is stuck. Five failures at one step are stuck whatever they were. A stuck
 ticket gets one diagnosis from a run that did not write the change: the contract is wrong (the contract writer
@@ -201,6 +201,52 @@ tools, the secret scan), pinned and with no root, into `~/.local/bin`, on your m
 installs no language toolchain: Python, Node, Rust and Go are yours to install, and `rail doctor` names what is
 missing. On your own machine nothing runs as root, and the guard asks before `sudo` and other commands that
 could hurt your machine.
+
+## The checks Rail brings, and what Semgrep's rules ask of you
+
+A project in Python, TypeScript, Rust or Go gets these with no line in its config (`rail docs sensors`,
+`rail docs languages`):
+
+| Language | Formatter and safe fixes, before the checks | Sensors, on what a change adds |
+|---|---|---|
+| Python | ruff's safe fixes, then the project's `ruff format` | ruff's wide rule set, basedpyright in its strictest mode, dead code (vulture), imports of a package the project does not declare (deptry), added lines no test ran (coverage.py), Semgrep's security rules |
+| TypeScript | oxlint's safe fixes, then oxfmt | oxlint with the rules that need types, tsc with `strict` and sixteen options more, unused exports, files and dependencies, imports of a package no `package.json` declares and import cycles (fallow), added lines no test ran, Semgrep's security rules |
+| Go | six linters' fixes, then gofumpt | golangci-lint with every linter but those of taste, dead code (deadcode), added lines no test ran (Go's own coverage), Semgrep's security rules |
+| Rust | clippy's machine-applicable fixes, then `cargo fmt` | clippy's wide set with rustc's unused code, added lines no test ran (rustc's own coverage), Semgrep's security rules |
+
+These settings are Rail's and stricter than most projects' own. They read only what a change adds, so old code
+fails nothing; a project that wants its whole tree to hold them adopts it by hand, with the commands `rail docs
+sensors` gives. A project that wants a sensor off names it in `sensors_off`, and one that wants other settings
+writes a `[[sensors]]` entry with the same id.
+
+The tests are checked too (`rail docs triage`, `rail docs kinds`): a `verify` that ran no test fails, a change
+whose tests pass on the old code or that runs fewer tests than the base raises a question a fresh model run
+answers, and each dependency a change adds is looked up in the public record of the registries before
+`verify` runs, and fails when it does not exist or is under a week old. Tools Rail does not bring, each with an entry to copy, are in
+[`proposals/tools-to-add.md`](proposals/tools-to-add.md).
+
+**Semgrep's rules are not Rail's, and not yours to pass on.** Semgrep the program is LGPL-2.1 and ships no
+rule. The rules Rail runs are the security rules of Semgrep's own set (`semgrep/semgrep-rules`, less its
+`audit` folders), under the Semgrep Rules License v1.0,
+which says: "You may use the rules only for your own internal business purposes. This license does not allow
+you to distribute the rules, or to make them available to others as a service." Read the licence itself at
+semgrep.dev/legal/rules-license before you rely on this summary. What follows from it:
+
+- Rail's repository holds no rule, and neither does yours. Each machine fetches the rules from Semgrep's
+  repository at one pinned commit, into the tools folder outside any repository, so the machine must reach
+  github.com once. Do not commit that folder or copy rules from it into your code.
+- Checking your own code with them, on your machines and in your CI, is the use the licence names. If your
+  product checks other people's code for them, or you hand the rules to anyone, that use is outside it:
+  switch the sensors off or bring rules of your own.
+- Semgrep runs with its usage data and its version check off, so a run sends nothing to Semgrep.
+
+To switch it off, put this first in `.rail/config.toml`:
+
+```toml
+sensors_off = ["*-semgrep"]
+```
+
+`RAIL_SEMGREP_RULES=/path/to/rules` reads a folder of your own rules in place of the fetched ones.
 
 ## Use it
 

@@ -3,7 +3,10 @@ import { Notes } from "./notes.ts";
 const DONE = /^\/api\/notes\/(\d+)\/done$/;
 
 function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 function escape(text: string): string {
@@ -11,18 +14,22 @@ function escape(text: string): string {
 }
 
 function page(notes: Notes): Response {
-  const rows = notes.all().map((note) => `<li${note.done ? ' class="done"' : ""}>${escape(note.title)}</li>`);
+  const rows = notes
+    .all()
+    .map((note) => `<li${note.done ? ' class="done"' : ""}>${escape(note.title)}</li>`);
   const html = `<!doctype html><title>Notes</title><h1>Notes</h1><ul>${rows.join("")}</ul>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
 async function create(notes: Notes, request: Request): Promise<Response> {
-  let title: unknown;
+  let body: unknown;
   try {
-    title = ((await request.json()) as { title?: unknown }).title;
+    body = await request.json();
   } catch {
     return json(400, { error: "the body is not JSON" });
   }
+  const title =
+    typeof body === "object" && body !== null && "title" in body ? body.title : undefined;
   if (typeof title !== "string" || title === "") {
     return json(400, { error: "a note needs a title" });
   }

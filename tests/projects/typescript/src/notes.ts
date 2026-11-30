@@ -1,4 +1,4 @@
-export type Note = { id: number; title: string; done: boolean };
+type Note = { id: number; title: string; done: boolean };
 
 export class Notes {
   private items: Note[] = [];

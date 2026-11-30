@@ -5,6 +5,8 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from http.client import HTTPResponse
+from typing import cast
 
 from notes.api import serve
 from notes.store import Store
@@ -14,10 +16,10 @@ def call(url: str, method: str = "GET", body: object = None) -> tuple[int, objec
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=5) as answer:
-            return answer.status, json.loads(answer.read())
+        with cast("HTTPResponse", urllib.request.urlopen(request, timeout=5)) as answer:
+            return answer.status, cast("object", json.loads(answer.read()))
     except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read())
+        return error.code, cast("object", json.loads(error.read()))
 
 
 class ApiTest(unittest.TestCase):
@@ -47,3 +49,14 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(call(url + "/notes/1/done", "POST"), (200, {"done": True}))
         self.assertEqual(call(url + "/notes/7/done", "POST"), (404, {"done": False}))
         self.assertEqual(call(url + "/nowhere"), (404, {"error": "not found"}))
+        self.assertEqual(call(url + "/nowhere", "POST"), (404, {"error": "not found"}))
+
+    def test_a_title_that_is_not_text_and_a_body_that_is_not_an_object_are_a_400(self) -> None:
+        url = self.served()
+        self.assertEqual(
+            call(url + "/notes", "POST", {"title": 7}), (400, {"error": "a title is text"})
+        )
+        self.assertEqual(
+            call(url + "/notes", "POST", ["a list"]),
+            (400, {"error": "the body is not a JSON object"}),
+        )

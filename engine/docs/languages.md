@@ -12,7 +12,7 @@ entry declares, with the commands that check it.
 ## How Rail finds the projects
 
 It reads the tracked files and looks for each profile's manifests. A manifest inside `node_modules`, `vendor`,
-`target`, `.venv` or `dist` is vendored, installed or built code and counts for nothing.
+`target`, `.venv`, `dist` or `.yarn` is vendored, installed or built code and counts for nothing.
 
 | Profile | Manifests |
 |---|---|
@@ -41,8 +41,8 @@ besides, applied to the project's paths:
 - its migration folders, as `migration_paths` holds them (the kind `data-loss`);
 - its generated files, left out of the size count as `[size] exclude` leaves files out;
 - its test files, as `[tests] paths` holds them;
-- its sensor, run in the project's folder at ship: `python-lint`, `typescript-lint`, `rust-lint` or `go-lint`
-  (`rail docs sensors`).
+- its sensors, run in the project's folder at ship: the language's stricter lint, and with it the type options,
+  the dead code and Semgrep's rules the language has (`rail docs sensors`).
 
 None of this is written into `.rail/config.toml`: it is added to what the config holds each time the config is
 read, so a Python rule holds in `api/**` when `api/` is the Python project and nowhere else.
@@ -50,8 +50,8 @@ read, so a Python rule holds in `api/**` when `api/` is the Python project and n
 | Profile | Suppression markers, in these files | Migration paths | Generated files |
 |---|---|---|---|
 | `python` | `# type: ignore`, `# pyright: ignore`, `@pytest.mark.skip`, `@pytest.mark.xfail` in `**/*.py` | `**/alembic/versions/**` | `**/*_pb2.py`, `**/*_pb2_grpc.py` |
-| `typescript` | `@ts-expect-error`, `@ts-nocheck`, `oxlint-disable`, `biome-ignore`, `.only(` in `**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}` | `**/drizzle/**` | none |
-| `rust` | `#[allow(`, `#![allow(`, `#[ignore` in `**/*.rs` | none | none |
+| `typescript` | `@ts-expect-error`, `@ts-nocheck`, `oxlint-disable`, `biome-ignore`, `fallow-ignore`, `@expected-unused`, `.only(` in `**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}` | `**/drizzle/**` | none |
+| `rust` | `#[allow(`, `#![allow(`, `#[expect(`, `#![expect(`, `#[ignore` in `**/*.rs` | none | none |
 | `go` | `//nolint`, `t.Skip(` in `**/*.go` | none | `**/*.pb.go` |
 
 The seed's own `no-new-suppressions` rule stays, on every file.
@@ -66,13 +66,25 @@ gets `uv`.
 | Profile | Manager, by lockfile | `setup` | `verify`, in order |
 |---|---|---|---|
 | `python` | `uv` (`uv.lock`), `poetry` (`poetry.lock`), `pip` (`requirements.txt`, or with no lockfile a tracked `requirements*.txt`) | `uv sync --locked` | format `uv run ruff format --check --extend-exclude .rail --extend-exclude .claude .`; lint `uv run ruff check --extend-exclude .rail --extend-exclude .claude .`; types `env -u GITHUB_ACTIONS uv run basedpyright --level error`; tests `uv run pytest -q`; audit `uv export --locked --no-emit-workspace --format requirements-txt \| pip-audit --disable-pip --no-deps -r /dev/stdin` |
-| `typescript` | `pnpm` (`pnpm-lock.yaml`), `npm` (`package-lock.json`), `yarn` (`yarn.lock`), `bun` (`bun.lock`) | `pnpm install --frozen-lockfile --ignore-scripts` | lint `pnpm exec oxlint --deny-warnings`; types `pnpm exec tsc --noEmit`; tests `pnpm test`; audit `pnpm audit` |
+| `typescript` | `pnpm` (`pnpm-lock.yaml`), `npm` (`package-lock.json`), `yarn` (`yarn.lock`), `bun` (`bun.lock`) | `pnpm install --frozen-lockfile --ignore-scripts` | format `oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'`; lint `pnpm exec oxlint --deny-warnings`; types `pnpm exec tsc --noEmit`; tests `pnpm test`; audit `pnpm audit` |
 | `rust` | `cargo` (`Cargo.lock`) | `cargo fetch --locked` | format `cargo fmt --check`; lint `cargo clippy --all-targets --locked -- -D warnings`; tests `cargo test --locked`; audit `cargo deny check advisories` |
-| `go` | `go` (`go.sum`) | `go mod download` | format `test -z "$(gofmt -l .)"`; lint `go vet ./...` and `golangci-lint run --allow-parallel-runners`; tests `go test -race ./...` (the race detector needs cgo and a C compiler); audit `govulncheck ./...` |
+| `go` | `go` (`go.sum`) | `go mod download` | format `golangci-lint fmt --no-config -E gofumpt --diff ./...`; lint `go vet ./...` and `golangci-lint run --allow-parallel-runners`; tests `python3 "$RAIL_ENGINE/sensors/go_tests.py" -race ./...`, which runs `go test -json -race ./...` and counts the tests (the race detector needs cgo and a C compiler); audit `govulncheck ./...` |
 
 The other managers of a profile run the same parts through their own runner. How the parts are put together:
 
 - The parts are joined with `&&`, so the first failure ends the project's `verify`.
+- **The tests that ran are counted.** The engine reads the test runner's own summary out of the output of every
+  `verify`, a project's own command too: pytest's last line, `Ran N tests` of Python's unittest, the
+  `test result:` lines of `cargo test`, the `# tests` lines of `node --test`, and the summaries of vitest,
+  jest, mocha and `bun test`. `go test` prints one line for a package and no count, so the Go profile runs it
+  through a script of Rail's that prints what `go test` prints and ends with `Go tests: N passed, N failed, N
+  skipped.` A `verify` that passes with no test run fails, and fewer tests than the base branch ran raise a
+  question (`rail docs triage`). A runner with another summary is not counted. Three outputs with no summary
+  are a count of none: vitest's and jest's `No test files found, exiting with code 0`, which a
+  `passWithNoTests` setting allows, and a `cargo test` that builds and runs no target, as for a package whose
+  targets are all set `test = false`.
+- Every command the engine runs has `RAIL_ENGINE`, the folder of Rail's engine, in its environment, beside
+  `RAIL_BASE` and `RAIL_TICKET`.
 - Each command runs in the project's folder, so no command names it.
 - `types` is left out where type checking is off: a `package.json` with no `tsconfig.json`.
 - Python's `types` asks basedpyright for errors only (`--level error`). With no settings of the project's own,
@@ -82,6 +94,13 @@ The other managers of a profile run the same parts through their own runner. How
   for the run and then fails on its warnings whatever level it was asked for.
 - TypeScript's `lint` runs oxlint with `--deny-warnings`: oxlint reports its default rules, a `debugger`
   statement among them, as warnings and exits 0 on them.
+- TypeScript's `format` is oxfmt, from Rail's list and not from the project's dependencies, so every manager
+  runs the same line. It names the code files: with no file named, oxfmt formats Markdown, JSON and YAML too.
+  It reads the project's `.oxfmtrc.json` where there is one. A project that formats with Prettier or Biome
+  puts its own `verify` in a `[[projects]]` entry.
+- Go's `format` is gofumpt, which asks for all that gofmt asks and more. It runs through golangci-lint with
+  none of the project's settings (`--no-config`), so no second program is installed for it. It prints what it
+  would change and exits 1.
 - An audit runs only on a change that touches the project's lockfile:
   `{ git diff --quiet "$RAIL_BASE"...HEAD -- ':(top)uv.lock' || AUDIT; }`. A new advisory on an old dependency
   then doesn't fail a ticket that has nothing to do with it.
@@ -92,6 +111,60 @@ The other managers of a profile run the same parts through their own runner. How
 - An install runs no dependency's lifecycle scripts where the manager can turn them off (`--ignore-scripts`).
   Cargo can't: a build always runs the dependencies' build scripts and procedural macros.
 
+## The fix step
+
+Before the checks run on a change, Rail runs each project's `fix` on the files the change touches and commits
+what that changed, as a commit of its own on the ticket's branch (`NN: formatter and safe fixes`). An agent
+then spends no attempt on a line break or on what a tool can write, and `verify` meets code the formatter has
+been over.
+
+| Profile | `fix`, in order | On the touched files named |
+|---|---|---|
+| `python` | `python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}`, then `uv run ruff format --force-exclude {files}` | `*.py`, `*.pyi` |
+| `typescript` | `python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}`, then `oxfmt --no-error-on-unmatched-pattern {files}` | `*.ts`, `*.tsx`, `*.mts`, `*.cts`, `*.js`, `*.jsx`, `*.mjs`, `*.cjs` |
+| `rust` | `python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix`, then `cargo fmt`; for a member of a workspace `python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix -p {name}`, then `cargo fmt -p {name}` | `*.rs` |
+| `go` | `python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}`, then `golangci-lint fmt --no-config -E gofumpt {files}` | `*.go` |
+
+What the first step of a language writes, and what it leaves to the agent:
+
+- **Python.** ruff's safe fixes (`--fix-only`, never `--unsafe-fixes`) for the rules of `sensors/ruff-fix.toml`,
+  with ruff from Rail's list: the set names rules by their codes, which an older ruff of the project's may not
+  know. It is given the lowest Python version the project declares, so it writes no syntax that version lacks,
+  and the project's own line length. Import order, and the removal of a `# noqa` the set cannot judge, are left
+  out: the project's own `ruff check` could ask for the opposite. The formatter after it is the project's own.
+- **TypeScript.** oxlint's `--fix` with the rules of the `typescript-lint` sensor that need no types, from
+  Rail's list and not from the project's dependencies. Never `--fix-suggestions` or `--fix-dangerously`, which
+  may change what the program does: an `==` stays for the agent.
+- **Rust.** The fixes clippy marks machine-applicable, for the lints of the `rust-lint` sensor, repeated until
+  they change nothing (three times at most): one pass can leave code the next lint rewrites. When the result
+  fails the project's own `cargo clippy ... -D warnings` and the code before it did not, every file is put back
+  and the step is named in the `fix` receipt.
+- **Go.** The fixes of six linters and no others: `modernize`, `staticcheck`, `usetesting`, `canonicalheader`,
+  `copyloopvar`, `nolintlint` (`sensors/golangci-fix.yml`). golangci-lint is given the folders of the touched
+  files, never the files: files it takes for a package outside the module, and `modernize` then writes code the
+  module's `go` line does not allow.
+
+- **When.** At a ship (`rail advance`), after the rebase and before the first check. And in `rail work`, before
+  the checks it runs when its worker stops (`rail docs loop`). `rail ci` and `rail sensors NN` run no fix: they
+  check the commit they are given.
+- **Which files.** Those the change touches that still exist, are inside the project, and whose name matches
+  the step's `files`. `{files}` is replaced with their paths from the project's folder, where the command
+  runs. A command with no `{files}` runs as it is when one such file is touched.
+- **Never outside the change.** A file the fix changed that the change does not touch is put back, and a file
+  it left behind is removed. `cargo fmt`, clippy and golangci-lint take a whole package, and only the change's
+  files stay changed.
+- **The same formatter as `verify`, last.** The fix ends with the formatter that the `format` part checks
+  with, through the same runner, so the two can't disagree, and a line a fix wrote is formatted too.
+- **A fix fails no ship.** A command that exits with an error or runs out of time is named in the `fix`
+  receipt, and the checks that follow say what is wrong. The receipt is there only when the fix changed a file
+  or a command failed.
+- **The agent is told.** The brief after a failed ship, and the one `rail work` gives its worker for a mend,
+  name the files the fix changed: what the agent read is no longer what the file holds. This sentence was not
+  tested with a model run.
+- **A project with its own `verify`.** A `[[projects]]` entry that replaces `verify` drops the profile's fix
+  with it, since the project's formatter is then its own. The entry's `fix` names one command in its place:
+  `fix = "pnpm exec prettier --write {files}"`, given every touched file of the project.
+
 ## The tools
 
 Rail installs the tools these commands name. `.rail/engine/tools.toml` lists each one with the version Rail's
@@ -100,10 +173,11 @@ tests ran and one way to install it with no root:
 | Tool | Installed with |
 |---|---|
 | `uv`, `gitleaks`, `golangci-lint`, `cargo-deny` | the release archive from its publisher's GitHub releases, checked against the sha256 the list holds |
-| `ruff`, `basedpyright`, `pip-audit`, `lizard`, `jscpd` | `uv tool install NAME==VERSION`, each in an environment of its own under the tools folder |
-| `pnpm` | `npm install -g pnpm@VERSION` |
-| `govulncheck` | `go install golang.org/x/vuln/cmd/govulncheck@vVERSION` |
-| `rustfmt`, `cargo-clippy` | `rustup component add`, which follows the project's toolchain |
+| `ruff`, `basedpyright`, `pip-audit`, `lizard`, `jscpd`, `vulture`, `semgrep`, `deptry` | `uv tool install NAME==VERSION`, each in an environment of its own under the tools folder. `deptry` is run from the project's own environment, at the same version (`rail docs sensors`); the install puts it in uv's cache |
+| `pnpm`, `oxlint`, `oxfmt`, `oxlint-tsgolint`, `fallow` | `npm install -g NAME@VERSION` |
+| `govulncheck`, `deadcode` | `go install MODULE/PATH@vVERSION` |
+| `rustfmt`, `cargo-clippy`, `llvm-tools` | `rustup component add`, which follows the project's toolchain. `llvm-tools` reads what `rust-untested` measures |
+| `semgrep-rules` | `git fetch --depth 1` of one commit of the rules' repository, into `share/rail/semgrep-rules/COMMIT` under the tools folder: files Semgrep reads, which no repository may hold (`rail docs sensors`) |
 
 - **Which tools.** Those the commands of the tree's projects name, `[commands] setup` and `verify` and the
   sensors' commands included, worked out from the tree each time. A project in a new language needs no line
@@ -134,6 +208,7 @@ dependencies on each other become `uses`. Rail reads the workspace's own files a
 |---|---|---|---|
 | uv | `[tool.uv.workspace]` `members` and `exclude` in a `pyproject.toml` | `setup` is `uv sync --locked --package {name}`; `verify` as above, in the member's folder; the audit reads the workspace's `uv.lock` | a dependency that `[tool.uv.sources]` marks `workspace = true`, in the member's file or the workspace root's |
 | pnpm | `packages` in `pnpm-workspace.yaml` | `setup` is `pnpm install --frozen-lockfile --ignore-scripts --filter {name}...`; `pnpm --filter {name} exec oxlint --deny-warnings`, `pnpm --filter {name} exec tsc --noEmit`, `pnpm --filter {name} test`; the audit reads the workspace's `pnpm-lock.yaml` | a dependency whose version starts with `workspace:` |
+| npm, Yarn, Bun | `workspaces` in a `package.json` (a list, or `packages` in a table; a glob that starts with `!` leaves folders out), where no `pnpm-workspace.yaml` is beside it | the manager's own lines, in the member's folder. npm's `setup` there is `npm ci --ignore-scripts --prefix "$(npm prefix)"`, which installs the whole workspace from its root: `npm ci` in a member's folder leaves out the root's tools, and `--workspace NAME` removes what another member's install put in the `node_modules` they share. Yarn's types part is `yarn run -T tsc --noEmit`, which finds the root's compiler | a dependency that names a member's package, with any version |
 | Cargo | `[workspace]` `members` and `exclude` in a `Cargo.toml` | `cargo fmt --check -p {name}`, `cargo clippy -p {name} --all-targets --locked -- -D warnings`, `cargo test --locked -p {name}`; the audit reads the workspace's `Cargo.lock` | a dependency with a `path` that is a member's folder |
 | Go | the `use` lines of `go.work` | the module's own, in its folder | a `require` of another module of the `go.work` |
 
@@ -142,7 +217,10 @@ root of a pnpm workspace always has a `package.json`, which mostly holds the too
 a member depends on its package with `workspace:`, and it then runs the commands of a project outside a
 workspace, in the root: `pnpm --filter` matches no package at the root and exits 0. A file
 of the workspace itself (its manifest, its lockfile, the workspace file at its root) reaches the workspace's
-members and no project outside it.
+members and no project outside it. A `pnpm-workspace.yaml` that names no member (kept for its catalogs or
+its settings) is no workspace, and the package at the root stays the project. The Yarn lines are for Yarn 2 and
+later: Yarn 1 shares the lockfile's name, skips `--immutable` and has no `yarn npm audit`, so in a Yarn 1
+project the setup never stops on a lockfile out of date and the audit part fails on every change to it.
 
 No command filters by what changed since the base: the set a change reaches does that work for every language.
 
@@ -165,6 +243,8 @@ verify = "terraform fmt -check -recursive infra && terraform -chdir=infra valida
 ```
 
 - `paths`, `setup` and `verify` replace the derived ones; `uses` adds to what the workspace's files show.
+- `fix` is the project's own fix step, one command (The fix step, above). A new `verify` with no `fix` leaves
+  the project with none.
 - A derived project's commands run in its folder, an entry's or not. A declared project's commands run at the
   repository's root.
 - The config is refused when a `uses` names no project, when the `uses` go in a circle, and when a declared
@@ -181,9 +261,11 @@ the branch's commits. They run at the repository's root on every change, after t
   `uses` to the end. A project runs before the projects that use it.
 - A changed file inside no project reaches every project: a root manifest, a CI workflow,
   `.rail/config.toml`.
-- A workspace's own file reaches that workspace's members.
+- A workspace's own file (its lockfile, its manifest) reaches that workspace's members and no project outside
+  it, such as a project at the repository's root whose folder holds the workspace's.
 - The projects are worked out from the base and from the branch, so a manifest a change adds makes a project in
-  its own ship, and a file counts for the projects it is inside on either side.
+  its own ship. A file the base has counts for the projects it is inside on either side. A file the change adds
+  counts for the branch's alone: the files of a new project do not reach the project its folder was in.
 
 At the claim, `setup` runs for the projects the ticket's `scope_paths` reach, each as its own step
 `setup:NAME`, then `[commands] setup` as `setup`. At ship and in CI, `verify` runs for the projects the changed

@@ -14,13 +14,14 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import CONFIG, FAKE, FAKE_WORKER, RAIL, Fixture, RailTest, ticket  # noqa: E402
 
 FRAMEWORK = os.path.dirname(os.path.dirname(RAIL))
 sys.path.insert(0, os.path.join(FRAMEWORK, "engine"))
-from rail import config as configmod, init as initmod, layout  # noqa: E402
+from rail import config as configmod, init as initmod, layout, toolbox  # noqa: E402
 from rail.util import globmatch  # noqa: E402
 
 LANGUAGES = ("go", "python", "rust", "typescript")
@@ -36,9 +37,12 @@ def read(path):
         return f.read()
 
 
-def sensors_tool(name):
-    """The tool the profile's sensor starts."""
-    return profile(name)["sensors"][0]["tools"][0]
+def sensors_ready(name):
+    """Whether the tools of the profile's first sensor and of its untested-lines sensor are here: `rail sensors` runs
+    both, and one whose tool is missing could not run."""
+    sensors = profile(name)["sensors"]
+    return all(have(tool) for s in sensors if s is sensors[0] or s["id"].endswith("-untested")
+               for tool in s.get("tools") or [])
 
 
 def step(answer, name):
@@ -253,8 +257,10 @@ class Data(RailTest):
             first = data["managers"][0]
             member = [first[key] for key in ("member_setup",) if key in first] + \
                      [part["member"] for part in first["verify"] if "member" in part]
+            fixes = [w for step in first["fix"] for w in (step["run"], step.get("member"), *step["files"]) if w]
             for word in [w for m in data["managers"] for w in (m["name"], m["lockfile"])] + [first["setup"]] + \
-                    [part["run"] for part in first["verify"]] + member + [data.get("workspace") or first["lockfile"]]:
+                    [part["run"] for part in first["verify"]] + member + fixes + \
+                    [data.get("workspace") or first["lockfile"]]:
                 self.assertIn(f"`{word.replace('|', chr(92) + '|')}`", page, name)
         for folder in profile("common")["ignore"]:
             self.assertIn(f"`{folder}`", page)
@@ -273,9 +279,20 @@ class Defaults(RailTest):
             ("tools/lint", "tools/lint", "go", "go", "go mod download"),
             ("web", "web", "typescript", "npm", "npm ci --ignore-scripts")])
         # The folder is where the command runs, so no command names it.
-        self.assertTrue(found["tools/gen"]["verify"].startswith('test -z "$(gofmt -l .)" && go vet ./...'))
+        self.assertTrue(found["tools/gen"]["verify"].startswith(
+            "golangci-lint fmt --no-config -E gofumpt --diff ./... && go vet ./..."))
+        # The fix step ends with the formatter that verify's format part checks with, through the same runner.
+        self.assertEqual({name: [(s["tool"], s["run"]) for s in p["fix"]] for name, p in found.items()}, {
+            "api": [("ruff", 'python3 "$RAIL_ENGINE/sensors/ruff_check.py" --fix {files}'),
+                    ("ruff", "poetry run ruff format --force-exclude {files}")],
+            "tools/gen": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),
+                          ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
+            "tools/lint": [("golangci-lint", 'python3 "$RAIL_ENGINE/sensors/golangci-fix.py" {files}'),
+                           ("golangci-lint", "golangci-lint fmt --no-config -E gofumpt {files}")],
+            "web": [("oxlint", 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}'),
+                    ("oxfmt", "oxfmt --no-error-on-unmatched-pattern {files}")]})
         self.assertIn("poetry run pytest -q", found["api"]["verify"])
-        self.assertIn("npx --no-install tsc --noEmit", found["web"]["verify"])
+        self.assertIn('PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" tsc --noEmit', found["web"]["verify"])
         # An audit runs only on a change that touches the project's lockfile, wherever the command runs.
         self.assertTrue(found["web"]["verify"].endswith(
             """ && { git diff --quiet "$RAIL_BASE"...HEAD -- ':(top)web/package-lock.json' || npm audit; }"""))
@@ -289,12 +306,17 @@ class Defaults(RailTest):
         self.assertEqual(sorted(found), ["root-rust", "root-typescript"])  # two languages' manifests in one folder
         self.assertEqual([(p["profile"], part["part"], part["tool"]) for p in found.values() for part in p["parts"]], [
             ("rust", "format", "rustfmt"), ("rust", "lint", "cargo-clippy"), ("rust", "tests", "cargo"),
-            ("rust", "audit", "cargo-deny"), ("typescript", "lint", "oxlint"), ("typescript", "tests", "pnpm"),
-            ("typescript", "audit", "pnpm")])
+            ("rust", "audit", "cargo-deny"), ("typescript", "format", "oxfmt"), ("typescript", "lint", "oxlint"),
+            ("typescript", "tests", "pnpm"), ("typescript", "audit", "pnpm")])
         self.assertEqual((found["root-rust"]["setup"], found["root-typescript"]["setup"]),
                          ("cargo fetch --locked", "pnpm install --frozen-lockfile --ignore-scripts"))
-        self.assertEqual(found["root-typescript"]["verify"], "pnpm exec oxlint --deny-warnings && pnpm test && { git diff"
+        self.assertEqual(found["root-typescript"]["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
+                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' &&"
+                         " pnpm exec oxlint --deny-warnings && pnpm test && { git diff"
                          """ --quiet "$RAIL_BASE"...HEAD -- ':(top)pnpm-lock.yaml' || pnpm audit; }""")
+        self.assertEqual(found["root-rust"]["fix"], [
+            {"tool": "cargo-clippy", "files": ["*.rs"], "run": 'python3 "$RAIL_ENGINE/sensors/cargo-clippy.py" --fix'},
+            {"tool": "rustfmt", "files": ["*.rs"], "run": "cargo fmt"}])
 
     def test_a_requirements_file_with_no_lockfile_picks_pip_and_its_commands_name_the_file(self):
         [found] = tree("requirements-dev.txt", "src/app.py").values()
@@ -327,6 +349,14 @@ class Defaults(RailTest):
                     self.assertLessEqual(set(part), {"part", "run", "tool", "member"}, name)
                     for command in (part["run"], part.get("member", "")):
                         self.assertEqual(tomllib.loads("x = " + initmod.toml_string(command))["x"], command)
+                # The fix step ends with the formatter of the manager's own format part, which is a part of every
+                # manager: a fix before it may leave a line the formatter would break.
+                formats = [part for part in manager["verify"] if part["part"] == "format"]
+                self.assertEqual([step["tool"] for step in manager["fix"]][-1:],
+                                 [part["tool"] for part in formats], name)
+                for step in manager["fix"]:
+                    self.assertLessEqual({"tool", "files", "run"}, set(step), name)
+                    self.assertLessEqual(set(step), {"tool", "files", "run", "member"}, name)
 
 
 GENERATED = "// Code generated by protoc-gen-go. DO NOT EDIT.\n"
@@ -356,14 +386,29 @@ STRICT = os.environ.get("RAIL_LANGUAGES") == "1"  # tests/run.py --languages: a 
 
 
 def have(tool):
-    return shutil.which(tool) is not None
+    """Whether a tool is on this machine, as the engine finds it: with its probe or fetched folder where Rail's list
+    has one (llvm-tools is no command of its own), else on PATH and in Rail's tools folder."""
+    return toolbox.present(tool)
 
 
 def shell(command, cwd):
-    """A command as the engine runs one: bash -o pipefail, with RAIL_BASE set. Returns (exit code, output)."""
+    """A command as the engine runs one: bash -o pipefail, with RAIL_BASE and RAIL_ENGINE set. Returns (exit code,
+    output)."""
     done = subprocess.run(["bash", "-o", "pipefail", "-c", command], cwd=cwd, capture_output=True, text=True,
-                          env=dict(os.environ, RAIL_BASE="main", RAIL_TICKET="1"))
+                          env=dict(os.environ, RAIL_BASE="main", RAIL_TICKET="1",
+                                   RAIL_ENGINE=os.path.join(FRAMEWORK, "engine")))
     return done.returncode, done.stdout + done.stderr
+
+
+def registry_reachable(timeout=10):
+    """Whether npm's registry answers: a test that installs packages from it skips where it does not, and fails
+    there under `python3 tests/run.py --languages`."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen("https://registry.npmjs.org/typescript/latest", timeout=timeout) as answer:
+            return answer.status == 200
+    except OSError:
+        return False
 
 
 def fake_key():
@@ -412,6 +457,7 @@ class TrimTest(unittest.TestCase):
     "typescript": {
         "needs": ("node", "pnpm"),
         "mistakes": {
+            ("format", "oxfmt"): ("src/notes.ts", "", "\nexport const two = {a:2}\n"),
             ("lint", "oxlint"): ("src/notes.ts", "", "\ndebugger;\n"),
             ("types", "tsc"): ("src/notes.ts", "", '\nexport const count: number = "three";\n'),
             ("tests", "pnpm"): ("src/notes.ts", "title, done: false };", "title, done: true };"),
@@ -439,7 +485,7 @@ test("a title of only spaces is refused", () => {
         },
     },
     "rust": {
-        "needs": ("cargo",),
+        "needs": ("cargo", "llvm-tools"),  # rust-untested runs at each ship
         "mistakes": {
             ("format", "rustfmt"): ("crates/notes/src/lib.rs", "", "\npub fn two() -> u8 {2}\n"),
             ("lint", "cargo-clippy"): ("crates/notes/src/lib.rs", "",
@@ -472,7 +518,7 @@ fn a_title_of_only_spaces_is_refused() {
     "go": {
         "needs": ("go",),
         "mistakes": {
-            ("format", "gofmt"): ("internal/notes/store.go", "", "\nfunc Two() int {return 2}\n"),
+            ("format", "golangci-lint"): ("internal/notes/store.go", "", "\nfunc Two() int {return 2}\n"),
             ("lint", "go"): ("cmd/notes/main.go", "", '\nfunc init() { fmt.Printf("%d\\n", "three") }\n'),
             ("lint", "golangci-lint"): ("internal/notes/store.go", "", "\nfunc two() int { return 2 }\n"),
             ("tests", "go"): ("internal/notes/store.go", "Title: title}", "Title: title, Done: true}"),
@@ -594,6 +640,7 @@ class CountTest(unittest.TestCase):
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "exports": "./src/report.ts",
   "scripts": {
     "test": "node --test \\"test/**/*.test.ts\\""
   },
@@ -745,6 +792,17 @@ func TestANewNoteIsOpen(t *testing.T) {
 		t.Fatalf("got %d done and %d open", done, open)
 	}
 }
+
+func TestAFinishedNoteIsDone(t *testing.T) {
+	var store notes.Store
+	note, err := store.Add("write the report")
+	if err != nil || !store.Finish(note.ID) {
+		t.Fatal("the note was not finished")
+	}
+	if done, open := Count(&store); done != 1 || open != 0 {
+		t.Fatalf("got %d done and %d open", done, open)
+	}
+}
 """,
             },
             "edits": [],
@@ -831,6 +889,79 @@ def edit(root, path, old, new):
     os.makedirs(os.path.dirname(full), exist_ok=True)
     with open(full, "w") as f:
         f.write(text.replace(old, new, 1) if old else text + new)
+
+
+YARN = "4.19.0"  # Yarn's release that a Yarn workspace here holds in .yarn/releases, as `yarn set version` leaves it
+TSCONFIG = {"compilerOptions": {"target": "ES2023", "module": "NodeNext", "moduleResolution": "NodeNext",
+                                "lib": ["ES2023"], "types": [], "strict": True, "noEmit": True,
+                                "allowImportingTsExtensions": True, "verbatimModuleSyntax": True},
+            "include": ["src"]}
+
+
+def node_tree(root, manager):
+    """A shop whose package.json names its members in `workspaces`: a library, an app that uses it by a version
+    range, and a cli with a package of its own; installed once by `manager`, which writes the lockfile."""
+    def package(name, **more):
+        return json.dumps({"name": name, "version": "1.0.0", "private": True, "type": "module", **more}, indent=2) + "\n"
+    test = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+    web_config = json.loads(json.dumps(TSCONFIG))
+    web_config["compilerOptions"]["baseUrl"] = "."  # TypeScript 5.9 takes it; 6.0 refuses it as deprecated
+    files = {
+        ".gitignore": "node_modules/\n.claude/worktrees/\n.yarn/*\n!.yarn/releases\n.pnp.*\n",
+        "ARCHITECTURE.md": "# Architecture\n\nA shop's packages in one workspace.\n\n## Areas\n| Area | Paths | Holds |\n"
+                           "|---|---|---|\n| packages | packages/** | the money library, the cart page and the cli |\n",
+        "package.json": json.dumps({"name": "shop", "private": True, "workspaces": ["packages/*"],
+                                    "devDependencies": {"typescript": "5.9.3"}}, indent=2) + "\n",
+        "packages/lib/package.json": package("@shop/lib", exports="./src/money.ts",
+                                             scripts={"test": 'node --test "test/**/*.test.ts"'}),
+        "packages/lib/tsconfig.json": json.dumps(TSCONFIG, indent=2) + "\n",
+        "packages/lib/src/money.ts": "export function total(prices: number[]): number {\n"
+                                     "  return prices.reduce((sum, price) => sum + price, 0);\n}\n",
+        "packages/lib/test/money.test.ts": test + 'import { total } from "../src/money.ts";\n\n'
+                                           'test("a total", () => {\n  assert.equal(total([250, 100]), 350);\n});\n',
+        "packages/web/package.json": package("@shop/web", scripts={"test": 'node --test "test/**/*.test.ts"'},
+                                             dependencies={"@shop/lib": "^1.0.0"}),
+        "packages/web/tsconfig.json": json.dumps(web_config, indent=2) + "\n",
+        "packages/web/src/cart.ts": 'import { total } from "@shop/lib";\n\n'
+                                    "export function cartTotal(prices: number[]): string {\n"
+                                    "  return `${total(prices)} cents`;\n}\n",
+        "packages/web/test/cart.test.ts": test + 'import { cartTotal } from "../src/cart.ts";\n\n'
+                                          'test("a cart", () => {\n  assert.equal(cartTotal([1, 2]), "3 cents");\n});\n',
+        "packages/cli/package.json": package("@shop/cli", scripts={"test": 'node --test "test/**/*.test.ts"'},
+                                             dependencies={"is-even": "1.0.0"}),
+        "packages/cli/src/parity.ts": 'import isEven from "is-even";\n\n'
+                                      "export function parity(n: number): string {\n"
+                                      '  return isEven(n) ? "even" : "odd";\n}\n',
+        "packages/cli/test/parity.test.ts": test + 'import { parity } from "../src/parity.ts";\n\n'
+                                            'test("two is even", () => {\n  assert.equal(parity(2), "even");\n});\n',
+    }
+    for path, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+        with open(os.path.join(root, path), "w") as f:
+            f.write(text)
+    if manager == "yarn":
+        dist = os.path.join(root, ".yarn", "dist")
+        os.makedirs(dist)
+        subprocess.run(["npm", "pack", "--silent", f"@yarnpkg/cli-dist@{YARN}"], cwd=dist, check=True,
+                       capture_output=True)
+        subprocess.run(["tar", "xzf", f"yarnpkg-cli-dist-{YARN}.tgz"], cwd=dist, check=True)
+        os.makedirs(os.path.join(root, ".yarn", "releases"))
+        shutil.copyfile(os.path.join(dist, "package", "bin", "yarn.js"),
+                        os.path.join(root, ".yarn", "releases", f"yarn-{YARN}.cjs"))
+        shutil.rmtree(dist)
+        with open(os.path.join(root, ".yarnrc.yml"), "w") as f:
+            f.write(f"yarnPath: .yarn/releases/yarn-{YARN}.cjs\n")
+    install = {"npm": ["npm", "install", "--ignore-scripts"], "bun": ["bun", "install", "--ignore-scripts"],
+               "yarn": ["yarn", "install"]}[manager]
+    done = subprocess.run(install, cwd=root, capture_output=True, text=True, env=dict(os.environ, YARN_ENABLE_TELEMETRY="0"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    for folder, names, _ in os.walk(root):
+        if "node_modules" in names:
+            shutil.rmtree(os.path.join(folder, "node_modules"))
+            names.remove("node_modules")
+    for leftover in (".pnp.cjs", ".pnp.loader.mjs", ".yarn/install-state.gz", ".yarn/cache"):
+        path = os.path.join(root, leftover)
+        shutil.rmtree(path) if os.path.isdir(path) else os.path.exists(path) and os.unlink(path)
 
 
 class Projects(RailTest):
@@ -936,7 +1067,7 @@ class Projects(RailTest):
 
         # The profile's sensor: a line every part of verify passes, which `rail sensors` reports before any ship.
         sensor, said, *mistake = spec["sensor"]
-        if have(sensors_tool(name)):
+        if sensors_ready(name):
             self.assertEqual(p.rail("sensors", "1")["steps"][-1].get("result", "pass"), "pass")
             edit(work, *mistake)
             code, output = run_all()
@@ -958,7 +1089,9 @@ class Projects(RailTest):
         p.queue_reviews({"summary": "Clean.", "findings": []})
         shipped = p.rail("advance", "1")
         checked = [s for s in shipped["steps"] if s["step"].split(":")[0] == "verify"]
-        self.assertTrue(len(checked) > 1 and all(s["result"] == "pass" for s in checked), shipped["steps"])
+        # The secret scan is a verify of its own, left out where its tool is missing.
+        self.assertTrue(len(checked) > have(secrets["tool"]) and all(s["result"] == "pass" for s in checked),
+                        shipped["steps"])
         self.assertEqual(step(shipped, "checks")["result"], "pass", shipped["steps"])
         self.assertEqual(p.rail("advance", "1")["state"], "merged")
         self.assertIn(change["fix"][2].strip().splitlines()[-1].strip(), p.git("show", f"main:{change['fix'][0]}"))
@@ -1212,6 +1345,94 @@ class Projects(RailTest):
 
     def test_python(self):
         self.project("python")
+
+    def test_a_workspace_named_in_package_json_under_npm(self):
+        self.node_workspace("npm")
+
+    def test_a_workspace_named_in_package_json_under_bun(self):
+        self.node_workspace("bun")
+
+    def test_a_workspace_named_in_package_json_under_yarn(self):
+        self.node_workspace("yarn")
+
+    def node_workspace(self, manager):
+        """A workspace that the `workspaces` of its package.json names, installed by the real manager from npm's
+        registry. A ticket in the library sets up and checks the library and the app that uses it, each with the
+        member's own commands; a ticket in two members that use nothing of each other sets up both and checks both.
+        The app's tsconfig.json holds an option the TypeScript of the workspace's root accepts and the newer one on
+        this machine refuses, so its type check passes only with the root's devDependencies installed and found from
+        the member's folder; the cli's test imports a package only the cli depends on, so its tests pass only where
+        the app's install left the cli's dependencies in place."""
+        missing = [tool for tool in ("node", "tsc", "oxlint", "oxfmt", manager) if not have(tool)]
+        if not missing and not registry_reachable():
+            missing = ["npm's registry"]
+        if missing:
+            why = f"the {manager} workspace needs {', '.join(missing)} on this machine"
+            self.fail(why) if STRICT else self.skipTest(why)
+        # As on a machine that holds only what Rail installs: npm's own global folder has no oxlint and no tsc in
+        # it, so a command that looks there and not on the PATH finds neither.
+        bare = os.path.join(self.tmp, "npm-global")
+        os.makedirs(bare)
+        patched = mock.patch.dict(os.environ, {"npm_config_prefix": bare})
+        patched.start()
+        self.addCleanup(patched.stop)
+        made = os.path.join(self.tmp, f"{manager}-made")
+        node_tree(made, manager)
+        p = Fixture(os.path.join(self.tmp, f"{manager}-shop"), tree=made, init=False)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        done = p.rail("init")
+        self.assertIn(f"found packages/cli (typescript, {manager}, no tsconfig.json: type checking off), packages/lib (typescript, {manager}), packages/web"
+                      f" (typescript, {manager}). ", step(done, "projects")["detail"])
+        found = {f["name"]: f for f in initmod.found(p.root)}
+        self.assertEqual({name: (f["member"], f["uses"]) for name, f in found.items()}, {
+            "packages/cli": ("@shop/cli", []), "packages/lib": ("@shop/lib", []),
+            "packages/web": ("@shop/web", ["packages/lib"])})
+        p.write(".rail/config.toml", stand_ins(read(p.path(".rail/config.toml"))))
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "set up Rail")
+
+        nn = p.add(card("Refuse a negative price", ("packages/lib/**",),
+                        "cd packages/lib && node --test test/negative.test.ts",
+                        "A negative price lowers the total of a cart, and nothing refuses it."))["ticket"]
+        claimed = p.rail("next", "--ticket", nn)
+        self.assertEqual(ran(claimed, "setup"), ["packages/lib", "packages/web"], claimed["steps"])
+        work = p.worktree(nn)
+        edit(work, "packages/lib/test/negative.test.ts", "", 'import assert from "node:assert/strict";\n'
+             'import { test } from "node:test";\n\nimport { total } from "../src/money.ts";\n\n'
+             'test("a negative price is refused", () => {\n  assert.throws(() => total([250, -100]));\n});\n')
+        stopped = p.rail("advance", nn, expect=3)
+        self.assertEqual(failed(stopped), ["verify:packages/lib"], stopped["steps"])
+        edit(work, "packages/lib/src/money.ts", "  return prices.reduce",
+             '  if (prices.some((price) => price < 0)) {\n    throw new Error("a price is negative");\n  }\n'
+             "  return prices.reduce")
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", nn)
+        self.assertEqual(ran(shipped, "verify"), ["packages/lib", "packages/web"], shipped["steps"])
+        self.assertEqual(p.rail("advance", nn)["state"], "merged")
+        # Yarn's own folder, which holds its release, is inside no project where the root is no package, and
+        # nobody is asked about it: it is installed code, as node_modules is.
+        self.assertEqual(self.journal(p, nn, "question"), [])
+
+        # Two members that use nothing of each other: each one's setup leaves the other's dependencies installed.
+        node = "yarn node" if manager == "yarn" else "node"  # Yarn's packages are found through its loader
+        nn = p.add(card("Answer odd inputs", ("packages/cli/**", "packages/web/**"),
+                        f"cd packages/cli && {node} --test test/fraction.test.ts",
+                        "The cli calls a fraction odd, and the cart page shows an empty cart as 0 cents."))["ticket"]
+        claimed = p.rail("next", "--ticket", nn)
+        self.assertEqual(ran(claimed, "setup"), ["packages/cli", "packages/web"], claimed["steps"])
+        work = p.worktree(nn)
+        test = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+        edit(work, "packages/cli/src/parity.ts", "  return isEven", '  if (!Number.isInteger(n)) {\n    return "neither";\n  }\n  return isEven')
+        edit(work, "packages/cli/test/fraction.test.ts", "", test + 'import { parity } from "../src/parity.ts";\n\n'
+             'test("a fraction is neither", () => {\n  assert.equal(parity(1.5), "neither");\n});\n')
+        edit(work, "packages/web/src/cart.ts", "  return `", '  if (prices.length === 0) {\n    return "nothing";\n  }\n  return `')
+        edit(work, "packages/web/test/empty.test.ts", "", test + 'import { cartTotal } from "../src/cart.ts";\n\n'
+             'test("an empty cart", () => {\n  assert.equal(cartTotal([]), "nothing");\n});\n')
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", nn)
+        self.assertEqual(ran(shipped, "verify"), ["packages/cli", "packages/web"], shipped["steps"])
+        self.assertEqual(p.rail("advance", nn)["state"], "merged")
 
     def test_typescript(self):
         self.project("typescript")

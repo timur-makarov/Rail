@@ -22,9 +22,11 @@ if sys.version_info < (3, 11):
     sys.stderr.write("rail needs Python 3.11 or newer (found %d.%d). On macOS: brew install python\\n" % sys.version_info[:2])
     sys.exit(2)
 
-# Compiled engine files go to the home folder: no __pycache__ under .rail/engine to commit by mistake, and the
-# engine isn't compiled again on every call.
-sys.pycache_prefix = os.path.join(os.path.expanduser("~"), ".cache", "rail", "pycache")
+# Compiled engine files go to the home folder (or where RAIL_PYCACHE says): no __pycache__ under .rail/engine to
+# commit by mistake, and the engine isn't compiled again on every call, even where PYTHONDONTWRITEBYTECODE is set, as
+# it often is in a container.
+sys.pycache_prefix = os.environ.get("RAIL_PYCACHE") or os.path.join(os.path.expanduser("~"), ".cache", "rail", "pycache")
+sys.dont_write_bytecode = False
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "engine"))
 from rail.cli import main  # noqa: E402
 

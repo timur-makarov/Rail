@@ -502,7 +502,7 @@ class Bugs(RailTest):
         self.assertEqual(len(p.briefs()), 2)
 
     def test_rules_check_added_lines_even_with_color_ui_always(self):
-        rules = '\n[[rules]]\nid = "no-new-suppressions"\nforbid = ["eslint-disable", "@ts-ignore", "# noqa", ".skip("]\n' \
+        rules = '\n[[rules]]\nid = "no-new-suppressions"\nforbid = ["eslint-disable", "@ts-ignore", "# noqa"]\n' \
                 'fix = "Fix the cause instead of silencing the check."\n'
         p = self.fixture(config=CONFIG + rules)
         p.git("config", "color.ui", "always")
@@ -514,6 +514,32 @@ class Bugs(RailTest):
         self.assertEqual((step["step"], step["detail"]), ("rules", "1 broken: no-new-suppressions"))
         self.assertIn("Fix the cause instead of silencing the check.", failed["action"]["brief"])
         p.fix_calc("1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+
+    def test_the_seeds_suppression_rule_refuses_a_skipped_test_and_not_an_iterators_or_a_querys_skip(self):
+        with open(os.path.join(os.path.dirname(ENGINE), "seed", "config.toml")) as f:
+            rule = "\n[[rules]]\n" + f.read().split("[[rules]]")[1]  # the first rule of the seed, as it ships
+        self.assertIn("no-new-suppressions", rule)
+        p = self.fixture(config=CONFIG + rule)
+        p.add(ticket())
+        p.rail("next")
+        work = p.worktree("1")
+        p.fix_calc("1")
+        p.write("src/page.test.js", 'it.skip("pages", () => {});\n', base=work)
+        p.write("src/test_page.py", '@pytest.mark.skip(reason="later")\ndef test_pages():\n    pass\n', base=work)
+        failed = p.rail("advance", "1", expect=3)
+        step = [s for s in failed["steps"] if s.get("result") == "fail"][0]
+        self.assertEqual(step["step"], "rules")
+        brief = failed["action"]["brief"]
+        self.assertIn("src/page.test.js adds '", brief)
+        self.assertIn("src/test_page.py adds '", brief)
+        # Rust's Iterator::skip, a query builder's skip and pytest's skipif are no skipped test.
+        p.write("src/page.test.js", 'it("pages", () => {});\n', base=work)
+        p.write("src/test_page.py", 'pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="posix")\n',
+                base=work)
+        p.write("src/rest.rs", "pub fn rest(items: &[u32]) -> Vec<u32> {\n    items.iter().skip(1).copied().collect()\n"
+                "}\n", base=work)
+        p.write("src/page.js", "export const page = (query) => query.skip(10).limit(10);\n", base=work)
         self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
 
     def test_the_seeds_shortcut_rule_refuses_a_marker_without_its_ticket(self):

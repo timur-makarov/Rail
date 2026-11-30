@@ -49,16 +49,34 @@ SHOP = {
     "lib/shop.ts": "export const price = (n: number) => n * 2\n",
 }
 
-# A stand-in for a package manager or an audit tool: one line for each call, `TOOL FOLDER: ARGUMENTS`, the folder
-# from the checkout's root. A test run fails where a file of the folder says BROKEN.
+# A stand-in for a package manager, a formatter or an audit tool: one line for each call, `TOOL FOLDER: ARGUMENTS`,
+# the folder from the checkout's root. A test run fails where a file of the folder says BROKEN, and a format check
+# where a line of a file ends in a space. A formatter that writes, which is what the fix step runs, takes those
+# spaces out of the files it is given, and its calls are written down apart, in $SHOP_LOG.fix. oxfmt's check is not
+# written down. The linters whose safe fixes the fix step runs first (ruff, oxlint) change nothing here and are
+# not written down: the real ones would mend what these tests plant for the formatter.
 TOOL = """\
 #!/bin/sh
 top=$(git rev-parse --show-toplevel)
 here=$(pwd -P)
 case "$here" in "$top") at=. ;; *) at=${here#"$top"/} ;; esac
+case "$(basename "$0")" in ruff|oxlint) exit 0 ;; uv) kind='*.py' ;; *) kind='*.ts' ;; esac
+case "$(basename "$0") $*" in
+  "uv run ruff format --force-exclude "*|"oxfmt --no-error-on-unmatched-pattern "*)
+    echo "$(basename "$0") $at: $*" >> "$SHOP_LOG.fix"
+    [ -z "$SHOP_FIX_FAILS" ] || exit 2
+    for f in "$@"; do
+      case "$f" in *.py|*.ts) sed 's/[[:space:]]*$//' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;; esac
+    done
+    [ -z "$SHOP_STRAY" ] || { echo stray >> "$top/README.md"; echo left > "$top/formatter.tmp"; }
+    exit 0 ;;
+  "oxfmt --check "*) ! grep -rqs --include="$kind" '[[:space:]]$' . || exit 1; exit 0 ;;
+esac
 echo "$(basename "$0") $at: $*" >> "$SHOP_LOG"
-case "$(basename "$0")" in uv) kind='*.py' ;; *) kind='*.ts' ;; esac
-case " $* " in *" pytest "*|*" test "*) ! grep -rqs --include="$kind" BROKEN . || exit 1 ;; esac
+case " $* " in
+  *" pytest "*|*" test "*) ! grep -rqs --include="$kind" BROKEN . || exit 1 ;;
+  *" format --check "*) ! grep -rqs --include="$kind" '[[:space:]]$' . || exit 1 ;;
+esac
 exit 0
 """
 
@@ -95,7 +113,7 @@ class ShopTest(RailTest):
                 f.write(text)
         tools = os.path.join(self.tmp, "tools")
         os.makedirs(tools)
-        for name in ("uv", "pnpm", "pip-audit"):
+        for name in ("uv", "pnpm", "pip-audit", "oxfmt", "ruff", "oxlint"):
             with open(os.path.join(tools, name), "w") as f:
                 f.write(TOOL)
             os.chmod(os.path.join(tools, name), stat.S_IRWXU)
@@ -116,6 +134,16 @@ class ShopTest(RailTest):
             os.unlink(self.log)
         return lines
 
+    def fixes(self):
+        """The calls of the formatters that write, since the last look."""
+        try:
+            with open(self.log + ".fix") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return []
+        os.unlink(self.log + ".fix")
+        return lines
+
     def claim(self, p, title, scope, **kw):
         nn = p.add(card(title, scope, **kw))["ticket"]
         return nn, p.rail("next", "--ticket", nn)
@@ -126,6 +154,112 @@ class ShopTest(RailTest):
         subprocess.run(["git", "clone", "--quiet", p.root, ci], check=True)
         subprocess.run(["git", "checkout", "--quiet", "--detach", p.git("rev-parse", branch).strip()], cwd=ci, check=True)
         return p.rail("ci", cwd=ci, env_extra={"RAIL_BRANCH": branch})
+
+
+class Fix(ShopTest):
+    """The fix step: the formatter on the files a change touches, before the checks (rail docs languages)."""
+
+    SPACED = "def handle():   \n    return 201\n"
+
+    def fix_commits(self, p, branch):
+        """[(subject, the files it names)] for the fix step's commits of a branch."""
+        found = []
+        for line in p.git("log", "--format=%H %s", f"main..{branch}").splitlines():
+            commit, subject = line.split(" ", 1)
+            if "formatter and safe fixes" in subject:
+                found.append((subject, p.git("show", "--format=", "--name-only", commit).split()))
+        return found
+
+    def test_the_formatter_runs_on_the_files_a_change_touches_and_its_change_is_a_commit_of_its_own(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        work = p.worktree(nn)
+        p.write("api/api.py", self.SPACED, base=work)
+        p.write("api/notes.md", "Notes.   \n", base=work)  # no file the formatter is for
+        self.fixes()
+        p.queue_reviews(clean())
+        shipped = p.rail("advance", nn)
+        # In the project's folder, on the file by its path from there: the check that follows passes for it.
+        self.assertEqual(self.fixes(), ["uv api: run ruff format --force-exclude api.py"])
+        self.assertEqual(ran(shipped, "verify"), ["api"])
+        (receipt,) = [s for s in shipped["steps"] if s["step"] == "fix"]
+        self.assertEqual((receipt["status"], receipt["result"]), ("ran", "pass"))
+        self.assertIn("api/api.py", receipt["detail"])
+        branch = "1-answer-201"
+        self.assertEqual(self.fix_commits(p, branch), [("1: formatter and safe fixes", ["api/api.py"])])
+        self.assertEqual(p.git("show", f"{branch}:api/api.py"), "def handle():\n    return 201\n")
+        self.assertEqual(p.git("show", f"{branch}:api/notes.md"), "Notes.   \n")
+        self.assertEqual(p.git("status", "--porcelain", cwd=work), "")
+        # CI checks the commit it is given and changes nothing.
+        self.assertTrue(self.ci(p, branch)["ok"])
+        self.assertEqual(self.fixes(), [])
+
+    def test_a_change_with_nothing_to_format_gets_no_commit_and_no_receipt(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", "def handle():\n    return 201\n", base=p.worktree(nn))
+        p.queue_reviews(clean())
+        shipped = p.rail("advance", nn)
+        self.assertEqual(self.fixes(), ["uv api: run ruff format --force-exclude api.py"])
+        self.assertEqual([s for s in shipped["steps"] if s["step"] == "fix"], [])
+        self.assertEqual(self.fix_commits(p, "1-answer-201"), [])
+
+    def test_what_a_fix_changes_outside_the_change_is_put_back(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        work = p.worktree(nn)
+        p.write("api/api.py", self.SPACED, base=work)
+        p.queue_reviews(clean())
+        shipped = p.rail("advance", nn, env_extra={"SHOP_STRAY": "1"})  # it writes to README.md and leaves a file
+        self.assertEqual(shipped["state"], "merge-ready")
+        self.assertEqual(self.fix_commits(p, "1-answer-201"), [("1: formatter and safe fixes", ["api/api.py"])])
+        self.assertEqual(p.git("diff", "--name-only", "main...1-answer-201", "--", "README.md", "formatter.tmp"), "")
+        self.assertEqual(p.git("status", "--porcelain", cwd=work), "")
+        self.assertFalse(os.path.exists(os.path.join(work, "formatter.tmp")))
+
+    def test_a_fix_that_fails_is_said_and_the_checks_say_what_is_wrong(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", self.SPACED, base=p.worktree(nn))
+        failed = p.rail("advance", nn, expect=3, env_extra={"SHOP_FIX_FAILS": "1"})
+        (receipt,) = [s for s in failed["steps"] if s["step"] == "fix"]
+        self.assertEqual(receipt["result"], "pass")  # a fix fails no ship
+        self.assertIn("uv run ruff format --force-exclude in api exited 2", receipt["detail"])
+        self.assertEqual(failed["reason"]["code"], "STEP_FAILED")
+        self.assertIn("failed at 'verify:api'", failed["action"]["brief"])
+        self.assertNotIn("fix step", failed["action"]["brief"])  # nothing was changed, so nothing is said of it
+        # The next ship fixes it, and its brief would have named the file had the ship failed after it.
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", nn)["state"], "merge-ready")
+        self.assertEqual(self.fix_commits(p, "1-answer-201"), [("1: formatter and safe fixes", ["api/api.py"])])
+
+    def test_a_ship_that_fails_after_a_fix_names_the_files_it_changed(self):
+        p = self.shop()
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", self.SPACED + "# BROKEN\n", base=p.worktree(nn))
+        failed = p.rail("advance", nn, expect=3)
+        self.assertIn("failed at 'verify:api'", failed["action"]["brief"])
+        self.assertIn("Rail's fix step ran the formatter and the safe fixes on the files you changed, and committed"
+                      " what they changed: api/api.py. Read a file again before you edit it.", failed["action"]["brief"])
+
+    def test_an_entry_that_replaces_verify_drops_the_profiles_fix_and_may_name_its_own(self):
+        entry = ('\n[[projects]]\nname = "web"\nverify = "true"\n'
+                 '\n[[projects]]\nname = "api"\nverify = "true"\nfix = "echo own $(pwd -P | sed s,.*/,,) >> \\"$SHOP_LOG.fix\\""\n')
+        p = self.shop(config=CONFIG + entry)
+        nn, _ = self.claim(p, "Raise the total", ["web/**", "api/**"])
+        work = p.worktree(nn)
+        p.write("web/index.ts", "export const total = 2   \n", base=work)
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", nn)["state"], "merge-ready")
+        self.assertEqual(self.fixes(), [])  # web's own verify: Rail's formatter is not its formatter
+        self.assertEqual(p.git("show", "1-raise-the-total:web/index.ts"), "export const total = 2   \n")
+        self.assertEqual(p.rail("advance", nn)["state"], "merged")
+
+        nn, _ = self.claim(p, "Answer 201", ["api/**"])
+        p.write("api/api.py", "def handle():\n    return 201\n", base=p.worktree(nn))
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", nn)["state"], "merge-ready")
+        self.assertEqual(self.fixes(), ["own api"])  # the entry's command, as it is, in the project's folder
 
 
 class Reach(ShopTest):
@@ -409,6 +543,10 @@ class Uncovered(ShopTest):
                           "project web": "pass", "coverage": "pass"})
 
 
+# npm's lint and types parts: the project's own oxlint and tsc where it has them, and the machine's where it does not.
+ON_PATH = 'PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" '
+
+
 def derived(files, config=None):
     """The projects of a tree given as {path: text}, as the engine works them out, by name."""
     engine()
@@ -440,7 +578,9 @@ class Workspaces(RailTest):
             "packages/old": ("packages/old", None, []), "packages/ui": ("packages/ui", "@shop/ui", [])})
         web = found.by_name["apps/web"]
         self.assertEqual(web["setup"], "pnpm install --frozen-lockfile --ignore-scripts --filter @shop/web...")
-        self.assertEqual(web["verify"], "pnpm --filter @shop/web exec oxlint --deny-warnings && pnpm --filter @shop/web exec"
+        self.assertEqual(web["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
+                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' &&"
+                         " pnpm --filter @shop/web exec oxlint --deny-warnings && pnpm --filter @shop/web exec"
                          " tsc --noEmit && pnpm --filter @shop/web test && { git diff --quiet \"$RAIL_BASE\"...HEAD --"
                          " ':(top)pnpm-lock.yaml' || pnpm audit; }")
         self.assertNotIn("tsc", found.by_name["apps/admin"]["verify"])  # no tsconfig.json
@@ -471,6 +611,92 @@ class Workspaces(RailTest):
         files["tools/report/package.json"] = '{"name": "notes-report"}'
         self.assertEqual(sorted(derived(files).by_name), ["tools/report"])
 
+    def test_the_workspaces_of_a_package_json_under_npm(self):
+        # npm links a member by its name whatever the range says, so any version of a member's package is a use.
+        found = derived({
+            "package.json": '{"name": "shop", "private": true, "workspaces": ["./apps/*/", "packages/*", "!packages/old"],'
+                            ' "devDependencies": {"typescript": "5.9.3"}}',
+            "package-lock.json": "{}", "tsconfig.json": "{}",
+            "apps/web/package.json": '{"name": "@shop/web", "dependencies": {"@shop/ui": "^1.0.0", "react": "^19.0.0"}}',
+            "apps/web/tsconfig.json": "{}", "apps/web/src/main.ts": "",
+            "apps/admin/package.json": '{"name": "@shop/admin", "devDependencies": {"@shop/ui": "*"},'
+                                       ' "peerDependencies": {"@shop/web": "1.0.0"}}',
+            "packages/ui/package.json": '{"name": "@shop/ui"}', "packages/ui/tsconfig.json": "{}",
+            "packages/old/package.json": '{"name": "@shop/old", "dependencies": {"@shop/ui": "^1.0.0"}}'})
+        self.assertEqual(shown(found, "folder", "member", "uses", "workspace", "manager"), {
+            "apps/admin": ("apps/admin", "@shop/admin", ["apps/web", "packages/ui"], "", "npm"),
+            "apps/web": ("apps/web", "@shop/web", ["packages/ui"], "", "npm"),
+            "packages/old": ("packages/old", None, [], None, "pnpm"),  # left out by `!`: a project of its own
+            "packages/ui": ("packages/ui", "@shop/ui", [], "", "npm")})
+        web = found.by_name["apps/web"]
+        # npm in a member's folder installs that member alone, so a member installs the whole workspace from its root.
+        self.assertEqual(web["setup"], 'npm ci --ignore-scripts --prefix "$(npm prefix)"')
+        self.assertEqual(web["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
+                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' && " + ON_PATH + "oxlint"
+                         " --deny-warnings && " + ON_PATH + "tsc --noEmit && npm test && { git diff --quiet"
+                         " \"$RAIL_BASE\"...HEAD -- ':(top)package-lock.json' || npm audit; }")
+        self.assertEqual([f["run"] for f in web["fix"]], [
+            'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}', "oxfmt --no-error-on-unmatched-pattern {files}"])
+        engine()
+        from rail import layout
+        self.assertEqual(layout.reach(found, found, ["packages/ui/src/button.ts"]), ["packages/ui", "apps/web", "apps/admin"])
+        self.assertEqual(layout.reach(found, found, ["package-lock.json"]), ["packages/ui", "apps/web", "apps/admin"])
+        self.assertEqual(layout.reach(found, found, ["package.json"]), ["packages/ui", "apps/web", "apps/admin"])
+        self.assertEqual(layout.reach(found, found, ["apps/admin/src/main.ts"]), ["apps/admin"])
+
+    def test_the_workspaces_of_a_package_json_under_yarn_and_bun(self):
+        files = {"package.json": '{"name": "notes", "workspaces": {"packages": ["tools/*"], "nohoist": ["**/x"]}}',
+                 "yarn.lock": "", "src/notes.ts": "",
+                 "tools/report/package.json": '{"name": "notes-report", "dependencies": {"notes": "workspace:^"}}',
+                 "tools/report/tsconfig.json": "{}",
+                 "tools/count/package.json": '{"name": "notes-count", "dependencies": {"notes-report": "^0.1.0"}}'}
+        found = derived(files)
+        # The root is a project, as in a pnpm workspace, when a member depends on its package.
+        self.assertEqual(shown(found, "folder", "member", "uses", "manager"), {
+            "root": ("", "notes", [], "yarn"), "tools/count": ("tools/count", "notes-count", ["tools/report"], "yarn"),
+            "tools/report": ("tools/report", "notes-report", ["root"], "yarn")})
+        report = found.by_name["tools/report"]
+        # Yarn installs the whole workspace from any folder; a member finds the root's tsc only with `run -T`.
+        self.assertEqual(report["setup"], "yarn install --immutable")
+        self.assertIn("yarn exec -- oxlint --deny-warnings && yarn run -T tsc --noEmit && yarn test", report["verify"])
+        self.assertEqual(found.by_name["root"]["setup"], "yarn install --immutable")  # at the root, -T names the root
+        engine()
+        from rail import layout
+        self.assertEqual(layout.reach(found, found, ["src/notes.ts"]), ["root", "tools/report", "tools/count"])
+        files["bun.lock"] = files.pop("yarn.lock")
+        found = derived(files)
+        self.assertEqual(shown(found, "manager", "setup"), {
+            name: ("bun", "bun install --frozen-lockfile --ignore-scripts") for name in ("root", "tools/count", "tools/report")})
+        self.assertIn("bunx oxlint --deny-warnings && bunx tsc --noEmit && bun run test",
+                      found.by_name["tools/report"]["verify"])
+        # With no member that depends on it, the root holds the tools and is no project.
+        files["tools/report/package.json"] = '{"name": "notes-report"}'
+        self.assertEqual(sorted(derived(files).by_name), ["tools/count", "tools/report"])
+
+    def test_a_pnpm_workspace_file_wins_over_the_workspaces_of_its_package_json(self):
+        # pnpm reads its own file only, and links a member only with `workspace:`.
+        found = derived({
+            "package.json": '{"name": "shop", "workspaces": ["libs/*"]}', "pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+            "pnpm-lock.yaml": "", "apps/web/package.json": '{"name": "web", "dependencies": {"api": "^1.0.0"}}',
+            "apps/api/package.json": '{"name": "api"}', "libs/x/package.json": '{"name": "x"}'})
+        self.assertEqual(shown(found, "member", "uses"), {"apps/api": ("api", []), "apps/web": ("web", []),
+                                                          "libs/x": (None, [])})
+        # A `workspaces` field that is no list names no member.
+        found = derived({"package.json": '{"name": "shop", "workspaces": "apps/*"}', "apps/web/package.json": "{}"})
+        self.assertEqual(shown(found, "member"), {"root": (None,)})
+
+    def test_a_workspace_file_that_names_no_member_is_no_workspace_and_one_that_names_the_root_makes_it_a_member(self):
+        # A pnpm-workspace.yaml kept for its catalogs: the root's package is the project, as with no such file.
+        files = {"package.json": '{"name": "ni"}', "pnpm-workspace.yaml": "packages: []\ncatalogs:\n  dev:\n    vitest: ^4\n",
+                 "pnpm-lock.yaml": "", "src/ni.ts": "", "test/fixtures/app/package.json": '{"name": "app"}'}
+        self.assertEqual(shown(derived(files), "folder", "workspace"), {"root": ("", None)})
+        # "." names the root's package as a member, whatever the members depend on.
+        files.update({"pnpm-workspace.yaml": "packages:\n  - '.'\n  - adapters/*\n",
+                      "adapters/bun/package.json": '{"name": "@ni/bun", "peerDependencies": {"ni": ">=1"}}'})
+        found = derived(files)
+        self.assertEqual(shown(found, "member", "uses"), {"adapters/bun": ("@ni/bun", []), "root": ("ni", [])})
+        self.assertEqual(found.by_name["root"]["setup"], "pnpm install --frozen-lockfile --ignore-scripts")
+
     def test_a_go_work_file(self):
         found = derived({
             "go.work": "go 1.24\n\nuse (\n\t./api\n\t./lib/money\n)\n", "go.work.sum": "",
@@ -484,7 +710,7 @@ class Workspaces(RailTest):
             "tools/gen": ("tools/gen", None, [])})
         api = found.by_name["api"]
         self.assertEqual((api["setup"], api["workspace"]), ("go mod download", ""))
-        self.assertIn("go test -race ./...", api["verify"])  # in the module's folder, which names it
+        self.assertIn('go_tests.py" -race ./...', api["verify"])  # in the module's folder, which names it
         engine()
         from rail import layout
         self.assertEqual(layout.reach(found, found, ["lib/money/money.go"]), ["lib/money", "api"])
@@ -537,6 +763,40 @@ class Workspaces(RailTest):
         from rail import layout
         self.assertEqual(layout.reach(found, found, ["crates/money/src/lib.rs"]), ["crates/money", "crates/api", "crates/cli"])
 
+    def test_a_workspaces_own_file_below_a_project_at_the_root_is_its_members_alone(self):
+        found = derived({
+            "pyproject.toml": "[project]\nname = 'notes'\n", "uv.lock": "", "src/notes.py": "",
+            "rust/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n', "rust/Cargo.lock": "",
+            "rust/crates/notes/Cargo.toml": '[package]\nname = "notes"\nversion = "0.1.0"\n',
+            "rust/crates/notes/src/lib.rs": ""})
+        from rail import layout, sensors
+        # The root project's paths hold rust/Cargo.lock, and it is no code of that project: a lockfile of the
+        # workspace below it changes what the members build with, and nothing the Python project runs.
+        for path in ("rust/Cargo.lock", "rust/Cargo.toml"):
+            self.assertEqual(layout.reach(found, found, [path]), ["rust/crates/notes"], path)
+        self.assertEqual(layout.reach(found, found, ["uv.lock"]), ["root"])
+        self.assertEqual(layout.reach(found, found, ["rust/notes.md"]), ["root"])  # any other file there is the root's
+
+        class Stand:
+            config = {"sensors": sensors.merged([], layout.extras([found])["sensors"], [])}
+            projects_in_force, layouts_in_force = found.projects, [found]
+        due = {path: sorted({s["id"].split("-")[0] for s in sensors.due(Stand, [path]) if s.get("project")})
+               for path in ("rust/Cargo.lock", "uv.lock", "rust/crates/notes/src/lib.rs", "src/notes.py")}
+        # No Rust sensor reads a lockfile, and no Python sensor is due for one that is not Python's.
+        self.assertEqual(due, {"rust/Cargo.lock": [], "uv.lock": ["python"],
+                               "rust/crates/notes/src/lib.rs": ["rust"], "src/notes.py": ["python"]})
+
+    def test_a_file_of_a_project_the_change_adds_reaches_that_project_and_not_the_one_its_folder_was_in(self):
+        old = {"pyproject.toml": "[project]\nname = 'notes'\n", "uv.lock": "", "src/notes.py": "", "web/notes.md": ""}
+        base, branch = derived(old), derived({**old, "web/package.json": "{}", "web/pnpm-lock.yaml": "", "web/src/a.ts": ""})
+        from rail import layout
+        # On the base nothing was at web/src/a.ts, so no project there lost or gained a file by it.
+        self.assertEqual(layout.reach(branch, base, ["web/package.json", "web/pnpm-lock.yaml", "web/src/a.ts"]), ["web"])
+        # A file the base had was the root project's there: that project lost it to the new one.
+        self.assertEqual(layout.reach(branch, base, ["web/notes.md"]), ["root", "web"])
+        # A file the change removes is judged where it was.
+        self.assertEqual(layout.reach(base, branch, ["web/src/a.ts"]), ["root"])
+
     def test_two_languages_in_one_folder_nested_manifests_and_manifests_that_mark_nothing(self):
         files = {"svc/pyproject.toml": "[project]\nname = 'svc'\n", "svc/package.json": "{}", "svc/tools/package.json": "{}",
                  "docs/package.json": "{}", "vendor/x/go.mod": "module x\n", "web/node_modules/y/package.json": "{}",
@@ -569,6 +829,30 @@ class Extras(ShopTest):
         self.assertEqual(rules["result"], "fail")
         self.assertIn("api/api.py adds '# type: ignore'", failed["action"]["brief"])
         self.assertNotIn("web/gen.py", failed["action"]["brief"])
+
+    def test_a_projects_sensors_are_due_for_its_own_files_and_not_for_those_of_a_project_below_it(self):
+        # A Python project at the root holds every path, and a Go module in a folder of it: a change to the Go
+        # module alone is not the root's, so the root's sensors, which need its environment, do not start.
+        tree = os.path.join(self.tmp, "nested")
+        for path, text in {"pyproject.toml": '[project]\nname = "notes"\nversion = "0.1.0"\n', "uv.lock": "version = 1\n",
+                           "src/notes.py": "TOTAL = 1\n", "README.md": "# Notes\n",
+                           "go/go.mod": "module example.com/notes\n\ngo 1.22\n",
+                           "go/main.go": "package main\n\nfunc main() {}\n"}.items():
+            os.makedirs(os.path.dirname(os.path.join(tree, path)), exist_ok=True)
+            with open(os.path.join(tree, path), "w") as f:
+                f.write(text)
+        p = self.fixture(tree=tree, config="sensors_off = []\n" + CONFIG)
+        engine()
+        from rail import project as projectmod, sensors
+        proj = projectmod.Project(p.root)
+
+        def due(*files):
+            found = sensors.due(proj, list(files))
+            return ({s["id"].split("-")[0] for s in found if s.get("project")}, {s["id"] for s in found if not s.get("project")})
+        self.assertEqual(due("go/main.go"), ({"go"}, {"duplication", "complexity"}))
+        self.assertEqual(due("src/notes.py"), ({"python"}, {"duplication", "complexity"}))
+        self.assertEqual(due("README.md")[0], {"python"})  # a file of the root's, in no project below
+        self.assertEqual(due("go/main.go", "src/notes.py")[0], {"go", "python"})
 
 
 if __name__ == "__main__":
