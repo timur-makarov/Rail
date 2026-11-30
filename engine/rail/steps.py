@@ -810,7 +810,8 @@ def precheck(project, f):
     leaves out the rebase, the split offer, the second run that names a flake, the product and the triage, and it
     writes no event, so it is no attempt: the ship's own run is the one that counts. The fix step runs first, as in
     a ship, and its commit may be pushed by a save before the ship: [skip ci]. Returns (the step that failed or None,
-    its output, why the failure is not the worker's to mend or None, the files the fix step changed)."""
+    its output, why the failure is not the worker's to mend or None, the files the fix step changed, the failed
+    step's detail)."""
     t, ref = f.t, f.t.ref
     run = Run(project, t)
     project.use_trees(ref)
@@ -821,19 +822,20 @@ def precheck(project, f):
         check(project, t.id, Ticket(text or ""), ref, t.worktree, f.tier, run, project.patch_id(ref),
               accepted=f.accepted, drive=False)
     if not run.failure:
-        return None, "", None, fixed
+        return None, "", None, fixed, ""
     step, output = run.failure
     failed = [s for s in run.steps if s.get("result") == "fail"][-1]
+    detail = failed.get("detail") or ""
     # What a ship does not count as an attempt is not the worker's to mend either.
     if failed["status"] == "could_not_run":
-        return step, output, "the machine could not start it", fixed
+        return step, output, "the machine could not start it", fixed, detail
     if family(step) in ("verify", "checks", "sensors"):
         down = tools.down(project)
         if down:
-            return step, output, f"a tool the project declares is out of reach ({tools.down_said(down)})", fixed
+            return step, output, f"a tool the project declares is out of reach ({tools.down_said(down)})", fixed, detail
     if family(step) == "verify" and base_fails_verify(project, step):
-        return step, output, "it fails on the base branch too", fixed
-    return step, output, None, fixed
+        return step, output, "it fails on the base branch too", fixed, detail
+    return step, output, None, fixed, detail
 
 
 def ship_failed_brief(t, run):

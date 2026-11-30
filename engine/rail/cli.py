@@ -2169,6 +2169,8 @@ def cmd_work(project, args):
             checked = prechecked(project, nn) if rounds and worked["end"] == "done" else None
             if checked:
                 worked["checked"] = checked[0] or "pass"
+                if checked[4]:
+                    worked["checked_detail"] = checked[4]  # which sensor or check: the step's name does not say
         finally:
             work.record(project, nn, worked)  # whatever the checks did, the run and its cost are recorded
         detail = ", ".join(x for x in (worked["end"], f"{worked['turns']} turns" if "turns" in worked else "",
@@ -2185,7 +2187,7 @@ def cmd_work(project, args):
         mends, f = checked[0], facts[nn]
         result = dict(result, action=dict(result["action"], brief=work.mend_brief(nn, checked[0], checked[1], checked[3])))
     if checked:
-        step, _, why, _ = checked
+        step, _, why, _, _ = checked
         said = [f"{step} fails" if step else "", f"not the worker's to mend: {why}" if why else "",
                 f"after {mended} more {'run' if mended == 1 else 'runs'} of the worker" if mended else "",
                 f"{first} failed first" if first and not step else ""]
@@ -2200,7 +2202,8 @@ def cmd_work(project, args):
 def prechecked(project, nn):
     """After a worker's run, when `rail advance` would ship the ticket now: commit the work as advance does and run
     the ship's checks on it (steps.precheck). Returns (the step that failed or None, its output, why the failure is
-    not the worker's to mend or None, the files the fix step changed), or None when advance would not ship."""
+    not the worker's to mend or None, the files the fix step changed, the failed step's detail), or None when advance
+    would not ship."""
     tickets, facts = load(project)
     f = facts[nn]
     code, owner, _ = first_match(f)
@@ -2212,7 +2215,7 @@ def prechecked(project, nn):
         run = steps.Run(project, f.t)
         # [skip ci]: this commit may be pushed by a save before the ship, and the check that counts is the ship's.
         if not commit_work(project, f, run, f"{nn}: save work in progress [skip ci]"):
-            return run.failure[0], run.failure[1], None, []
+            return run.failure[0], run.failure[1], None, [], ""
         tickets, facts = load(project)
         return steps.precheck(project, facts[nn])
     finally:
