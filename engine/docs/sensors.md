@@ -61,7 +61,9 @@ them on. So Rail's repository holds none, and neither does a project's:
   of rules, and a ticket's to try.
 - **What runs.** `semgrep scan` on the files the change adds or edits, with `--metrics=off`,
   `--disable-version-check` and `--disable-nosem`: no usage data leaves the machine, and a `nosemgrep` comment
-  hides nothing. A finding reads `path:line: RULE: the rule's message`.
+  hides nothing. A finding reads `path:line: RULE: the rule's message`. A finding in a test file (the profile's
+  `tests` paths) is dropped, as Semgrep's own list of what to skip drops test folders: Rust's rule on
+  `std::env::temp_dir()` fired on the helper Rail's Rust sample's own tests make their files with.
 - **Which rules.** Of the language's folder (TypeScript reads `typescript` and `javascript`), the rules of a
   `security` folder that are in no `audit` folder below it: 131 rule files for Python, 78 for TypeScript, 19
   for Go, 10 for Rust. An `audit` rule marks a place to look at, and the folders of correctness, best practice,

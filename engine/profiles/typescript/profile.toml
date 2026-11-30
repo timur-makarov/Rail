@@ -139,11 +139,14 @@ fix = "Remove the export, the file or the dependency nobody uses, or the export 
 # Semgrep, with Semgrep's own rules for TypeScript and JavaScript, on the files a change touches (rail docs
 # sensors). The rules are fetched at the commit Rail's list names and are in no repository;
 # `sensors_off = ["*-semgrep"]` switches the sensor off in every language.
+# Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
+# made, or on a password written in the code, says nothing of a test.
 # Not tested with a model run: the fix line.
 [[sensors]]
 id = "typescript-semgrep"
 command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" typescript javascript'
 tools = ["semgrep", "semgrep-rules"]
+tests = false
 fix = "Do what the rule's message asks."
 
 # typescript-untested: the lines a change adds that no test ran. The project's `test` script runs once with coverage

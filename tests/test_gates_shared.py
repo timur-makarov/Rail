@@ -70,6 +70,16 @@ class Semgrep(Gate):
         self.assertIn(": python.no-os-system: Start a program with subprocess.run and a list, not with os.system."
                       ". Sensor python-semgrep: Do what the rule's message asks.", brief)
         self.assertIn("src/notes/store.py:", brief)
+        # The same call in a test file is no finding of this sensor: the security rules are not for tests. The
+        # type checker, which reads test files, has its own word on the call.
+        subprocess.run(["git", "checkout", "--quiet", "--", "."], cwd=work, check=True)
+        edit(work, "tests/test_show.py", "",
+             'import os\n\n\ndef test_the_folder_lists():\n    assert os.system("ls " + os.getcwd()) == 0\n')
+        brief = p.rail("sensors", "1", expect=3, env_extra=env)["action"]["brief"]
+        self.assertIn("tests/test_show.py:5: ", brief)
+        self.assertNotIn("python-semgrep", brief)
+        edit(work, "src/notes/store.py", "",
+             '\n\ndef show(path: str) -> int:\n    import os\n\n    return os.system("ls " + path)  # nosemgrep\n')
         # With no rules to read, the sensor checks nothing and says nothing: a folder a person names is theirs.
         self.assertNotIn("python-semgrep", p.rail("sensors", "1", expect=None)["action"].get("brief", ""))
 

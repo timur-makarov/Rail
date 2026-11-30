@@ -59,11 +59,14 @@ fix = "Change the code so the linter named in brackets has nothing to say; a //n
 # Semgrep, with Semgrep's own rules for Go, on the files a change touches (rail docs sensors). The rules are
 # fetched at the commit Rail's list names and are in no repository; `sensors_off = ["*-semgrep"]` switches the
 # sensor off in every language.
+# Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
+# made, or on a password written in the code, says nothing of a test.
 # Not tested with a model run: the fix line.
 [[sensors]]
 id = "go-semgrep"
 command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" go'
 tools = ["semgrep", "semgrep-rules"]
+tests = false
 fix = "Do what the rule's message asks."
 
 # Code a change leaves unreachable (rail docs sensors): the functions no main package and no test reaches, as
