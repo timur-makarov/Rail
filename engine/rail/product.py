@@ -15,7 +15,7 @@ import time
 
 from . import config as configmod
 from . import gitx
-from .util import could_not_run, run_shell, shell, tail
+from .util import could_not_run, run_shell, shell, shell_ended, tail
 
 KINDS = ("web", "api", "cli", "agent", "data", "integration", "mobile")
 NEEDS_IDENTITY = ("web", "api", "agent", "mobile")  # kinds a user signs in to: they need a seeded test identity
@@ -84,6 +84,7 @@ class Started:
                 code = proc.wait(timeout=limit)
             except subprocess.TimeoutExpired:
                 code = None
+            shell_ended()
             if code != 0:
                 missing = could_not_run(code)
                 said = missing or ("timeout: start has to return once the product is starting" if code is None

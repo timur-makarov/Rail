@@ -1,5 +1,6 @@
 """Git helpers. Everything the engine knows comes from git, so this module is the only one that runs it."""
 
+import atexit
 import os
 import subprocess
 import tempfile
@@ -18,18 +19,28 @@ class GitError(RailError):
 
 
 # One command derives a ticket's state several times, and each derivation asks git the same questions. The answers
-# to questions about refs and objects are kept until something can have changed them: any other git command, or a
-# shell command. Questions about a working tree's files (status, a diff against the files) are always asked again.
+# to questions about refs and objects are kept until something can have changed them: a git command that writes, or
+# a shell command. Questions about a working tree's files (status, a diff against the files) are always asked again,
+# but they change no ref or object, so the kept answers stay.
 _READS = {"rev-parse", "for-each-ref", "log", "ls-tree", "merge-base", "symbolic-ref", "check-attr", "patch-id",
           "remote", "cat-file"}
+_LOOKS = {"status", "diff", "ls-files", "grep", "show", "rev-list", "ls-remote"}
 _answers = {}
+# One `git cat-file --batch` for each folder reads the blobs; it is ended with the kept answers, so it never sees a
+# repository the answers would not.
+_readers = {}
 
 
 def forget():
     _answers.clear()
+    for reader in _readers.values():
+        reader.stdin.close()
+        reader.wait()
+    _readers.clear()
 
 
 util.AFTER_SHELL.append(forget)
+atexit.register(forget)
 
 
 def _reads_only(args):
@@ -46,6 +57,12 @@ def _reads_only(args):
     return False
 
 
+def _looks_only(args):
+    """Whether a git command writes nothing a kept answer depends on, though its own answer may change any time."""
+    sub = args[0] if args else ""
+    return sub in _LOOKS or (sub == "remote" and args[1:2] == ["get-url"])
+
+
 def git(args, cwd, check=True, input=None, env=None):
     key = None
     if _reads_only(args) and not env:
@@ -55,7 +72,7 @@ def git(args, cwd, check=True, input=None, env=None):
             if check and result.returncode != 0:
                 raise GitError(args, result)
             return result
-    else:
+    elif env or not _looks_only(args):
         forget()
     full_env = dict(os.environ)
     full_env.update(_ENV)
@@ -80,36 +97,52 @@ def ok(args, cwd):
     return git(args, cwd, check=False).returncode == 0
 
 
+def refs(cwd):
+    """{ref name: (object, its type)} for every ref, from one for-each-ref that the other questions share."""
+    lines = out(["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)"], cwd).splitlines()
+    return {name: (sha, kind) for sha, kind, name in (line.split(" ", 2) for line in lines)}
+
+
 def rev(ref, cwd):
     """The commit a ref names, or None."""
+    if ref.startswith("refs/"):  # a full ref name: git looks for exactly this ref before any other reading of it
+        sha, kind = refs(cwd).get(ref, (None, None))
+        if kind == "commit":
+            return sha
     result = git(["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd, check=False)
     return result.stdout.strip() or None
 
 
 def read_blobs(specs, cwd):
-    """Read many 'ref:path' blobs in one call. Missing ones come back as None."""
-    if not specs:
-        return {}
-    key = ("cat-file --batch", tuple(specs), cwd)
-    if key in _answers:
-        return dict(_answers[key])
-    result = subprocess.run(
-        ["git", "cat-file", "--batch"], cwd=cwd, input="\n".join(specs).encode() + b"\n",
-        capture_output=True, check=True,
-    )
-    data, pos, found = result.stdout, 0, {}
+    """Read many 'ref:path' blobs. Missing ones come back as None."""
+    found = {}
     for spec in specs:
-        end = data.index(b"\n", pos)
-        header = data[pos:end].decode()
-        pos = end + 1
-        if header.endswith(" missing") or header.endswith(" ambiguous"):
-            found[spec] = None
-            continue
-        size = int(header.split()[2])
-        found[spec] = data[pos:pos + size].decode("utf-8", errors="replace")
-        pos += size + 1
-    _answers[key] = dict(found)
+        key = ("cat-file", spec, cwd)
+        if key not in _answers:
+            _answers[key] = _read_blob(spec, cwd)
+        found[spec] = _answers[key]
     return found
+
+
+def _read_blob(spec, cwd):
+    if "\n" in spec:
+        return None  # the batch takes one name a line, so it can't be asked for this one
+    reader = _readers.get(cwd)
+    if reader is None:
+        reader = _readers[cwd] = subprocess.Popen(["git", "cat-file", "--batch"], cwd=cwd, stdin=subprocess.PIPE,
+                                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        reader.stdin.write(spec.encode() + b"\n")
+        reader.stdin.flush()
+    except BrokenPipeError:
+        pass  # it has ended: the header below is empty
+    header = reader.stdout.readline().decode()
+    if not header:
+        raise RailError(f"git cat-file --batch failed in {cwd}", code="GIT")
+    if header.endswith(" missing\n") or header.endswith(" ambiguous\n"):
+        return None
+    size = int(header.split()[2])
+    return reader.stdout.read(size + 1)[:size].decode("utf-8", errors="replace")
 
 
 def commit_files(cwd, parent, files, message):

@@ -13,7 +13,7 @@ import threading
 import time
 
 from .project import event, parse_events
-from .util import shell
+from .util import shell, shell_ended
 
 # The answers whose brief a worker does: a ticket's agent work, after which the runner runs rail advance NN.
 CODES = ("TICKET_LINT", "VERIFY_ASSUMPTIONS", "IMPLEMENT", "REVERT", "STEP_FAILED", "RED_CHECK", "ANSWER_FINDINGS", "CONFLICT",
@@ -103,6 +103,7 @@ def _run(project, command, cwd, env, brief, save, minutes):
             next_save = time.monotonic() + period
     for thread in threads[1:]:
         thread.join(timeout=5)  # a process the command left behind may hold its output open: don't wait for it
+    shell_ended()
     return code, out, err, time.monotonic() - began
 
 
@@ -328,6 +329,14 @@ def flush(project, nn):
     if not held:
         return False
     t = project.tickets().get(nn)
+    if t and t.dropped_mark:
+        # The ticket was dropped, by the worker's own run maybe: its journal went with its branch, and the drop mark
+        # keeps what it cost, which rail stats and the day's budget read.
+        usd = round(sum(e.get("cost_usd") or 0 for e in held), 4)
+        if usd and not project.mark_dropped(nn, update=lambda note: _with_cost(note, usd)):
+            return False
+        project.cache_write("worked", nn, None)
+        return True
     if not t or t.rebasing or not t.name:
         return False
     from .cli import ensure_local
@@ -335,3 +344,15 @@ def flush(project, nn):
     project.append_events(t, held, "work")
     project.cache_write("worked", nn, None)
     return True
+
+
+def _with_cost(note, usd):
+    """A drop mark's note with `usd` more in what the ticket cost."""
+    try:
+        kept = json.loads(note) if note.strip() else {}
+    except ValueError:
+        kept = {}
+    kept = kept if isinstance(kept, dict) else {}
+    dropped = kept["dropped"] if isinstance(kept.get("dropped"), dict) else {}
+    dropped["cost_usd"] = round((dropped.get("cost_usd") or 0) + usd, 4)
+    return json.dumps(dict(kept, dropped=dropped), separators=(",", ":"))

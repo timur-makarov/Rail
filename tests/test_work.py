@@ -383,8 +383,8 @@ class AfterDropped(RailTest):
     """Ticket 2 comes after ticket 1, and ticket 1 is dropped: on AUTO the decision is the contract writer's, and a
     script that drives Rail with next, work and advance goes through it."""
 
-    def chain(self):
-        p = self.fixture(config=WORK)
+    def chain(self, p=None):
+        p = p or self.fixture(config=WORK)
         p.add(ticket(title="Add a status code", scope=("api/**",), check="grep -q 201 api/handlers.py"))
         p.add(ticket(front=('after = ["1"]',)))
         p.rail("drop", "1", "--reason", "not needed")
@@ -421,10 +421,24 @@ class AfterDropped(RailTest):
         done = p.rail("work", "2")
         self.assertEqual(done["reason"]["code"], "WORKED")
         self.assertEqual(p.work_log()[-1]["ran"][0]["code"], 0, p.work_log()[-1]["ran"][0]["output"])
-        self.assertEqual([e["code"] for e in events(p, ref="2-fix-add", name="worked", nn="2")], ["AFTER_DROPPED"])
+        # The ticket's journal went with its branch, and the drop mark keeps what the run cost.
+        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*"), "")
+        with open(p.path(".git", "rail", "ids", "2.dropped")) as f:
+            self.assertEqual(json.load(f)["dropped"]["cost_usd"], 0.25)
         after = p.rail("advance", "2")
         self.assertEqual(after["state"], "dropped")
         self.assertEqual(p.rail("next")["reason"]["code"], "NO_WORK")
+
+    def test_with_a_remote_the_runs_cost_goes_into_the_mark_on_the_counter_branch(self):
+        p = self.chain(self.remote_pair(config=WORK)[0])
+        p.queue_work({"run": [rail_in_worker("drop", "2", "--reason", shlex.quote("it only made sense with the status code"))]})
+        self.assertEqual(p.rail("work", "2")["reason"]["code"], "WORKED")
+        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*", "refs/remotes/origin/2-*"), "")
+        p.git("fetch", "--quiet", "origin", "+refs/heads/rail/ids:refs/remotes/origin/rail/ids")
+        log = p.git("log", "--format=%s%x1f%b%x1e", "origin/rail/ids").split("\x1e")
+        newest = next(body for subject, _, body in (e.strip().partition("\x1f") for e in log) if subject == "rail drop 2")
+        self.assertEqual(json.loads(newest)["dropped"]["cost_usd"], 0.25)
+        self.assertEqual(p.rail("stats")["stats"]["drops"]["cost_usd"], 0.25)
 
 
 def budget(**caps):
