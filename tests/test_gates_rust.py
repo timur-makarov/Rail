@@ -208,6 +208,20 @@ class Untested(Sample):
              "    }\n\n" + UNIT)
         self.assertEqual(self.sensed(p, 0), "")
 
+    def test_a_line_that_is_only_a_string_of_a_table_is_code(self):
+        p, work = self.claimed()
+        # No test calls the function. A line that holds one string of its table is code no test ran, though it is
+        # all commas and brackets once its strings are blanked; the lines that close the table and the function
+        # are not.
+        edit(work, LIB, TESTS, "pub fn examples() -> [&'static str; 2] {\n    [\n        \"sd before after\",\n"
+             "        \"sd -F '((([])))' ''\",\n    ]\n}\n\n" + TESTS)
+        brief = self.sensed(p, 3)
+        first = line_of(work, LIB, '        "sd before after",')
+        for n in (first - 2, first, first + 1):
+            self.assertIn(f"{LIB}:{n}: no test ran this line", brief)
+        for n in (first + 2, first + 3):
+            self.assertNotIn(f"{LIB}:{n}:", brief)
+
     def test_an_old_line_fails_nothing_and_a_change_to_tests_alone_starts_nothing(self):
         p, work = self.claimed(base={LIB: HALVED + "\n"})
         edit(work, "crates/notes/tests/numbers.rs", "",
