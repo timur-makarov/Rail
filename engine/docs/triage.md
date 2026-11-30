@@ -222,8 +222,8 @@ file around the comment, and the ticket's `## Why` and Done Contract.
 
 | Answer | Means | Evidence the engine checks | What the engine does |
 |---|---|---|---|
-| `holds` | The sensor misreads the line, or the contract requires the line as it is | Where the contract requires it: the quoted Done Contract line or `## Why` sentence is in the ticket. None where the sensor misreads the line | Records it; the ticket goes on |
-| `does-not-hold` | The sensor is right about the line, and the contract does not require it | None | Fails `triage`; the worker takes the comment out and mends the line |
+| `holds` | The sensor misreads the line, the contract requires the line as it is, or what the sensor asks for cannot be done to the line and the code cannot do without it (a guard that no test can reach) | Where the contract requires it: the quoted Done Contract line or `## Why` sentence is in the ticket. None otherwise | Records it; the ticket goes on |
+| `does-not-hold` | The sensor is right about the line, what it asks for can be done, and the contract does not require the line | None | Fails `triage`; the worker takes the comment out and mends the line |
 
 **`decided`.** A `VERIFIED: decided, not checked:` row says that nobody could check an assumption, so its
 author chose (`rail docs tickets`). Each such row the ticket has at ship, and the base branch's copy of the

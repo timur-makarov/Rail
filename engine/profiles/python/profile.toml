@@ -132,7 +132,7 @@ id = "python-undeclared"
 command = 'python3 "$RAIL_ENGINE/sensors/deptry_check.py"'
 tools = ["uv", "deptry"]
 tests = false
-fix = "Declare the package in the project's manifest with its package manager (uv add NAME, poetry add NAME), so that the lockfile holds it too. Never declare a package to quiet this: first see that it exists under that name and is the one you mean."
+fix = "Declare the package in the project's manifest with its package manager (uv add NAME, poetry add NAME), so that the lockfile holds it too, when the manifest is inside the ticket's scope; when it is not, write the code without the package or with one the manifest declares. Never declare a package to quiet this: first see that it exists under that name and is the one you mean."
 
 # Code a change leaves with nothing referring to it (rail docs sensors): vulture's findings, less every name that
 # is written anywhere else in the repository. It compares with the base, so what was unused before fails nothing,

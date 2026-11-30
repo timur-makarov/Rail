@@ -630,11 +630,14 @@ question(
     " adds.",
     "A sensor reported the line, and the author's comment says the sensor is wrong about it. Does the comment's"
     " reason hold?",
-    {"holds": {"means": "the sensor misreads the line, or the contract requires the line as it is.", "then": GO,
+    {"holds": {"means": "the sensor misreads the line, the contract requires the line as it is, or what the sensor"
+                        " asks for cannot be done to this line and the code cannot do without it (a guard that no test"
+                        " can reach).", "then": GO,
                "evidence": "where the contract requires the line, the Done Contract line or the sentence of ## Why"
-                           " that requires it, word for word; none where the sensor misreads the line.",
+                           " that requires it, word for word; none otherwise.",
                "check": quoted_in_ticket, "optional": True},
-     "does-not-hold": {"means": "the sensor is right about the line, and the contract does not require it.",
+     "does-not-hold": {"means": "the sensor is right about the line, what it asks for can be done, and the contract"
+                                " does not require the line.",
                        "then": STOP,
                        "told": "Take the comment out and mend the line so that the sensor passes."}},
     _find_sensor_exempt, _show_sensor_exempt, once=True)

@@ -74,7 +74,9 @@ class SensorComment(RailTest):
         for text in ("# One question about ticket 1 (Q1, sensor-exempt)", "Does the comment's\nreason hold?".replace("\n", " "),
                      "- src/calc.py:12: the word FIXME (sensor words)", "What sensor words asks for: Say it another way.",
                      f"   11      {COMMENT}", '   12      return text.count("FIXME")',
-                     "- `holds`: the sensor misreads the line, or the contract requires the line as it is.",
+                     "- `holds`: the sensor misreads the line, the contract requires the line as it is, or what the"
+                     " sensor asks for cannot be done to this line and the code cannot do without it (a guard that no"
+                     " test can reach).",
                      "It lets the change through.", "- `does-not-hold`:", "It stops the change.",
                      f"## The ticket's Done Contract\n- Check: `{CHECK_ADD}`"):
             self.assertIn(text, brief)

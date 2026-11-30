@@ -127,6 +127,10 @@ class NewDependencies(RailTest):
         self.assertEqual((self.step(failed)["result"], self.step(failed)["detail"]), ("fail", "1 of 1 refused"))
         self.assertIn("left-padd (package.json): the record has no package of that name on npm.", failed["action"]["brief"])
         self.assertEqual([s["status"] for s in failed["steps"] if s["step"] in ("verify", "checks")], ["not_run", "not_run"])
+        # The next worker run is given the same failure, not the ticket's first brief.
+        again = p.rail("next")
+        self.assertEqual(again["reason"]["code"], "STEP_FAILED", again)
+        self.assertIn("left-padd (package.json): the record has no package of that name on npm.", again["action"]["brief"])
 
         p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "1.3.0"}}\n', base=p.worktree("1"))
         p.queue_reviews(clean())
@@ -211,6 +215,20 @@ class NewDependencies(RailTest):
         self.assertLess(names.index("dependencies"), names.index("setup"))
         self.assertTrue(os.path.exists(mark))
 
+    def test_a_package_the_lock_already_held_for_another_is_looked_up_at_the_version_it_holds(self):
+        lock = '{"packages": {"node_modules/left-pad": {"version": "1.3.0"}}}\n'
+        p = self.fixture(config=self.config(), files={
+            "src/calc.py": "def add(a, b):\n    return a - b\n", "package.json": '{"name": "x", "dependencies": {}}\n',
+            "package-lock.json": lock})
+        p.add(ticket(scope=("src/**", "package.json")))
+        p.rail("next")
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n", base=p.worktree("1"))
+        # Declared with a range and no pin, and the lock is as it was: the version is the one the lock holds.
+        p.write("package.json", '{"name": "x", "dependencies": {"left-pad": "^1.0.0"}}\n', base=p.worktree("1"))
+        p.queue_reviews(clean())
+        went = p.rail("advance", "1")
+        self.assertEqual((self.step(went)["result"], self.step(went)["detail"]), ("pass", "1 new: left-pad 1.3.0"))
+
     def test_a_record_out_of_reach_is_could_not_run_and_costs_no_attempt(self):
         self.server.shutdown()
         self.server.server_close()
@@ -222,6 +240,10 @@ class NewDependencies(RailTest):
         (e,) = [e for e in events(p, "step") if e["step"] == "dependencies"]
         self.assertEqual(e.get("counted"), False)
         self.assertIn("Nothing was checked.", failed["action"]["brief"])
+        # A second time in a row it is the tool that is down, and the ticket waits for a person (rail docs retries).
+        self.assertEqual(p.rail("next")["reason"]["code"], "STEP_FAILED")
+        self.assertEqual(p.rail("advance", "1", expect=3)["reason"]["code"], "TOOL_DOWN")
+        self.assertEqual(p.rail("next")["reason"]["code"], "WAITING_PERSON")
 
     def test_no_new_name_a_private_name_a_local_one_and_the_switch_run_no_lookup(self):
         p = self.project(text='{"name": "x", "dependencies": {"left-pad": "1.0.0"}}\n', extra='private = ["@acme/*"]\n')

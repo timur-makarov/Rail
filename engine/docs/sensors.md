@@ -92,8 +92,9 @@ nothing.
   project's are not read, so an `omit` or a `# pragma: no cover` hides nothing.
 - **What is no finding.** A line that is no code (a comment, a blank line, a declaration); a test file; a
   generated file; a change that touches only test files, which starts nothing.
-- **A line that cannot have a test** is answered with a `SENSOR(NN): why` comment on it, as for any sensor,
-  and a triage run judges the reason against the ticket (`rail docs triage`).
+- **A line no test can reach** is deleted. Where the code cannot do without it (a guard the compiler or the
+  linter asks for), it stays with a `SENSOR(NN): why` comment on it, as for any sensor, and a triage run judges
+  the reason against the ticket (`rail docs triage`).
 - **Tests that fail with coverage on** are "could not run", not a pass: `verify` passed the same tests
   without it, so the cause is the measuring, and the sensor prints the tests' output.
 - **A line counts as run when any part of it ran.** A condition on one line with its body is run when the

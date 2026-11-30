@@ -188,7 +188,8 @@ LOCKS = {"npm": ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock")
 
 def locked(project, ref, system, manifest, name):
     """The version of `name` that the nearest lockfile at or above the manifest holds on the branch and did not hold
-    on the base, when it is one version; else None."""
+    on the base, when it is one version. A package the base's lock already held for another package's sake, and the
+    change now declares, has no version that is new: the one version the lock holds is it. Else None."""
     folder = posixpath.dirname(manifest)
     while True:
         for lock in LOCKS.get(system, ()):
@@ -199,7 +200,8 @@ def locked(project, ref, system, manifest, name):
                 continue
             read = (lambda text, lock=lock: _npm_lock(lock, text, name)) if system == "npm" else \
                 (lambda text: _toml_lock(system, text, name))
-            new = read(now) - read(texts.get(f"{project.base_ref}:{path}") or "")
+            held = read(now)
+            new = held - read(texts.get(f"{project.base_ref}:{path}") or "") or held
             return next(iter(new)) if len(new) == 1 else None
         if not folder:
             return None

@@ -142,7 +142,7 @@ tools = ["fallow"]
 compare = "tool"
 relative_to = "workspace"                                  # a member is read with its whole workspace
 # Not tested with a model run: the fix line.
-fix = "Remove the export, the file or the dependency nobody uses, or the export keyword the module alone needs; declare a package the code imports with the package manager, after seeing that it exists under that name; break a cycle by moving what both modules share into a third."
+fix = "Remove the export, the file or the dependency nobody uses, or the export keyword the module alone needs; declare a package the code imports with the package manager, after seeing that it exists under that name, or where the manifest is outside the ticket's scope write the code without it; break a cycle by moving what both modules share into a third."
 
 # Semgrep, with Semgrep's own rules for TypeScript and JavaScript, on the files a change touches (rail docs
 # sensors). The rules are fetched at the commit Rail's list names and are in no repository;
