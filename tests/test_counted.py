@@ -183,6 +183,23 @@ class Counted(RailTest):
         self.assertEqual((here["journal"]["verify"]["ran"], here["steps"]), (3, {"verify": {"ran": 2, "skipped": 1}}))
         self.assertEqual(events(q, "question", "2-tidy"), [])
 
+    def test_a_projects_first_ticket_is_counted_against_the_base_though_no_journal_holds_a_count(self):
+        p = self.fixture(config=config(), files={
+            "src/calc.py": "def add(a, b):\n    return a + b\n", "src/flags.py": "SLOW = True\n",
+            "tests/test_calc.py": SUITE})
+        check = CHECK.replace("calc.add(2, 3) == 5", "calc.sub(5, 3) == 2")
+        p.add(ticket(scope=("src/**", "tests/**"), check=check))
+        p.rail("next")
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n",
+                base=p.worktree("1"))
+        p.write("src/flags.py", "SLOW = False\n", base=p.worktree("1"))
+        p.queue_reviews(said("lost", "flags.py switches two tests off, and the ticket asks for sub."))
+        stopped = p.rail("advance", "1", expect=3)
+        (here,) = events(p, "base_counts", "1-fix-add")
+        self.assertEqual((here["steps"], here["journal"]), ({"verify": {"ran": 3, "skipped": 0}}, {}))
+        self.assertEqual([(q["type"], q["key"]) for q in events(p, "question", "1-fix-add")], [("fewer-tests", "verify")])
+        self.assertEqual(stopped["steps"][-1]["detail"], "Q1 fewer-tests: lost")
+
     def test_a_run_of_no_test_fails_verify_and_a_base_that_runs_none_is_a_red_base(self):
         p = self.project()
         self.first(p)
@@ -213,3 +230,4 @@ class Counted(RailTest):
         p.queue_reviews(said("contract", evidence="- add counts one more for large numbers."), clean())
         self.assertEqual(p.rail("advance", "2")["state"], "merge-ready")
         self.assertEqual([q["type"] for q in events(p, "question", "2-tidy")], ["old-test"])
+        self.assertEqual(events(p, "base_counts", "2-tidy"), [])  # no count is taken for a question that is not asked

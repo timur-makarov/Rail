@@ -498,18 +498,19 @@ def new_tests(project, t, ticket, ref, patch_id):
 
 def base_counts(project, t, ref, patch_id, run):
     """Count the base branch's tests on this machine, and return the base_counts event: for each verify step of this
-    ship that ran fewer tests than the base branch's journal last recorded for it, what the same command runs on the
-    base branch's code here, in a scratch worktree after the project's setup. The journal's count may come from
-    another machine, which has a service or a tool this one lacks; the count taken here is a fact about the change
-    (rail docs triage). It runs once for a patch, and only when a count fell, since it costs a setup and a test
-    run. None when no count fell, the patch already has its event, or something went wrong."""
+    ship that ran fewer tests than the base branch's journal last recorded for it, or that the journal holds no count
+    of (a project's first tickets), what the same command runs on the base branch's code here, in a scratch worktree
+    after the project's setup. The journal's count may come from another machine, which has a service or a tool this
+    one lacks; the count taken here is a fact about the change (rail docs triage). It runs once for a patch, and
+    only for such a step, since it costs a setup and a test run. None when there is no such step, the patch
+    already has its event, or something went wrong."""
     if any(e.get("event") == "base_counts" and e.get("patch_id") == patch_id for e in t.events):
         return None
     fell = {}
     for e in run.events:
         if e.get("event") == "step" and e.get("result") == "pass" and isinstance(e.get("tests"), dict):
             before = counted.on_base(project, e["step"])
-            if before and e["tests"]["ran"] < before["ran"]:
+            if not before or e["tests"]["ran"] < before["ran"]:
                 fell[e["step"]] = before
     if not fell:
         return None
@@ -537,7 +538,7 @@ def base_counts(project, t, ref, patch_id, run):
                     here[step] = tests
         return event(t.id, "base_counts", patch_id=patch_id, base=base[:12], steps=here,
                      journal={step: {"ran": b["ran"], "skipped": b["skipped"], "ticket": b["ticket"]}
-                              for step, b in fell.items()})
+                              for step, b in fell.items() if b})
     except Exception:
         return None  # a fact the engine couldn't gather: the ship goes on without it
 
@@ -803,9 +804,12 @@ def ship(project, f, run):
     # Every check passed: the facts of this patch that raise a question for the triage step. An answer that stopped
     # this same patch still stands, and fails the step again.
     from . import triage
-    for held in (base_tests(project, t, Ticket(text or ""), ref, patch_id),
-                 new_tests(project, t, Ticket(text or ""), ref, patch_id),
-                 base_counts(project, t, ref, patch_id, run)):
+    old = base_tests(project, t, Ticket(text or ""), ref, patch_id)
+    # Old tests that fail on the new code raise `old-test`, and `fewer-tests` is then not asked: no count is taken.
+    lost = any(c.get("result") == "red"
+               for c in (old or triage.base_tests_of(t.events, patch_id) or {}).get("commands") or [])
+    for held in (old, new_tests(project, t, Ticket(text or ""), ref, patch_id),
+                 None if lost else base_counts(project, t, ref, patch_id, run)):
         if held:
             run.events.append(held)
     if not triage.raise_at_ship(project, f, run, ref, patch_id):

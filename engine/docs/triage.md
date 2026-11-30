@@ -190,11 +190,12 @@ every `verify` (`rail docs languages`), and the step's event holds the count (`t
   (`rail docs retries`): the ticket `rail next` then opens adds the first test.
 - **Fewer tests than the base raise `fewer-tests`.** The count a merged ticket's journal last holds for the
   same step (read from the 40 newest tickets on the base branch) is only the sign to look: it may come from a
-  machine with a service or a tool this one lacks. When the change's `verify` ran fewer tests than that, the
-  engine runs the same command on the base branch's code here, in a fresh checkout after the project's
-  `setup`, and records both counts in a `base_counts` event, once for a patch. When the change still ran fewer
-  tests than the base does on this machine, the question is raised for the patch, unless `old-test` is raised
-  for it: old tests that fail on the new code are asked about already.
+  machine with a service or a tool this one lacks. When the change's `verify` ran fewer tests than that, or
+  the journal holds no count for the step (a project's first tickets), the engine runs the same command on the
+  base branch's code here, in a fresh checkout after the project's `setup`, and records both counts in a
+  `base_counts` event, once for a patch. When the change still ran fewer tests than the base does on this
+  machine, the question is raised for the patch. When `old-test` is raised for the patch, no count is taken
+  and this question is not raised: old tests that fail on the new code are asked about already.
 
 The run is shown both counts, the command, the test files the change touches, the names of the other files it
 touches, and the ticket's `## Why` and Done Contract. It can run the command itself.
