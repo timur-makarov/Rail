@@ -299,6 +299,13 @@ class Sensors(RailTest):
         brief = failed["action"]["brief"]
         self.assertIn("error: unknown option --strict", brief)
         self.assertIn("printed no line of the form path:line: message", brief)
+        # It is told once what happened: no tool is missing, and the exit code is one the sensor declares.
+        later = p.rail("next", "--ticket", "1")["action"]["brief"]
+        for told in (brief, later):
+            self.assertEqual(told.count("Nothing was checked:"), 1, told)
+            self.assertIn("printed no line of the form path:line: message", told)
+            self.assertNotIn("declares neither as clean", told)
+            self.assertNotIn("install it here", told)
 
     def test_a_sensor_whose_tool_is_missing_could_not_run_and_doctor_says_so_first(self):
         missing = SENSOR.replace("command = 'python3 \"$RAIL_SENSORS/find.py\"'", "command = 'no-such-linter --all src'")

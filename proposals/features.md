@@ -712,6 +712,13 @@ work found and left, each small and each its own change.
 | Python | The profile's rule against `@pytest.mark.skip` refuses `@pytest.mark.skipif(` too, since a rule matches part of a line | Rules that match a pattern, or a token's end |
 | All | The seed's rule `todo-names-its-ticket` matches `TODO:` inside a string (a test with the title `"#TODO:"` failed `rules`) | The same: a rule that reads comments and not strings |
 
+- A project's own tool that looks for its settings in the folders above reads a file outside the repository
+  when one is there. Seen on 2026-11-30: with no `[tool.basedpyright]` in the project, `verify`'s type check
+  read a broken `pyrightconfig.json` that another job had left in `/tmp`, two folders above the clone, and a
+  ticket went round "red base" for 28 minutes. `--project .` does not stop the search. Rail's own sensors hand
+  each tool Rail's settings and are not exposed; `verify`'s parts run the project's tools as the project set
+  them up. What could be built: `rail doctor` names a settings file of a known tool in a folder above the
+  repository's top.
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
 - Candidate rule sets, checked 2026-11-25 on their repositories and not built. Each would enter a profile only
