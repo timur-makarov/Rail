@@ -240,6 +240,26 @@ class Gates(Planted):
                 self.sensors(p, *said, "Sensor typescript-deps")
                 self.reset(work)
 
+    def test_deps_name_a_file_of_a_member_the_workspaces_of_package_json_name_by_its_path_in_the_repository(self):
+        # fallow reads a member with its whole workspace, and the engine names its findings from the workspace's
+        # folder: read from the member's own folder, the file would be named src/count.ts, which is not there.
+        p, work = self.claimed()
+        manifest = {"name": "count", "private": True, "type": "module", "dependencies": {"shapes": "*"},
+                    "scripts": {"test": 'node --test "test/**/*.test.ts"'}}
+        self.write(work, "tools/count/package.json", json.dumps(manifest, indent=2) + "\n")
+        self.write(work, "tools/count/src/count.ts", "export function count(xs: number[]): number {\n"
+                                                     "  return xs.length;\n}\n")
+        self.write(work, "tools/count/test/count.test.ts", 'import assert from "node:assert/strict";\n'
+                                                           'import { test } from "node:test";\n\n'
+                                                           'import { count } from "../src/count.ts";\n\n'
+                                                           'test("two", () => {\n  assert.equal(count([1, 2]), 2);'
+                                                           "\n});\n")
+        root = json.loads(TREE["package.json"])
+        root["workspaces"] = ["tools/*"]
+        self.write(work, "package.json", json.dumps(root, indent=2) + "\n")
+        subprocess.run("git add -A && git commit --quiet -m 'a workspace'", shell=True, cwd=work, check=True)
+        self.sensors(p, "tools/count/src/count.ts:1: ", "Sensor typescript-deps", gone=("\nsrc/count.ts:",))
+
     def test_deps_leave_duplication_and_complexity_to_their_own_sensors_and_a_jsdoc_tag_keeps_no_export(self):
         p, work = self.claimed()
         branches = "".join(f"  if (n === {i}) {{\n    return {i};\n  }}\n" for i in range(30))

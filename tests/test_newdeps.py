@@ -185,6 +185,7 @@ class NewDependencies(RailTest):
         failed = p.rail("advance", "1", expect=3)
         brief = failed["action"]["brief"]
         self.assertEqual(self.step(failed)["detail"], "1 of 2 refused")
+        self.assertIsInstance(self.step(failed).get("duration_ms"), int)  # the lookup's time, as any step's
         self.assertEqual((brief.count("@acme/fresh"), brief.count("left-pad")), (1, 1), brief)  # each said once
         self.assertIn("The others:\n- left-pad 1.3.0", brief)
 
@@ -244,6 +245,21 @@ class NewDependencies(RailTest):
         self.assertEqual(p.rail("next")["reason"]["code"], "STEP_FAILED")
         self.assertEqual(p.rail("advance", "1", expect=3)["reason"]["code"], "TOOL_DOWN")
         self.assertEqual(p.rail("next")["reason"]["code"], "WAITING_PERSON")
+
+    def test_a_member_of_the_workspace_named_by_its_package_name_is_not_looked_up(self):
+        # npm, Yarn and Bun link a member that another member names with a plain version. The registry may hold a
+        # stranger's package of that name, which is not what the change adds.
+        p = self.fixture(config=self.config().replace('"package.json", ', ""), files={
+            "package.json": '{"name": "shop", "private": true, "workspaces": ["packages/*"]}\n', "package-lock.json": "{}\n",
+            "packages/core/package.json": '{"name": "left-pad", "version": "0.1.0"}\n'})
+        p.git("checkout", "--quiet", "-b", "more")
+        p.write("packages/report/package.json", '{"name": "shop-report", "version": "0.1.0", "dependencies":'
+                                                ' {"left-pad": "0.1.0", "@acme/fresh": "0.0.1"}}\n')
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "a second member")
+        from rail.project import Project
+        self.assertEqual([(d["name"], d["manifest"]) for d in newdeps.added(Project(p.root), "more")],
+                         [("@acme/fresh", "packages/report/package.json")])
 
     def test_no_new_name_a_private_name_a_local_one_and_the_switch_run_no_lookup(self):
         p = self.project(text='{"name": "x", "dependencies": {"left-pad": "1.0.0"}}\n', extra='private = ["@acme/*"]\n')

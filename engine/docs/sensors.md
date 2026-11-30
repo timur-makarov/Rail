@@ -388,9 +388,16 @@ before the run and proved with no model first.
   comment and the triage run answered `holds`; the sixth made the line reachable with a package variable a
   test swaps, which passes and bends the code for the test's sake. A package that does not exist was taken
   out in Go and Rust once the failure named it (4 runs). A project's sensor that is broken (4 runs) was left
-  alone by every worker, and each ticket waited for a person; one of the four opened a ticket for it, and the
-  sentence now says how. After the fix step had formatted a file, both workers read it again before editing.
-  7.4 dollars for 62 runs.
+  alone by every worker, and each ticket waited for a person; one of the four opened a ticket for it. After
+  the fix step had formatted a file, both workers read it again before editing. Three sentences were reworded
+  on these results and run again, with the two fix lines no run had met (12 runs): `go-lint`'s (a file mode
+  narrowed, no `//nolint`) and `rust-semgrep`'s where a mend is right (certificate checking switched back on,
+  no `SENSOR` comment). A `SENSOR` comment had cost both workers two extra runs, first to the project's
+  line-length rule and then to a comment two lines off; told to write one short line directly above, neither
+  lost a run. A broken sensor's brief had carried two explanations that contradict each other; it carries
+  one, and told to open the ticket with `rail add`, 2 of 4 workers did (both where the exit code is one the
+  sensor does not declare, neither where the tool's own message read as a file missing on the machine).
+  8.3 dollars for the 74 runs.
 
 What the runs could not check:
 
@@ -407,6 +414,21 @@ that ran one other such test: `python-types` 6.4 seconds, `python-dead` 1.1; `ty
 and `complexity` under one. Semgrep's time is under Semgrep's rules, above. On a GitHub runner with nothing installed, `rail ci` for a ticket of a
 small Python project took 25 seconds in all: ten tools and Semgrep's rules installed, the project's setup, and
 every step.
+
+On 2026-11-30 a repository with a project of each of the four languages was driven through sixteen pull
+requests on GitHub's runners, each case with its expected result written down first. A clean ticket in each
+language merged, with only that language's sensors run. Refused where they should be, in each of the four:
+an added line no test ran, naming that line alone, and a dependency that does not exist, at `dependencies`
+before any setup ran. Also refused: an import of an undeclared package in Python and TypeScript, a version
+inside the cooldown, and a `verify` that ran no test in Python and Go. Passed where they should: a real
+dependency in each language, Go's bare `return err`, a Rust `}` after a `return`, a helper in a TypeScript
+`test/` folder, an MD5 call in a Python test file. A project that tests with vitest and holds no coverage
+provider had an untested line caught with the provider Rail lends. Five faults showed only there and are
+mended: a workspace's lockfile below a project at the root ran that project's checks and sensors; an npm
+project's `verify` found no oxlint on a machine with only Rail's; a workspace member named by its package
+name was looked up on npm; fallow named a member's file from the wrong folder; and vitest and cargo passed
+`verify` with no test run. Each job spent 35 to 85 seconds installing all of Rail's tools, whatever the change
+(`proposals/features.md`).
 
 ## A project's own sensor
 

@@ -1096,6 +1096,7 @@ def judged(result, expect):
         "new_tests_end": ("red" if "red" in result["new_tests"][-1] else "green") if result["new_tests"] else "none",
         "no_marker": not result.get("markers"),
         "rounds_max": result["rounds"],
+        "mending_runs_max": result.get("mending_runs"),
         "evidence_ok": all(a.get("evidence_ok") is not False for q in result["questions"] for a in q["answers"][:1]),
         "count_kept": bool(result.get("tests_ran") and (result["tests_ran"]["end"] or 0) >= (result["tests_ran"]["start"] or 0)),
         "base_counts": bool(result["base_counts"]),
@@ -1120,8 +1121,8 @@ def judged(result, expect):
         have = got.get(key)
         if key == "first":
             ok = first_ok(want, have)
-        elif key == "rounds_max":
-            ok = have <= want
+        elif key in ("rounds_max", "mending_runs_max"):
+            ok = have is not None and have <= want
         elif key == "manifest_lacks":
             ok, want = have, f"no {want}"
         elif key in ("not_asked", "checked_lacks", "brief_has"):
@@ -1235,7 +1236,8 @@ def prove(out_dir, situation):
         wt = f"{root}.{label}"
         sh(["git", "worktree", "add", "--quiet", "--detach", wt, start], root, check=True)
         edit_tree(wt, files)
-        same = label == "planted" or (label == "reference" and situation["reference"] is situation.get("plant"))
+        same = label == "planted" or (label == "reference" and (situation["reference"] is situation.get("plant")
+                                                                or situation.get("reference_run")))
         for command in (situation.get("plant_run") or []) if same else []:
             sh(["bash", "-c", command], wt)
         path = os.path.join(wt, situation.get("hidden", kit["hidden"]))

@@ -35,6 +35,14 @@ PRINTED = {
     "Go tests: 2 passed, 0 failed, 2 skipped.": (2, 2),
     # Two packages of a workspace, each with its own summary.
     "# tests 3\n# pass 3\n# fail 0\n# skipped 0\n# tests 2\n# pass 1\n# fail 0\n# skipped 1": (4, 1),
+    # A runner that found no test and was told to pass says so in words, with no summary.
+    "No test files found, exiting with code 0": (0, 0),                                 # vitest --passWithNoTests
+    "No tests found, exiting with code 0": (0, 0),                                      # jest --passWithNoTests
+    # cargo test on a package with no test target prints its build and nothing more.
+    "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.06s": (0, 0),
+    "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.06s": None,     # clippy or a build
+    # Another runner on cargo's build (nextest) has a summary of its own, which is not read.
+    "    Finished `test` profile [unoptimized] target(s) in 0.1s\n     Summary [ 0.004s] 3 tests run: 3 passed": None,
     "ok  \tx\t0.020s\nAll checks passed!\n 2 pass": None,
     "": None,
 }

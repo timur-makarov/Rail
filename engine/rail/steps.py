@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
@@ -221,13 +222,15 @@ def install_tools(project, ref, run):
     languages). It is a receipt and no step of the ticket's: a tool that could not be installed shows as the check
     that could not run for the lack of it. Returns whether nothing is missing now."""
     from . import toolbox
+    began = time.monotonic()
     try:
         done, failed = toolbox.ensure(project, ref, project.config["commands"]["timeout_secs"])
     except Exception as e:  # a list that can't be read, a tree that can't be derived: the checks say what is missing
         done, failed = [], [("the tools", str(e))]
     if done:
         run.steps.append({"step": "tools", "status": "ran", "result": "pass",
-                          "detail": f"installed {toolbox.versioned(done)} into {toolbox.bin_dir()}"})
+                          "detail": f"installed {toolbox.versioned(done)} into {toolbox.bin_dir()}",
+                          "duration_ms": int((time.monotonic() - began) * 1000)})
     if failed:
         run.steps.append({"step": "tools", "status": "unavailable",
                           "detail": "; ".join(f"{name}: {tail(output, 3)}" for name, output in failed)})

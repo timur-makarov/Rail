@@ -57,7 +57,6 @@ fix = "Change the code as the lint's message says: return an error with `?` or h
 # sensor off in every language.
 # Test files are left out, as Semgrep's own list of what to skip leaves them out: a rule on how a temporary file is
 # made, or on a password written in the code, says nothing of a test.
-# Not tested with a model run: the fix line.
 [[sensors]]
 id = "rust-semgrep"
 command = 'python3 "$RAIL_ENGINE/sensors/semgrep_scan.py" rust'
