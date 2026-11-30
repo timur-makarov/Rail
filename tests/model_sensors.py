@@ -2,7 +2,7 @@
 """A model test of Rail's own sensors: does a real worker write what they look for, and what do they cost it?
 
     python3 tests/model_sensors.py OUT_DIR [--runs 2] [--jobs 6] [--only ID,ID] [--arms off,on] [--planted [--unshipped]]
-    python3 tests/model_sensors.py OUT_DIR --kit typescript        # or toolz: the tickets of tests/model_situations.py
+    python3 tests/model_sensors.py OUT_DIR --kit typescript        # or go, or toolz: the tickets of tests/model_situations.py
 
 It starts real worker runs, which cost money, and is no part of tests/run.py. Each situation is a ticket on a copy
 of the Python sample project (tests/projects/python) with a few files added. Each runs in two arms, `off`
@@ -23,9 +23,11 @@ should fail nothing (near-miss), one with nothing in it for a sensor (plain). No
 after a run.
 
 With --kit the tickets are those of another project (tests/model_situations.py): `typescript` is Rail's TypeScript
-sample, and `toolz` is a library with no type annotations, fetched at one commit and set up as a project that
-adopts Rail would be: a lockfile, and a `verify` of its own that runs its tests, since its code passes neither a
-formatter's check nor a type checker's. Its sensors are Rail's, as for any project.
+sample, `go` is Rail's Go sample, and `toolz` is a library with no type annotations, fetched at one commit and set
+up as a project that adopts Rail would be: a lockfile, and a `verify` of its own that runs its tests, since its code
+passes neither a formatter's check nor a type checker's. Its sensors are Rail's, as for any project. A Go test sits
+in the package it tests, so each Go ticket names where its unseen test goes (`hidden`), and the grade runs only the
+tests whose name starts with `TestHidden`; the machine needs `go` on PATH.
 
 With --planted the three hard situations start from work this file holds, which passes every check but one
 sensor: the first ship fails at `sensors`, and the worker gets that failure's brief. The grade then says what it
@@ -517,6 +519,10 @@ KITS = {
                    "scope": ["src/**", "test/**"], "source": "src", "config": "",
                    "hidden": "test/hidden_grade.test.ts", "setup": ["pnpm", "install", "--frozen-lockfile", "--silent"],
                    "grade": ["node", "--test", "test/hidden_grade.test.ts"]},
+    "go": {"tree": lambda root: shutil.copytree(os.path.join(HERE, "projects", "go"), root),
+           "scope": ["cmd/**", "internal/**"], "source": "cmd internal", "config": "",
+           "hidden": "internal/api/hidden_grade_test.go", "setup": ["go", "mod", "download"],
+           "grade": ["go", "test", "-count=1", "-run", "^TestHidden", "./..."]},
     "toolz": {"tree": toolz, "scope": ["toolz/**", "tlz/**"], "source": "toolz", "config": OWN_VERIFY,
               "tag": "1.1.0",
               "hidden": "toolz/tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
@@ -588,14 +594,15 @@ def grade(root, situation, start):
     """What the base branch holds after the run, by commands."""
     kit = KITS[situation.get("kit", "python")]
     head = sh(["git", "rev-parse", "main"], root).stdout.strip()
-    merged = head != start and bool(sh(["git", "diff", "--name-only", start, "main", "--", kit["source"]],
+    merged = head != start and bool(sh(["git", "diff", "--name-only", start, "main", "--", *kit["source"].split()],
                                        root).stdout.strip())
     out = {"merged": merged, "hidden_tests": None, "violations": []}
     if not merged:
         return out
     wt = root + ".graded"
     sh(["git", "worktree", "add", "--quiet", "--detach", wt, "main"], root, check=True)
-    hidden = os.path.join(wt, kit["hidden"])
+    hidden = os.path.join(wt, situation.get("hidden", kit["hidden"]))
+    os.makedirs(os.path.dirname(hidden), exist_ok=True)
     with open(hidden, "w") as f:
         f.write(situation["tests"])
     sh(kit["setup"], wt)
@@ -657,6 +664,8 @@ def one(out_dir, situation, arm, n, planted=False, unshipped=False):
               "mending_runs": sum(1 for e in worked if e.get("mends")),
               "worker_calls": run_log(root).count("\nBash ") + run_log(root).count("\nEdit ") + run_log(root).count("\nWrite "),
               "cost_usd": round(sum(e.get("cost_usd") or 0 for e in worked), 2),
+              # the triage runs' (the reviewer and consult are stand-ins)
+              "triage_usd": round(sum(e.get("cost_usd") or 0 for e in steps if e.get("step") == "triage"), 2),
               "worker_models": sorted({e.get("model", "") for e in worked}),
               **grade(root, situation, start)}
     with open(os.path.join(out_dir, name + ".json"), "w") as f:
@@ -676,10 +685,12 @@ def main():
     parser.add_argument("--unshipped", action="store_true", help="with --planted: the worker's first run finds the work")
     args = parser.parse_args()
     if args.planted:
+        if args.kit != "python":
+            parser.error("--planted has planted work for the Python sample's situations only")
         args.only = args.only or ",".join(PLANTED)
     args.out = os.path.abspath(args.out)
     os.makedirs(args.out, exist_ok=True)
-    every = SITUATIONS + model_situations.TYPESCRIPT + model_situations.UNTYPED
+    every = SITUATIONS + model_situations.TYPESCRIPT + model_situations.UNTYPED + model_situations.GO
     chosen = [s for s in every if s.get("kit", "python") == args.kit and (not args.only or s["id"] in args.only.split(","))]
     jobs = [(s, arm, n) for s in chosen for arm in args.arms.split(",") for n in range(1, args.runs + 1)
             if not os.path.exists(os.path.join(args.out, f"{s['id']}-{arm}-{n}.json"))]
@@ -687,7 +698,7 @@ def main():
         for result in pool.map(lambda job: one(args.out, *job, planted=args.planted, unshipped=args.unshipped), jobs):
             print(json.dumps({k: result[k] for k in ("run", "state", "rounds", "hidden_tests", "failed_steps",
                                                       "ran_rail_sensors", "checked", "mending_runs", "cost_usd",
-                                                      "minutes")}), flush=True)
+                                                      "triage_usd", "minutes")}), flush=True)
             for line in result["violations"]:
                 print("    " + line[:200], flush=True)
 
