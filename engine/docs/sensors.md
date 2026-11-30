@@ -333,6 +333,34 @@ The same was then done on two more projects, six tickets each, twice (2026-11-29
   unseen tests, for 0.08 to 0.28 dollars each. One was mended once by `rail work` after its own `verify`
   failed; no sensor failed a ship, and the workers' tests ran every line they added.
 
+On 2026-11-30 the same was done where a finding was certain, since easy tickets had shown little: tickets on
+Rail's Go and Rust samples built so that the short way to do each trips a sensor or raises a triage question,
+and work planted on the Python sample that already holds a fault, each with its expected result written down
+before the run and proved with no model first.
+
+- **Rail's Go sample**, ten tickets twice: all twenty merged and nineteen passed the unseen tests (the one
+  that failed ignores an argument of its command, which no check of Rail's looks for). Workers wrote the
+  careful form by themselves most of the time: the file-permission and complexity findings fired only on
+  planted work, and were mended in one round. Two findings were wrong and are now gone: gosec's G703
+  refused a command that opens the file it is given, and `go-untested` reported an error return under a
+  call that cannot fail, where its advice to delete the line met the linter, and the triage run then
+  refused the worker's `SENSOR` comment. `go-dead`, `go-semgrep` and the step `dependencies` met nothing.
+  5.28 dollars.
+- **Rail's Rust sample**, eight tickets and five planted ones, twenty-six runs: all merged and passed the
+  unseen tests. Planted work was mended in one round in 8 of 8, with no `SENSOR` comment. In 12 of 16 runs
+  the worker's own tests met a Semgrep rule on temporary files; the triage runs split on it, 2 `holds` and 4
+  `does-not-hold`. That rule calls itself an audit rule and the finding was in a test file: neither is read
+  now. 4.28 dollars.
+- **Planted work on the Python sample**, 21 situations, 41 runs: every run did what its situation expected
+  once three situations were corrected, and all merged and passed the unseen tests. `python-untested` was
+  met in 6: an unreachable guard was deleted in 2, and a test was written in 4. `python-undeclared` in 4: with
+  the manifest in scope the package was declared and looked up; with it out of scope both workers declared
+  it all the same, lost a round to `scope`, then wrote the code without it, which the fix line now says to
+  do. The step `dependencies` refused a package that does not exist and one inside the cooldown, 2 runs each;
+  the workers then used the standard library, but had to find the reason in the journal, since a failed
+  lookup did not reach the next brief: it does now. The triage questions' results are in `rail docs triage`.
+  5.06 dollars.
+
 What the runs could not check:
 
 - **Rust.** On 51 of ripgrep's 200 commits `rust-lint` could not run in a package whose bench has
