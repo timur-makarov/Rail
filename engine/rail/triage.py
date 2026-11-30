@@ -227,7 +227,8 @@ def raise_at_ship(project, f, run, ref, patch_id):
 
 # --- the run ----------------------------------------------------------------------------------
 
-# Not tested with a model run: this prompt and the brief below are a first wording.
+# Read by real triage runs for old-test, new-test, fewer-tests and sensor-exempt (rail docs triage). Not tested with
+# a model run for the other types.
 PROMPT = """\
 You answer one closed question about a change you did not write. The engine raised the question from a fact it
 produced itself, such as a test that fails or a line the change added. The brief shows that fact and what you need
@@ -495,7 +496,6 @@ def _show_new_test(project, f, fact):
             *_contract(f)]
 
 
-# Not tested with a model run: the question, its answers and what the worker is told are a first wording.
 question(
     "new-test",
     "The change adds or edits a file under `[tests] paths` and touches other files, and every `Check:` line and"
@@ -563,7 +563,6 @@ def _show_fewer_tests(project, f, fact):
 
 STATUS_SAID = {"M": "edited", "A": "new in this change", "D": "deleted", "R": "renamed"}
 
-# Not tested with a model run: the question, its answers and what the worker is told are a first wording.
 question(
     "fewer-tests",
     "A `verify` passed and its test runner ran fewer tests than the same command runs on the base branch's code on"
