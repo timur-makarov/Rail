@@ -12,7 +12,7 @@ entry declares, with the commands that check it.
 ## How Rail finds the projects
 
 It reads the tracked files and looks for each profile's manifests. A manifest inside `node_modules`, `vendor`,
-`target`, `.venv` or `dist` is vendored, installed or built code and counts for nothing.
+`target`, `.venv`, `dist` or `.yarn` is vendored, installed or built code and counts for nothing.
 
 | Profile | Manifests |
 |---|---|
