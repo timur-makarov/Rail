@@ -9,6 +9,7 @@ In the journal a `question` event holds the type, the patch and the fact; an `an
 evidence and whether the evidence passed its check. Every run is a `step` event named `triage`, with its cost.
 """
 
+import hashlib
 import json
 import os
 import tempfile
@@ -37,7 +38,9 @@ def question(id, raised, ask, answers, find, show, once=False, at="ship", model=
     tells one fact from another, and `said`, the fact in one line; `run` is the ship's receipt, whose events are not
     in the journal yet. `show(project, f, fact)`: the lines of the brief that show the fact, and nothing else of the
     change. `once`: the fact is a line the author wrote, not what the patch does, so an answer that lets it through
-    stands for the ticket's later patches too, until the contract is amended.
+    stands for the ticket's later patches too, until the contract is amended. A fact of any other type may hold
+    `same`, a digest of all that the question is asked about: an answer that lets it through then stands for a
+    later patch whose fact has the same digest, until the contract is amended.
 
     An answer may carry `after(project, f, q, answer, receipt)`: what the engine does once the answer stands, such as
     a record it writes; `answer` is the fields of the `answered` event, and what it adds to `receipt` (events, journal
@@ -212,8 +215,10 @@ def raise_at_ship(project, f, run, ref, patch_id):
                 return False
             if last and (not last["answer"] or then(last) == GO):
                 continue  # asked about this patch already: open, or let through
-            if kind["once"] and any(then(q) == GO and q["answer"]["at_index"] > amended for q in every):
-                continue  # the same line was let through on an earlier patch, under the contract as it stands
+            if any(then(q) == GO and q["answer"]["at_index"] > amended and
+                   (kind["once"] or fact.get("same") and (q.get("fact") or {}).get("same") == fact["same"])
+                   for q in every):
+                continue  # let through on an earlier patch, the same line or the same fact, under the contract as it stands
             number += 1
             run.events.append(event(t.id, "question", id=f"Q{number}", type=kind["id"], patch_id=patch_id,
                                     key=fact["key"], fact={k: v for k, v in fact.items() if k != "key"}))
@@ -406,7 +411,12 @@ def _find_old_test(project, f, ref, patch_id, run):
     if not red:
         return []
     files = found["files"]
-    return [{"key": " ".join(files), "files": files, "base": found.get("base"), "commands": red,
+    # What the question is asked about: the change's edits of the base's tests, and the commands they turn red. A
+    # later patch that leaves both as they are (a mend of the code, a rebase that touches neither) asks nothing new.
+    edits = gitx.out(["diff", "--no-color", "--no-ext-diff", "-M", f"{project.base_ref}...{ref}", "--", *files],
+                     project.root)
+    same = hashlib.sha256("\n".join([*red, edits]).encode("utf-8", "replace")).hexdigest()[:16]
+    return [{"key": " ".join(files), "files": files, "base": found.get("base"), "commands": red, "same": same,
              "said": f"{', '.join(f'`{command}`' for command in red)} passed with the change's tests and failed with"
                      f" the base branch's version of {', '.join(files)}."}]
 

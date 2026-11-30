@@ -41,6 +41,10 @@ Only closed questions go here. Whether a change is good stays the reviewer's que
 - **A line the author wrote** is asked about once. Where the fact is such a line and not what the patch does
   (a comment, a row of the ticket, a line of `.gitleaksignore`), an answer that lets it through stands for the
   ticket's later patches too, while the line stays as it is and until `rail amend` changes the contract.
+- **Old tests edited the same way** are asked about once. An `old-test` answer that lets the change through
+  stands for a later patch whose edits of the base's test files and whose red commands are the same (a mend of
+  the code, a rebase that touches neither), until `rail amend` changes the contract. Another edit of those
+  tests is another fact.
 - **No answer.** A run that passes `timeout_secs`, answers with something the schema does not allow, or names
   evidence that is not where it says, fails `triage` with `counted: false`: it is the run's fault, and no
   attempt of the author's is spent. The run is started once more. Two in a row wait for a person
