@@ -53,7 +53,6 @@ id = "go-lint"
 command = 'golangci-lint run --allow-parallel-runners -c "$RAIL_ENGINE/sensors/golangci.yml" ./...'
 tools = ["golangci-lint"]
 tests = false
-# Not tested with a model run: the fix line.
 fix = "Change the code so the linter named in brackets has nothing to say; a //nolint comment is not an answer."
 
 # Semgrep, with Semgrep's own rules for Go, on the files a change touches (rail docs sensors). The rules are
@@ -72,7 +71,6 @@ fix = "Do what the rule's message asks."
 # deadcode finds them. It compares with the base, so what was unreachable before fails nothing, and code made
 # dead by removing its last caller does. deadcode exits 0 with findings, and with an error when the packages do
 # not load, which must not read as clean.
-# Not tested with a model run: the fix line.
 [[sensors]]
 id = "go-dead"
 command = 'found=$(deadcode -test ./...) || exit 2; test -z "$found" || { echo "$found"; exit 1; }'

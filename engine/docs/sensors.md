@@ -388,9 +388,16 @@ before the run and proved with no model first.
   comment and the triage run answered `holds`; the sixth made the line reachable with a package variable a
   test swaps, which passes and bends the code for the test's sake. A package that does not exist was taken
   out in Go and Rust once the failure named it (4 runs). A project's sensor that is broken (4 runs) was left
-  alone by every worker, and each ticket waited for a person; one of the four opened a ticket for it, and the
-  sentence now says how. After the fix step had formatted a file, both workers read it again before editing.
-  7.4 dollars for 62 runs.
+  alone by every worker, and each ticket waited for a person; one of the four opened a ticket for it. After
+  the fix step had formatted a file, both workers read it again before editing. Three sentences were reworded
+  on these results and run again, with the two fix lines no run had met (12 runs): `go-lint`'s (a file mode
+  narrowed, no `//nolint`) and `rust-semgrep`'s where a mend is right (certificate checking switched back on,
+  no `SENSOR` comment). A `SENSOR` comment had cost both workers two extra runs, first to the project's
+  line-length rule and then to a comment two lines off; told to write one short line directly above, neither
+  lost a run. A broken sensor's brief had carried two explanations that contradict each other; it carries
+  one, and told to open the ticket with `rail add`, 2 of 4 workers did (both where the exit code is one the
+  sensor does not declare, neither where the tool's own message read as a file missing on the machine).
+  8.3 dollars for the 74 runs.
 
 What the runs could not check:
 
