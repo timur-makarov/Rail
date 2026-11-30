@@ -80,6 +80,8 @@ fix = [
   { tool = "ruff", files = ["*.py", "*.pyi"], run = "ruff format --force-exclude {files}" },
 ]
 
+# A rule matches part of a line, so `@pytest.mark.skip` holds `@pytest.mark.skipif(` too: a change adds no skip
+# of any kind, and a test that cannot run on a machine is left for a person to allow (`[[rules]] allow`).
 [[rules]]
 id = "no-new-python-suppressions"
 files = "**/*.py"

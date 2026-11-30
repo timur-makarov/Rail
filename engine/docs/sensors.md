@@ -65,9 +65,11 @@ them on. So Rail's repository holds none, and neither does a project's:
   `tests` paths) is dropped, as Semgrep's own list of what to skip drops test folders: Rust's rule on
   `std::env::temp_dir()` fired on the helper Rail's Rust sample's own tests make their files with.
 - **Which rules.** Of the language's folder (TypeScript reads `typescript` and `javascript`), the rules of a
-  `security` folder that are in no `audit` folder below it: 131 rule files for Python, 78 for TypeScript, 19
-  for Go, 10 for Rust. An `audit` rule marks a place to look at, and the folders of correctness, best practice,
-  maintainability and portability hold taste that a profile's linter has already or a project may not share.
+  `security` folder that are in no `audit` folder below it and whose own metadata does not say `subcategory:
+  audit`: 93 rule files for Python, 49 for TypeScript, 10 for Go, 3 for Rust. An `audit` rule marks a place to
+  look at, not a fault (Rust's `temp-dir` reports every `std::env::temp_dir()`), and the folders of
+  correctness, best practice, maintainability and portability hold taste that a profile's linter has already
+  or a project may not share.
   One security rule is left out, `python.lang.security.use-defusedcsv`, which reports every use of the `csv`
   module and asks for a package in its place. The whole set was run first, and this is what it showed (Changes
   people merged, below).
@@ -276,14 +278,17 @@ hours on one machine.
   `reportUnknownArgumentType` on 24, `reportUnknownMemberType` on 21, `reportAny` on 19,
   `reportUnknownVariableType` on 15. A project whose old code is not annotated meets this on most changes,
   since a new line that reads an old untyped value has an unknown type. `typescript-types` failed 18 of 270.
-- **Semgrep.** 71 commits. Eight of them were stopped by a rule of a `security` folder outside `audit`. The
-  others were stopped by an `audit` rule, which marks a place to look at
+- **Semgrep.** 71 commits. Eight of them were stopped by a rule of a `security` folder outside `audit`, and
+  seven of those eight by a rule whose own metadata calls it an audit rule
+  (`javascript.lang.security.html-in-template-string` on 6, `rust.lang.security.temp-dir` on 1). The
+  others were stopped by a rule in an `audit` folder, which marks a place to look at
   (`go.lang.security.audit.xss.no-direct-write-to-responsewriter` on 13 of chi's commits, an HTTP router), or
   by a rule that is not about security: `typescript.react.portability.i18next.jsx-not-internationalized` on
   14, `javascript.lang.correctness.missing-template-string-indicator` on 13,
-  `python.lang.maintainability.useless-inner-function` on 8. So the set was cut to the security rules outside
-  `audit`. Counted from the same runs, the rules that are left fail 8 of the 1,330 commits and the column
-  "Any sensor" falls with it; the commits were not run again with the cut set.
+  `python.lang.maintainability.useless-inner-function` on 8. So the set was cut to the security rules that
+  are no audit rules. Counted from the same runs, the rules that are left fail 1 of the 1,330 commits
+  (`go.lang.security.injection.open-redirect`, on chi) and "Any sensor" falls from 234 to 207; the commits
+  were not run again with the cut set.
 - **Dead code.** `python-dead` failed none of 260, `go-dead` 6 of 400, `typescript-deps` 11 of 270.
 
 Six small tickets on the Python sample were each given twice to a worker (Sonnet) through `rail work` with

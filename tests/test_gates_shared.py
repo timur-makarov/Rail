@@ -96,6 +96,14 @@ class Semgrep(Gate):
             os.makedirs(os.path.dirname(os.path.join(fetched, path)), exist_ok=True)
             with open(os.path.join(fetched, path), "w") as f:
                 f.write(RULE.replace("no-os-system", os.path.basename(path).split(".")[0]))
+        # A rule whose own metadata calls it an audit rule is left out wherever it stands, in each of the shapes
+        # the fetched rules write it in; one that names only `vuln` is kept.
+        for name, subcategory in (("said", " audit"), ("bracketed", " [audit]"), ("listed", "\n      - audit"),
+                                  ("second", "\n      - vuln\n      - 'audit'"), ("vuln", "\n      - vuln")):
+            with open(os.path.join(fetched, "python", "lang", "security", f"{name}.yaml"), "w") as f:
+                f.write(RULE.replace("no-os-system", name)
+                        + f"    metadata:\n      category: security\n      subcategory:{subcategory}\n"
+                        "      likelihood: LOW\n      confidence: LOW\n")
         with open(os.path.join(fetched, ".rail-fetched"), "w") as f:
             f.write("")
         folder = os.path.join(self.tmp, "repo")
@@ -109,11 +117,11 @@ class Semgrep(Gate):
         done = subprocess.run([sys.executable, script, "python"], cwd=folder, env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertEqual([line.split(": ")[1] for line in done.stdout.splitlines()],
-                         ["python.flask.security.kept-too", "python.lang.security.kept"])
+                         ["python.flask.security.kept-too", "python.lang.security.kept", "python.lang.security.vuln"])
         # A project's own folder of rules is read whole, whatever its folders are called.
         done = subprocess.run([sys.executable, script, "python"], cwd=folder, capture_output=True, text=True,
                               env=dict(env, RAIL_SEMGREP_RULES=fetched))
-        self.assertEqual(len(done.stdout.splitlines()), 5, done.stdout + done.stderr)
+        self.assertEqual(len(done.stdout.splitlines()), 10, done.stdout + done.stderr)
 
     def test_without_the_rules_nothing_is_checked_and_the_sensor_says_what_fetches_them(self):
         if not have("git"):

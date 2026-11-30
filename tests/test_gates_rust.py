@@ -35,6 +35,13 @@ SUPPRESSED = ("#[allow(clippy::unwrap_used)]\npub fn parsed_quietly(text: &str) 
 RECORDED = ("pub fn picked(items: &[u8], text: &str) -> u8 {\n    let n: u8 = text.parse().expect(\"a number\");\n"
             "    if n == 0 {\n        panic!(\"zero\");\n    }\n    items[usize::from(n)] + 1\n}\n")
 CLEAN_CODE = "pub fn doubled(x: u32) -> Option<u32> {\n    x.checked_mul(2)\n}\n"
+# Three lints of the set's `allow` that clippy warns of by default: a long list of arguments, a deep type, and a
+# doc comment's list item continued without an indent. None of them may fire.
+ALLOWED = ("/// Sums the parts:\n/// - the first\n/// and the rest.\n"
+           "pub fn summed(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8, g: u8, h: u8) -> u32 {\n"
+           "    [a, b, c, d, e, f, g, h].into_iter().map(u32::from).sum()\n}\n\n"
+           "pub fn nested() -> Vec<Vec<Box<dyn Fn(Option<Vec<(u8, String)>>) -> Option<Vec<u8>>>>> {\n"
+           "    Vec::new()\n}\n")
 
 
 def line_of(root, path, text):
@@ -96,6 +103,11 @@ class RustGates(Sample):
         # The same change with clean code in its place passes.
         subprocess.run(["git", "checkout", "--quiet", "--", "."], cwd=work, check=True)
         edit(work, LIB, TESTS, CLEAN_CODE + "\n" + TESTS)
+        self.assertEqual(self.sensed(p, 0), "")
+
+    def test_the_lints_the_set_allows_report_nothing_though_clippy_warns_of_them_by_default(self):
+        p, work = self.claimed()
+        edit(work, LIB, TESTS, ALLOWED + "\n" + TESTS)
         self.assertEqual(self.sensed(p, 0), "")
 
     def test_old_code_and_tests_fail_nothing_and_code_that_does_not_build_is_no_clean_result(self):

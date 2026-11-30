@@ -330,6 +330,47 @@ func Open(note Note) bool { return note.Done == false }
 // Ended says whether reading stopped at the end.
 func Ended(err error) bool { return err == io.EOF }
 '''
+# A command that prints the file it is given, and says what it read; and one that runs its input in a shell.
+CAT = '''// Command cat prints the file it is given.
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	name := filepath.Clean(os.Args[1])
+	data, err := os.ReadFile(name)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	log.Printf("read %q", name)
+	fmt.Print(string(data))
+}
+'''
+SHELL = '''// Command shell runs its input in a shell.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+)
+
+func main() {
+	out, err := exec.CommandContext(context.Background(), "sh", "-c", os.Args[1]).Output()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	fmt.Print(string(out))
+}
+'''
 OLD_LOOP = '''package notes
 
 // Total counts to n, the old way.
@@ -416,6 +457,20 @@ class GoGates(GoGate):
         p = self.claimed()
         p.write("internal/notes/off.go", LEFT_OFF, base=p.worktree("1"))
         self.sensors(p, 0)
+
+    def test_a_command_that_opens_the_file_it_is_given_passes_and_one_that_runs_its_input_in_a_shell_fails(self):
+        # gosec's taint rules G703 (the path) and G706 (a log line with it, quoted) report this program; the set
+        # leaves them out, as it leaves out G304. A command run with its input is G204's, once.
+        p = self.claimed()
+        work = p.worktree("1")
+        p.write("cmd/cat/main.go", CAT, base=work)
+        self.sensors(p, 0)
+        p.write("cmd/shell/main.go", SHELL, base=work)
+        brief = self.sensors(p, 3)
+        self.assertIn("cmd/shell/main.go:", brief)
+        self.assertIn("G204", brief)
+        self.assertNotIn("G702", brief)  # the same command by taint analysis: G204 has said it
+        self.assertNotIn("cmd/cat/main.go", brief)
 
     def test_the_fix_step_applies_the_six_fixers_to_the_change_only_and_never_past_the_modules_go(self):
         p = self.claimed({"internal/notes/old.go": OLD_LOOP})
