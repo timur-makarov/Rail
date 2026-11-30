@@ -110,9 +110,10 @@ nothing.
 
 What each was seen to get wrong or not cover:
 
-- **Python.** A project installed into its environment as a copy (`pip install .`, not editable) is measured
-  in the copy, so every changed line reads as not run: such a project switches the sensor off. uv projects
-  are installed editable. An abstract method's `raise NotImplementedError` is reported when added. The pins of
+- **Python.** In a project installed into its environment as a copy (`pip install .`, not editable) the
+  tests import the copy, so a change is tested by nothing, in `verify` either. The sensor sees that (nothing
+  of the changed file's folder ran, and the environment finds its module in another file) and says it could
+  not run, with the install to make. uv projects are installed editable. An abstract method's `raise NotImplementedError` is reported when added. The pins of
   coverage for Python 3.8 and 3.9 were not run here.
 - **Go.** A file behind a build tag the tests need is passed over, since `verify` passes no tag either. Code
   put in `func main` is never reported. Cgo files were not tried.

@@ -24,6 +24,10 @@ coverage or the report could not be read, 127 when uv is missing.
 - **Lines.** coverage lists a statement at its first line; a statement that did not run is reported on each of its
   lines, so an added line inside it counts. A file of the change that no test imports is measured all the same
   (`source` is the folders of the changed files), so each of its lines is reported.
+- **A project installed as a copy.** After `pip install .` the tests import the copy in the environment, not the
+  files of the checkout: a change is then tested by nothing, here or in `verify`. A changed file that no test loaded
+  and whose module the environment finds in another file is that case, and the sensor says it could not run and
+  why, where it would have reported every changed line.
 """
 
 import ast
@@ -77,7 +81,30 @@ cov = coverage.Coverage(config_file=rc)
 cov.combine()
 cov.save()
 cov.json_report(outfile=out)
-end(pytest=True, code=0, version=coverage.__version__)
+# A changed file in a folder of which nothing ran, whose module this environment finds in another file: the tests
+# ran a copy. The folder the run started in is left out of the search, as the copy is what an import finds without it.
+import os
+data = cov.get_data()
+ran = {os.path.dirname(os.path.realpath(name)) for name in data.measured_files() if data.lines(name)}
+here = os.path.realpath(os.getcwd())
+sys.path[:] = [entry for entry in sys.path if entry and os.path.realpath(entry) != here]
+copies = []
+for path in sys.argv[4:]:
+    if os.path.dirname(os.path.realpath(path)) in ran:
+        continue
+    parts = path[:-3].replace(os.sep, "/").split("/")
+    if parts[-1] == "__init__":
+        parts.pop()
+    for at in range(len(parts) - 1):
+        try:
+            spec = importlib.util.find_spec(".".join(parts[at:]))
+        except Exception:
+            spec = None
+        if spec and spec.origin and os.path.isfile(spec.origin):
+            if os.path.realpath(spec.origin) != os.path.realpath(path):
+                copies.append([path, spec.origin])
+            break
+end(pytest=True, code=0, version=coverage.__version__, copies=copies)
 """
 
 
@@ -221,7 +248,7 @@ def main():
     env.pop("VIRTUAL_ENV", None)  # uv warns when it differs from the project's environment
     with tempfile.TemporaryDirectory(prefix="rail-untested-") as tmp:
         rc, out, status = settings(tmp, files), os.path.join(tmp, "coverage.json"), os.path.join(tmp, "status.json")
-        command = [*base, "python", "-c", INSIDE, rc, out, status]
+        command = [*base, "python", "-c", INSIDE, rc, out, status, *files]
         ran = subprocess.run(command, capture_output=True, text=True, errors="replace", env=env)
         said = ended(status)
         if said.get("pytest") is False:
@@ -229,13 +256,21 @@ def main():
             if not extra:
                 print("pytest is neither in the project's environment nor on PATH.", file=sys.stderr)
                 return 2
-            ran = subprocess.run([*base[:3], "--with", extra, *base[3:], "python", "-c", INSIDE, rc, out, status],
-                                 capture_output=True, text=True, errors="replace", env=env)
+            ran = subprocess.run([*base[:3], "--with", extra, *command[3:]], capture_output=True, text=True,
+                                 errors="replace", env=env)
             said = ended(status)
         if ran.returncode or said.get("code") != 0:
             why = (f"the tests failed under coverage (pytest ended with {said['code']})" if said.get("code")
                    else f"coverage did not run (uv ended with {ran.returncode})")
             print(f"Nothing was measured: {why}.\n{ran.stdout[-3000:]}{ran.stderr[-3000:]}", file=sys.stderr)
+            return 2
+        if said.get("copies"):
+            path, origin = said["copies"][0]
+            print(f"Nothing was measured: the tests import the project from a copy in its environment, not from this"
+                  f" checkout ({path} is loaded from {origin}). A change is then tested by nothing, in this sensor"
+                  " or in verify. Install the project so that its environment points at the checkout: an editable"
+                  " install (`pip install -e .`, `uv pip install -e .`), which the project's `setup` command should"
+                  " make.", file=sys.stderr)
             return 2
         try:
             with open(out, encoding="utf-8") as f:

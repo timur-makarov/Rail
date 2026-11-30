@@ -513,6 +513,38 @@ class Untested(Shapes):
         self.assertEqual((receipt["status"], receipt["detail"]),
                          ("could_not_run", "python-untested: exit 2, which the sensor does not declare"), answer)
 
+    def test_a_project_installed_as_a_copy_could_not_run_and_an_editable_one_is_measured(self):
+        folder = os.path.join(self.tmp, "copied")
+        files = {"pyproject.toml": '[project]\nname = "boxes"\nversion = "0.1.0"\nrequires-python = ">=3.10"\n\n'
+                                   '[build-system]\nrequires = ["setuptools>=68"]\nbuild-backend = "setuptools.build_meta"\n',
+                 "requirements.txt": "pytest\n", ".gitignore": ".venv/\n*.egg-info/\nbuild/\n",
+                 "src/boxes/__init__.py": "", "src/boxes/area.py": AREA,
+                 "tests/test_area.py": "from boxes.area import square\n\n\ndef test_square() -> None:\n"
+                                       "    assert square(3) == 9\n"}
+        for path, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+            with open(os.path.join(folder, path), "w") as f:
+                f.write(text)
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        for command in (["git", "init", "--quiet", "-b", "main"], ["git", "add", "-A"], [*git, "commit", "--quiet", "-m", "start"],
+                        ["uv", "venv", "--quiet"], ["uv", "pip", "install", "--quiet", "-r", "requirements.txt", "."]):
+            subprocess.run(command, cwd=folder, check=True, capture_output=True)
+        with open(os.path.join(folder, "src/boxes/area.py"), "a") as f:
+            f.write(RECTANGLE)
+        script = os.path.join(ENGINE, "sensors", "untested_python.py")
+        env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+        env["RAIL_BASE"] = "main"
+        ran = subprocess.run([sys.executable, script], cwd=folder, env=env, capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 2, ran.stdout + ran.stderr)
+        self.assertIn("the tests import the project from a copy in its environment, not from this checkout"
+                      " (src/boxes/area.py is loaded from ", ran.stderr)
+        self.assertEqual(ran.stdout, "")  # where every line of the change would have been reported
+        # The same project installed so that the environment points at the checkout: the one line no test runs.
+        subprocess.run(["uv", "pip", "install", "--quiet", "-e", "."], cwd=folder, check=True, capture_output=True)
+        ran = subprocess.run([sys.executable, script], cwd=folder, env=env, capture_output=True, text=True)
+        self.assertEqual((ran.returncode, ran.stdout.splitlines()),
+                         (1, ["src/boxes/area.py:10: no test ran this line"]), ran.stdout + ran.stderr)
+
     def test_what_coverage_alone_gets_wrong_and_the_projects_own_settings_hide_nothing(self):
         p, work = self.claimed(files={"pyproject.toml": PYPROJECT + OWN_COVERAGE})
         p.write("src/shapes/cases.py", CASES, base=work)

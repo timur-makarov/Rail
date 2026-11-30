@@ -742,8 +742,6 @@ is left:
   target folder. A target folder that the worktrees of one repository share would take the build away from
   every ticket but the first.
 - Rust's doc tests count for nothing, and a match arm on one line counts as run when its pattern was tried.
-- A Python project installed into its environment as a copy is measured in the copy, and every changed line
-  reads as not run. The sensor could find that out and say it could not run.
 - A vitest project with no coverage provider stops at its first ticket, with a message that names the
   package to add. `rail doctor` could say so before any ticket, or `rail init` could add the package.
 - A workspace named in the `workspaces` field of `package.json` (npm, Yarn, Bun) is one project to the
