@@ -422,3 +422,4 @@ One line for each change, saying why.
 - Leave the package name of a workspace's member out of the dependency lookup. npm, Yarn and Bun link a member named with a plain version; the lookup refused it as a package that does not exist, and would have judged a stranger's package of the same name.
 - Name fallow's findings in a member of a `package.json` workspace from the workspace's root, as for pnpm. The sensor read the member alone, and a worker was sent to `web/src/report.ts` for a file at `web/packages/report/src/report.ts`.
 - Record the time of the `dependencies` step and of the tools' install, which `rail ci` printed for every step but these two.
+- Let the files of a project a change adds reach that project alone. The base has no project there, so the files counted for the project above too, and a new workspace member ran the root project's setup, verify and product check on a GitHub runner.
