@@ -239,7 +239,6 @@ FIX_FILES = 200  # the files one run of a fix command is given: a command line h
 
 def fixed_said(files):
     """What a brief says of the files the fix step changed."""
-    # Not tested with a model run: whether a worker that goes on in the same session reads the files again.
     return (f"Rail's fix step ran the formatter and the safe fixes on the files you changed, and committed what they"
             f" changed: {', '.join(files)}. Read a file again before you edit it.")
 
@@ -856,7 +855,8 @@ def ship_failed_brief(t, run):
     step, output = run.failure
     if any(s.get("status") == "could_not_run" for s in run.steps):
         from . import sensors
-        told = "" if sensors.HELP in output else f"\n\n{MISSING_HELP}"  # a sensor that crashed says so itself
+        said = sensors.HELP in output or sensors.UNREAD in output  # a sensor that crashed says so itself
+        told = "" if said else f"\n\n{MISSING_HELP}"
         return (f"Ship of ticket {t.id} could not run '{step}'.\n{output}{told} Then run: rail advance {t.id}\n"
                 f"{NOT_COUNTED}")
     if any(e.get("tools_down") for e in run.events):

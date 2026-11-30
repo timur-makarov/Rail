@@ -37,14 +37,14 @@ COLOURS = [x for name in ("newMoved", "newMovedAlternative", "newMovedDimmed", "
 HELP = ("Nothing was checked: the sensor's command ended with an exit code it declares neither as clean (ok_exit)"
         " nor as violations (violations_exit), so the tool crashed, or its command or config is wrong. If your change"
         " broke what the tool reads, fix that. Otherwise the sensor is the project's to repair: [[sensors]] in"
-        " .rail/config.toml and the files under .rail/sensors/ are a person's to change, so open a ticket for it.")
-# Not tested with a model run.
+        " .rail/config.toml and the files under .rail/sensors/ are a person's to change: open a ticket for it with rail"
+        " add, and do not change this ticket's work to get past the sensor.")
 UNREAD = ("Nothing was checked: the sensor's command ended with the exit code it declares for violations and printed"
           " no line of the form path:line: message, so the tool failed in a way it reports with that same code (a"
           " setting it does not know, a file it could not read), or it prints its findings in another form. If your"
           " change broke what the tool reads, fix that. Otherwise the sensor is the project's to repair: [[sensors]]"
-          " in .rail/config.toml and the files under .rail/sensors/ are a person's to change, so open a ticket for"
-          " it.")
+          " in .rail/config.toml and the files under .rail/sensors/ are a person's to change: open a ticket for it"
+          " with rail add, and do not change this ticket's work to get past the sensor.")
 
 
 def added_lines(project, ref, cwd):
@@ -296,14 +296,14 @@ def check(project, nn, ref, cwd, changed, loose=False):
     ids = list(dict.fromkeys(sensor["id"] for sensor, _ in kept))
     lines = [f"{path}:{start}{'' if end == start else f'-{end}'}: {message}. Sensor {sensor['id']}"
              + (f": {sensor['fix']}" if sensor.get("fix") else "") for sensor, (path, start, end, message) in kept]
-    # Not tested with a model run: the sentence about a sensor that compares.
     compared = list(dict.fromkeys(sensor["id"] for sensor, _ in kept if sensor.get("compare")))
     where = "Each is on a line this change adds" if not compared else \
         (f"Each is on a line this change adds, or, for {', '.join(compared)}, is something this change causes on a"
          f" line it may not touch: the base branch does not have it")
-    lines.append(f"{where}. Where a sensor is wrong about a line, say why in a comment on"
-                 f" that line or the one above it: SENSOR({nn}): the reason. A run that did not write the change judges the reason"
-                 f" before the review, and a reason that does not hold comes back to you.")
+    lines.append(f"{where}. Where a sensor is wrong about a line, say why in a comment of one short line, on that line"
+                 f" or the one directly above it: SENSOR({nn}): the reason. The comment has to pass the project's own"
+                 f" lint as any line does. A run that did not write the change judges the reason before the review, and"
+                 f" a reason that does not hold comes back to you.")
     return {"passed": False, "detail": f"{len(kept)} violations: {', '.join(ids)}", "output": "\n".join(lines),
             "ms": ms_all, "ran": ran, "excused": excused}
 
