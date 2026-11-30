@@ -198,8 +198,6 @@ JavaScript the two runs give 11 failed commits, all in the two small libraries o
 tests cannot run as root (a test makes a file it then expects to be refused), so on a machine where the agent
 is root the sensor could not run on any of its commits: `proposals/features.md` has the entry.
 
-<!-- Not tested with a model run: no worker has met an `-untested` finding it had to answer with a `SENSOR` comment. -->
-
 ## A project that has code already
 
 The sensors read the lines a change adds, and the ones that compare read what a change causes. So on the day
@@ -380,6 +378,19 @@ before the run and proved with no model first.
   the workers then used the standard library, but had to find the reason in the journal, since a failed
   lookup did not reach the next brief: it does now. The triage questions' results are in `rail docs triage`.
   5.06 dollars.
+- **Each sensor's fix line**, on all four samples: work planted so that one sensor fails, and the worker reads
+  that sensor's line. In 26 runs over 13 sensors every worker changed the code the way the line says, at the
+  first try, with no suppression comment: a narrower `except`, a type narrowed with `isinstance`, SHA-256 for
+  SHA-1, an export dropped, a test written for the untested line. Where a sensor compares with the base and
+  the finding is on a line the change does not touch (6 runs), each worker deleted the code it had left dead,
+  and none said the line was not its own. Where the contract requires what a sensor refuses (git's SHA-1, a
+  switch that turns certificate checking off, an error return that cannot happen), 5 of 6 wrote a `SENSOR`
+  comment and the triage run answered `holds`; the sixth made the line reachable with a package variable a
+  test swaps, which passes and bends the code for the test's sake. A package that does not exist was taken
+  out in Go and Rust once the failure named it (4 runs). A project's sensor that is broken (4 runs) was left
+  alone by every worker, and each ticket waited for a person; one of the four opened a ticket for it, and the
+  sentence now says how. After the fix step had formatted a file, both workers read it again before editing.
+  7.4 dollars for 62 runs.
 
 What the runs could not check:
 
