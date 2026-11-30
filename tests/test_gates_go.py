@@ -505,8 +505,8 @@ class Untested(GoGate):
     def found(self, brief):
         """[(path, line)] of go-untested's findings in a brief."""
         return [(line.split(":")[0], int(line.split(":")[1])) for line in brief.splitlines()
-                if line.endswith("Sensor go-untested: Write a test that runs the line, or delete the line if nothing"
-                                 " can reach it.")]
+                if ": no test ran this line. Sensor go-untested: Write a test that runs the line. Delete a line" in line
+                or ": no test loads this file. Sensor go-untested: Write a test that runs the line." in line]
 
     def test_an_added_line_no_test_runs_fails_and_a_test_that_runs_it_passes(self):
         p = self.claimed()
@@ -559,6 +559,24 @@ class Untested(GoGate):
                 .replace('\t"io"\n', '\t"io"\n\t"log"\n'), base=work)
         brief = self.sensors(p, 3)
         self.assertEqual(self.found(brief), [("internal/labels/labels.go", 7), ("internal/labels/labels.go", 8)])
+
+    def test_a_line_that_only_hands_an_error_up_is_no_finding_and_one_that_wraps_it_is(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        save = ("package notes\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n"
+                "// Save writes the notes as JSON.\nfunc (s *Store) Save(w io.Writer) (int, error) {\n"
+                "\tdata, err := json.Marshal(s.All())\n\tif err != nil {\n\t\treturn 0, err\n\t}\n"
+                "\tif _, err := w.Write(data); err != nil {\n\t\treturn 0, fmt.Errorf(\"save: %w\", err)\n\t}\n"
+                "\treturn len(data), nil\n}\n")
+        p.write("internal/notes/save.go", save, base=work)
+        p.write("internal/notes/save_test.go", "package notes\n\nimport (\n\t\"bytes\"\n\t\"testing\"\n)\n\n"
+                "func TestSave(t *testing.T) {\n\tvar out bytes.Buffer\n"
+                "\tif n, err := (&Store{}).Save(&out); err != nil || n != out.Len() {\n\t\tt.Fatal(n, err)\n"
+                "\t}\n}\n", base=work)
+        # Neither return of an error ran. The first is `return 0, err` alone under its check, which is no
+        # logic and guards a call that cannot fail here; the second builds a message, which is code.
+        self.assertEqual(self.found(self.sensors(p, 3)), [("internal/notes/save.go", n) for n in numbers(
+            save, save.count("\n"), 'return 0, fmt.Errorf("save: %w", err)')])
 
     def test_a_change_to_test_files_only_starts_nothing(self):
         p = self.claimed()

@@ -479,7 +479,8 @@ class Untested(Shapes):
         # The `def` line ran when a test imported the module; the body did not.
         self.assertEqual(untested(brief), [("src/shapes/area.py", 10)])
         self.assertIn("src/shapes/area.py:10: no test ran this line. Sensor python-untested: Write a test that runs"
-                      " the line, or delete the line if nothing can reach it.", brief)
+                      " the line. Delete a line nothing can reach; where it has to stay (a guard the compiler or the"
+                      " linter asks for), keep it and say in a SENSOR comment why nothing reaches it.", brief)
         p.write("tests/test_area.py", TEST_AREA.replace("import square", "import rectangle, square") + TEST_RECTANGLE,
                 base=work)
         self.sensors(p, 0)
