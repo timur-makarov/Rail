@@ -20,7 +20,7 @@ from railtest import CONFIG, FAKE, FAKE_WORKER, RAIL, Fixture, RailTest, ticket 
 
 FRAMEWORK = os.path.dirname(os.path.dirname(RAIL))
 sys.path.insert(0, os.path.join(FRAMEWORK, "engine"))
-from rail import config as configmod, init as initmod, layout  # noqa: E402
+from rail import config as configmod, init as initmod, layout, toolbox  # noqa: E402
 from rail.util import globmatch  # noqa: E402
 
 LANGUAGES = ("go", "python", "rust", "typescript")
@@ -36,9 +36,12 @@ def read(path):
         return f.read()
 
 
-def sensors_tool(name):
-    """The tool the profile's sensor starts."""
-    return profile(name)["sensors"][0]["tools"][0]
+def sensors_ready(name):
+    """Whether the tools of the profile's first sensor and of its untested-lines sensor are here: `rail sensors` runs
+    both, and one whose tool is missing could not run."""
+    sensors = profile(name)["sensors"]
+    return all(have(tool) for s in sensors if s is sensors[0] or s["id"].endswith("-untested")
+               for tool in s["tools"])
 
 
 def step(answer, name):
@@ -382,7 +385,9 @@ STRICT = os.environ.get("RAIL_LANGUAGES") == "1"  # tests/run.py --languages: a 
 
 
 def have(tool):
-    return shutil.which(tool) is not None
+    """Whether a tool is on this machine, as the engine finds it: with its probe or fetched folder where Rail's list
+    has one (llvm-tools is no command of its own), else on PATH and in Rail's tools folder."""
+    return toolbox.present(tool)
 
 
 def shell(command, cwd):
@@ -468,7 +473,7 @@ test("a title of only spaces is refused", () => {
         },
     },
     "rust": {
-        "needs": ("cargo",),
+        "needs": ("cargo", "llvm-tools"),  # rust-untested runs at each ship
         "mistakes": {
             ("format", "rustfmt"): ("crates/notes/src/lib.rs", "", "\npub fn two() -> u8 {2}\n"),
             ("lint", "cargo-clippy"): ("crates/notes/src/lib.rs", "",
@@ -977,7 +982,7 @@ class Projects(RailTest):
 
         # The profile's sensor: a line every part of verify passes, which `rail sensors` reports before any ship.
         sensor, said, *mistake = spec["sensor"]
-        if have(sensors_tool(name)):
+        if sensors_ready(name):
             self.assertEqual(p.rail("sensors", "1")["steps"][-1].get("result", "pass"), "pass")
             edit(work, *mistake)
             code, output = run_all()
@@ -999,7 +1004,9 @@ class Projects(RailTest):
         p.queue_reviews({"summary": "Clean.", "findings": []})
         shipped = p.rail("advance", "1")
         checked = [s for s in shipped["steps"] if s["step"].split(":")[0] == "verify"]
-        self.assertTrue(len(checked) > 1 and all(s["result"] == "pass" for s in checked), shipped["steps"])
+        # The secret scan is a verify of its own, left out where its tool is missing.
+        self.assertTrue(len(checked) > have(secrets["tool"]) and all(s["result"] == "pass" for s in checked),
+                        shipped["steps"])
         self.assertEqual(step(shipped, "checks")["result"], "pass", shipped["steps"])
         self.assertEqual(p.rail("advance", "1")["state"], "merged")
         self.assertIn(change["fix"][2].strip().splitlines()[-1].strip(), p.git("show", f"main:{change['fix'][0]}"))

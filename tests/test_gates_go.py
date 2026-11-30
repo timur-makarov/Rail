@@ -514,10 +514,12 @@ class Untested(GoGate):
         text = append(work, "internal/notes/store.go", OPEN)
         brief = self.sensors(p, 3)
         self.assertIn(": no test ran this line. Sensor go-untested", brief)
-        # Every line of the method that holds code, and none of its comment, blank line or lone braces.
-        self.assertEqual(self.found(brief), [("internal/notes/store.go", n) for n in numbers(
-            text, OPEN.count("\n"), "func (s *Store) Open() int {", "s.mu.Lock()", "defer s.mu.Unlock()", "open := 0",
-            "for _, note := range s.items {", "if !note.Done {", "open++", "return open")])
+        # Every line of the method that holds code, and none of its comment, blank line or lone braces. The `func`
+        # line starts the method's coverage block in an older Go, and not in Go 1.27: either is right.
+        func = numbers(text, OPEN.count("\n"), "func (s *Store) Open() int {")
+        body = numbers(text, OPEN.count("\n"), "s.mu.Lock()", "defer s.mu.Unlock()", "open := 0",
+                       "for _, note := range s.items {", "if !note.Done {", "open++", "return open")
+        self.assertIn(self.found(brief), [[("internal/notes/store.go", n) for n in lines] for lines in (func + body, body)])
         p.write("internal/notes/open_test.go", OPEN_TEST, base=work)
         self.sensors(p, 0)
 
@@ -558,7 +560,9 @@ class Untested(GoGate):
         p.write("cmd/notes/main.go", main.replace("func main() {\n", "func main() {\n\tlog.SetFlags(0)\n")
                 .replace('\t"io"\n', '\t"io"\n\t"log"\n'), base=work)
         brief = self.sensors(p, 3)
-        self.assertEqual(self.found(brief), [("internal/labels/labels.go", 7), ("internal/labels/labels.go", 8)])
+        # Line 7 is Shout's `func` line, which only an older Go counts (above).
+        self.assertIn(self.found(brief), [[("internal/labels/labels.go", 7), ("internal/labels/labels.go", 8)],
+                                          [("internal/labels/labels.go", 8)]])
 
     def test_a_change_to_test_files_only_starts_nothing(self):
         p = self.claimed()
