@@ -64,9 +64,9 @@ class Past:
 
     remote = None
 
-    def __init__(self, config, base_ref, root, notes, projects):
+    def __init__(self, config, base_ref, root, notes, tree):
         self.config, self.base_ref, self.root, self.notes = config, base_ref, root, notes
-        self.projects_in_force = projects  # whose file a changed file is (sensors.due)
+        self.layouts_in_force, self.projects_in_force = [tree], tree.projects  # whose file a changed file is (sensors.due)
 
     def cache_read(self, kind, key):
         return self.notes.get((kind, key))
@@ -82,7 +82,7 @@ def project_at(wt, parent, notes):
     config["tests"]["paths"] = found["tests"]
     config["size"]["exclude"] = found["generated"]
     config["sensors"] = sensors.merged([], found["sensors"], [])
-    return Past(config, parent, wt, notes, tree.projects)
+    return Past(config, parent, wt, notes, tree)
 
 
 def one(wt, sha, only, notes):

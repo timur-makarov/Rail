@@ -215,9 +215,16 @@ def every(project, ref=None):
 def due(project, changed):
     """The sensors whose paths the change touches. A profile's sensor counts only the files of its own project: a
     file of a project in a folder below, such as go/ below a Python project at the root, is that project's alone,
-    as it is for setup and verify (Layout.owners)."""
+    as it is for setup and verify (Layout.owners). A workspace's own file is its members', as it is there too."""
     from . import layout
-    owners = {path: {p["name"] for p in layout.owners_among(project.projects_in_force, path)} for path in changed}
+
+    def whose(path):
+        for tree in project.layouts_in_force:
+            space = tree.workspace_of(path)
+            if space:
+                return set(tree.members(space))
+        return {p["name"] for p in layout.owners_among(project.projects_in_force, path)}
+    owners = {path: whose(path) for path in changed}
     return [s for s in every(project)
             if any(match_any(s.get("paths") or ["**"], p) and (not s.get("project") or s["project"] in owners[p])
                    for p in changed)]

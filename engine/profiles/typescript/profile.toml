@@ -59,8 +59,8 @@ setup = "npm ci --ignore-scripts"
 member_setup = 'npm ci --ignore-scripts --prefix "$(npm prefix)"'
 verify = [
   { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
-  { part = "lint", tool = "oxlint", run = "npx --no-install oxlint --deny-warnings" },
-  { part = "types", tool = "tsc", run = "npx --no-install tsc --noEmit" },
+  { part = "lint", tool = "oxlint", run = 'PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" oxlint --deny-warnings' },
+  { part = "types", tool = "tsc", run = 'PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" tsc --noEmit' },
   { part = "tests", tool = "npm", run = "npm test" },
   { part = "audit", tool = "npm", run = "npm audit" },
 ]

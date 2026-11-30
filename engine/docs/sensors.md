@@ -415,6 +415,21 @@ and `complexity` under one. Semgrep's time is under Semgrep's rules, above. On a
 small Python project took 25 seconds in all: ten tools and Semgrep's rules installed, the project's setup, and
 every step.
 
+On 2026-11-30 a repository with a project of each of the four languages was driven through sixteen pull
+requests on GitHub's runners, each case with its expected result written down first. A clean ticket in each
+language merged, with only that language's sensors run. Refused where they should be, in each of the four:
+an added line no test ran, naming that line alone, and a dependency that does not exist, at `dependencies`
+before any setup ran. Also refused: an import of an undeclared package in Python and TypeScript, a version
+inside the cooldown, and a `verify` that ran no test in Python and Go. Passed where they should: a real
+dependency in each language, Go's bare `return err`, a Rust `}` after a `return`, a helper in a TypeScript
+`test/` folder, an MD5 call in a Python test file. A project that tests with vitest and holds no coverage
+provider had an untested line caught with the provider Rail lends. Five faults showed only there and are
+mended: a workspace's lockfile below a project at the root ran that project's checks and sensors; an npm
+project's `verify` found no oxlint on a machine with only Rail's; a workspace member named by its package
+name was looked up on npm; fallow named a member's file from the wrong folder; and vitest and cargo passed
+`verify` with no test run. Each job spent 35 to 85 seconds installing all of Rail's tools, whatever the change
+(`proposals/features.md`).
+
 ## A project's own sensor
 
 ```toml

@@ -543,6 +543,10 @@ class Uncovered(ShopTest):
                           "project web": "pass", "coverage": "pass"})
 
 
+# npm's lint and types parts: the project's own oxlint and tsc where it has them, and the machine's where it does not.
+ON_PATH = 'PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" '
+
+
 def derived(files, config=None):
     """The projects of a tree given as {path: text}, as the engine works them out, by name."""
     engine()
@@ -628,8 +632,8 @@ class Workspaces(RailTest):
         # npm in a member's folder installs that member alone, so a member installs the whole workspace from its root.
         self.assertEqual(web["setup"], 'npm ci --ignore-scripts --prefix "$(npm prefix)"')
         self.assertEqual(web["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
-                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' && npx --no-install oxlint"
-                         " --deny-warnings && npx --no-install tsc --noEmit && npm test && { git diff --quiet"
+                         " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' && " + ON_PATH + "oxlint"
+                         " --deny-warnings && " + ON_PATH + "tsc --noEmit && npm test && { git diff --quiet"
                          " \"$RAIL_BASE\"...HEAD -- ':(top)package-lock.json' || npm audit; }")
         self.assertEqual([f["run"] for f in web["fix"]], [
             'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}', "oxfmt --no-error-on-unmatched-pattern {files}"])
@@ -758,6 +762,29 @@ class Workspaces(RailTest):
         engine()
         from rail import layout
         self.assertEqual(layout.reach(found, found, ["crates/money/src/lib.rs"]), ["crates/money", "crates/api", "crates/cli"])
+
+    def test_a_workspaces_own_file_below_a_project_at_the_root_is_its_members_alone(self):
+        found = derived({
+            "pyproject.toml": "[project]\nname = 'notes'\n", "uv.lock": "", "src/notes.py": "",
+            "rust/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n', "rust/Cargo.lock": "",
+            "rust/crates/notes/Cargo.toml": '[package]\nname = "notes"\nversion = "0.1.0"\n',
+            "rust/crates/notes/src/lib.rs": ""})
+        from rail import layout, sensors
+        # The root project's paths hold rust/Cargo.lock, and it is no code of that project: a lockfile of the
+        # workspace below it changes what the members build with, and nothing the Python project runs.
+        for path in ("rust/Cargo.lock", "rust/Cargo.toml"):
+            self.assertEqual(layout.reach(found, found, [path]), ["rust/crates/notes"], path)
+        self.assertEqual(layout.reach(found, found, ["uv.lock"]), ["root"])
+        self.assertEqual(layout.reach(found, found, ["rust/notes.md"]), ["root"])  # any other file there is the root's
+
+        class Stand:
+            config = {"sensors": sensors.merged([], layout.extras([found])["sensors"], [])}
+            projects_in_force, layouts_in_force = found.projects, [found]
+        due = {path: sorted({s["id"].split("-")[0] for s in sensors.due(Stand, [path]) if s.get("project")})
+               for path in ("rust/Cargo.lock", "uv.lock", "rust/crates/notes/src/lib.rs", "src/notes.py")}
+        # No Rust sensor reads a lockfile, and no Python sensor is due for one that is not Python's.
+        self.assertEqual(due, {"rust/Cargo.lock": [], "uv.lock": ["python"],
+                               "rust/crates/notes/src/lib.rs": ["rust"], "src/notes.py": ["python"]})
 
     def test_two_languages_in_one_folder_nested_manifests_and_manifests_that_mark_nothing(self):
         files = {"svc/pyproject.toml": "[project]\nname = 'svc'\n", "svc/package.json": "{}", "svc/tools/package.json": "{}",

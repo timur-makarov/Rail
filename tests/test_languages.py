@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import CONFIG, FAKE, FAKE_WORKER, RAIL, Fixture, RailTest, ticket  # noqa: E402
@@ -288,7 +289,7 @@ class Defaults(RailTest):
             "web": [("oxlint", 'python3 "$RAIL_ENGINE/sensors/oxlint.py" --fix {files}'),
                     ("oxfmt", "oxfmt --no-error-on-unmatched-pattern {files}")]})
         self.assertIn("poetry run pytest -q", found["api"]["verify"])
-        self.assertIn("npx --no-install tsc --noEmit", found["web"]["verify"])
+        self.assertIn('PATH="$PWD/node_modules/.bin:$(npm prefix)/node_modules/.bin:$PATH" tsc --noEmit', found["web"]["verify"])
         # An audit runs only on a change that touches the project's lockfile, wherever the command runs.
         self.assertTrue(found["web"]["verify"].endswith(
             """ && { git diff --quiet "$RAIL_BASE"...HEAD -- ':(top)web/package-lock.json' || npm audit; }"""))
@@ -433,6 +434,7 @@ PROJECTS = {
             "scope": ("src/**", "tests/**"),
             "check": "uv run pytest -q tests/test_trim.py",
             "test": ("tests/test_trim.py", '''import unittest
+from unittest import mock
 
 from notes.store import Store
 
@@ -1361,6 +1363,13 @@ class Projects(RailTest):
         if missing:
             why = f"the {manager} workspace needs {', '.join(missing)} on this machine"
             self.fail(why) if STRICT else self.skipTest(why)
+        # As on a machine that holds only what Rail installs: npm's own global folder has no oxlint and no tsc in
+        # it, so a command that looks there and not on the PATH finds neither.
+        bare = os.path.join(self.tmp, "npm-global")
+        os.makedirs(bare)
+        patched = mock.patch.dict(os.environ, {"npm_config_prefix": bare})
+        patched.start()
+        self.addCleanup(patched.stop)
         made = os.path.join(self.tmp, f"{manager}-made")
         node_tree(made, manager)
         p = Fixture(os.path.join(self.tmp, f"{manager}-shop"), tree=made, init=False)
