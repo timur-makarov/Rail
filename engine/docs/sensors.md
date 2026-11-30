@@ -105,7 +105,7 @@ nothing.
 |---|---|---|---|
 | `python-untested` | coverage.py 7.17.5, laid over the project's environment by `uv run --with`, with pytest; neither the environment nor `uv.lock` is changed | `python -m coverage run -m pytest -q` in the project's folder, counting a Python the tests start as a subprocess | an `if TYPE_CHECKING:` block, a body that is `...`, a top-level `if __name__ == "__main__":` block, a workspace member's files from the root |
 | `go-untested` | the Go toolchain's own coverage | `go test -covermode=set -coverpkg=./... ./...` in the module's folder, with no `-race`. `-coverpkg` makes a line count that only another package's test runs | a lone closing brace, an empty function, the body of `func main` in a main package, a file the build leaves out on this machine (`_windows.go`), a nested module's files |
-| `rust-untested` | rustc's own instrumentation (`-C instrument-coverage`) on the package's crates and not on its dependencies, read with the `llvm-tools` rustup component | `cargo test --locked -p NAME` in a target folder of its own, `target/rail-untested`, since cargo would hand `verify` the instrumented build otherwise | code inside `#[cfg(test)]` and `#[test]` items, a file of a test module, `build.rs`, `examples/`, `benches/` |
+| `rust-untested` | rustc's own instrumentation (`-C instrument-coverage`) on the package's crates and not on its dependencies, read with the `llvm-tools` rustup component | `cargo test --locked -p NAME` in a target folder of its own, since cargo would hand `verify` the instrumented build otherwise. The folder is one for all the worktrees of a clone, `rail/cache/rust-untested` in the git common dir | code inside `#[cfg(test)]` and `#[test]` items, a file of a test module, `build.rs`, `examples/`, `benches/` |
 | `typescript-untested` | the test runner's own coverage for vitest, jest and `bun test`; for any other runner in Node (`node --test`, tsx) the ranges Node itself writes under `NODE_V8_COVERAGE`, placed on the file's lines through Node's type stripping or the source map Node keeps. vitest needs `@vitest/coverage-v8` in the project, and without it the sensor could not run and says so | the project's `test` script, through its package manager | a line that holds only types, a file that holds only types, `*.d.ts` and `*.config.*` files, a workspace member's files from the root |
 
 What each was seen to get wrong or not cover:
@@ -120,7 +120,14 @@ What each was seen to get wrong or not cover:
 - **Rust.** A match arm written on one line counts as run when its pattern was tried, whether or not its body
   ran. Doc tests run and count for nothing, so a line only a doc test reaches is reported. Only the package's
   own tests count, as in `verify`: a line of one workspace member that only another member's tests reach is
-  reported. A project's own `RUSTC_WRAPPER` (sccache) is replaced for this build.
+  reported. A project's own `RUSTC_WRAPPER` (sccache) is replaced for this build. The instrumented build is
+  shared by the clone's worktrees, so the dependencies are built once for a repository. Cargo gives a
+  workspace's own crates the same names in every checkout and reuses a build when no file is newer than it,
+  so a checkout with older files would be measured on another checkout's code: the sensor notes which
+  checkout built last and cleans the workspace's own crates and its path dependencies when another one
+  comes. One run at a time works in the folder, under a file lock, and a second run for the same clone
+  waits for it inside the sensors' timeout. Nothing removes the folder but a person (`cargo clean` does not
+  reach it): it goes with the clone.
 - **TypeScript.** A function written on one line and never called counts as run, since its `export const`
   part ran when the file was loaded. A file the project's own vitest or jest settings leave out of coverage
   reads as loaded by no test. The coverage flags reach vitest or jest only when it is the last command of
@@ -139,11 +146,13 @@ What each was seen to get wrong or not cover:
 | Rail's Go sample | 33 to 34 s with nothing built, 2.2 s after | 44 to 46 s | 0.9 to 2.1 s |
 | Rail's Rust sample | 1.2 s, 0.1 s after | 1.9 s | 0.7 to 0.8 s |
 | fd (Rust, about 100 dependencies) | 381 s with nothing built, 6 s after | 248 s, and 489 MB more on disk | 5.9 to 10.9 s |
+| fd, a second checkout of the same clone | | 23 s after the first checkout's 317 s: none of the 65 dependency crates built again | |
 | Rail's TypeScript sample | 0.5 to 0.6 s | 0.8 s | 0.8 to 1.0 s |
 
-In Rust the first run in a checkout builds every dependency a second time, and each ticket has a worktree of
-its own: a project whose build takes minutes pays them once more for each ticket, or switches
-`rust-untested` off. The sensor does not start for a change that touches no code of the language.
+In Rust the first run in a clone builds every dependency a second time. The tickets after it reuse that
+build, each from a worktree of its own, and build only the project's own crates. `verify`'s own build is
+still made once in each ticket's worktree. The sensor does not start for a change that touches no code of
+the language.
 
 On the last 30 commits of a project each, taken as tickets (`tests/past_commits.py`):
 

@@ -738,9 +738,12 @@ is left:
 
 - The tests run twice, in `verify` and in the sensor. One run with coverage on that serves both would halve
   the time; Go's `-race` and coverage together are slower than either.
-- Rust builds a second time in each ticket's worktree, since an instrumented build cannot share `verify`'s
-  target folder. A target folder that the worktrees of one repository share would take the build away from
-  every ticket but the first.
+- `verify`'s own Rust build is made from nothing in each ticket's worktree (381 s on fd). The instrumented
+  build is shared by a clone's worktrees, under a lock and with a clean of the workspace's own crates when
+  the checkout changes; the same could serve `verify`, at the price of one ticket's `verify` at a time for a
+  clone. A project that sets one `CARGO_TARGET_DIR` for all its checkouts has the fault the sensor guards
+  against in `verify` itself: cargo reuses another checkout's build when no file is newer than it. `rail
+  doctor` does not say so.
 - Rust's doc tests count for nothing, and a match arm on one line counts as run when its pattern was tried.
 - A vitest project with no coverage provider stops at its first ticket, with a message that names the
   package to add. `rail doctor` could say so before any ticket, or `rail init` could add the package.

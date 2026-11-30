@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from railtest import Fixture, RailTest  # noqa: E402
+from railtest import ENGINE, Fixture, RailTest  # noqa: E402
 from test_languages import STRICT, card, edit, read, stand_ins  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -190,12 +190,45 @@ class Untested(Sample):
         edit(work, "crates/notes/tests/numbers.rs", "",
              "#[test]\nfn a_number_parses() {\n    assert_eq!(\"7\".parse::<u8>().ok(), Some(7));\n}\n")
         self.assertEqual(self.sensed(p, 0), "")
-        self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
+        build = p.path(".git/rail/cache/rust-untested/@")  # one for the clone's worktrees, outside each of them
+        self.assertFalse(os.path.exists(build))
 
         # The odd case of halved stays untested, and a change that tests the even case only fails nothing.
         edit(work, LIB, UNIT, HALVED_TEST + UNIT)
         self.assertEqual(self.sensed(p, 0), "")
-        self.assertTrue(os.path.isdir(os.path.join(work, "target", "rail-untested")))
+        self.assertTrue(os.path.isdir(os.path.join(build, "debug")))
+        self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
+
+    def test_two_checkouts_share_one_build_and_each_is_measured_on_its_own_code(self):
+        p, one = self.claimed()
+        edit(one, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(one, LIB, UNIT, HALVED_TEST + UNIT)
+        odd = line_of(one, LIB, "        return x / 2 + 1;")
+        self.assertIn(f"{LIB}:{odd}: no test ran this line", self.sensed(p, 3))
+
+        # Another checkout of the clone, as another ticket's worktree is, tests both cases. Its files are older
+        # than the build the first one left, which is all cargo looks at before it reuses a build: without the
+        # clean it would be measured on the first checkout's code and fail.
+        two = os.path.join(self.tmp, "two")
+        p.git("worktree", "add", "--quiet", "--detach", two, "main")
+        edit(two, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(two, LIB, UNIT, HALVED_TEST
+             + "    #[test]\n    fn an_odd_number_halves_up() {\n        assert_eq!(halved(3), 2);\n    }\n\n" + UNIT)
+        for folder, _, names in os.walk(os.path.join(two, "crates")):
+            for name in names:
+                os.utime(os.path.join(folder, name), (1_500_000_000, 1_500_000_000))
+        env = dict(os.environ, RAIL_BASE="main", RAIL_ENGINE=ENGINE)
+        sensor = [sys.executable, os.path.join(ENGINE, "sensors", "untested_rust.py")]
+        done = subprocess.run(sensor, cwd=os.path.join(two, "crates", "notes"), env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, ""), done.stderr)
+        build = p.path(".git/rail/cache/rust-untested/@")
+        self.assertEqual(read(os.path.join(build, "rail-checkout")).strip(), os.path.realpath(two))
+
+        # And the first, whose files are older than the second's build, is still measured on its own.
+        self.assertIn(f"{LIB}:{odd}: no test ran this line", self.sensed(p, 3))
+        self.assertEqual(read(os.path.join(build, "rail-checkout")).strip(), os.path.realpath(one))
+        for work in (one, two):
+            self.assertFalse(os.path.exists(os.path.join(work, "target", "rail-untested")))
 
     def test_a_file_no_crate_takes_in_fails_and_a_binary_the_tests_run_counts(self):
         p, work = self.claimed()
