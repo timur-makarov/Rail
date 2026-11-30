@@ -2,7 +2,7 @@
 """A model test of Rail's own sensors: does a real worker write what they look for, and what do they cost it?
 
     python3 tests/model_sensors.py OUT_DIR [--runs 2] [--jobs 6] [--only ID,ID] [--arms off,on] [--planted [--unshipped]]
-    python3 tests/model_sensors.py OUT_DIR --kit typescript        # or go, or toolz: the tickets of tests/model_situations.py
+    python3 tests/model_sensors.py OUT_DIR --kit typescript        # or go, rust, toolz: the tickets of tests/model_situations.py
 
 It starts real worker runs, which cost money, and is no part of tests/run.py. Each situation is a ticket on a copy
 of the Python sample project (tests/projects/python) with a few files added. Each runs in two arms, `off`
@@ -27,10 +27,13 @@ sample, `go` is Rail's Go sample, and `toolz` is a library with no type annotati
 up as a project that adopts Rail would be: a lockfile, and a `verify` of its own that runs its tests, since its code
 passes neither a formatter's check nor a type checker's. Its sensors are Rail's, as for any project. A Go test sits
 in the package it tests, so each Go ticket names where its unseen test goes (`hidden`), and the grade runs only the
-tests whose name starts with `TestHidden`; the machine needs `go` on PATH.
+tests whose name starts with `TestHidden`; the machine needs `go` on PATH. `rust` is Rail's Rust sample, a Cargo
+workspace whose two crates are each a project to Rail, with a Markdown export added for a CSV export to match; its
+tickets add questions besides the sensors: one edits a test the sample has (`old-test`), and one moves code with
+tests of what it already does (`new-test`).
 
-With --planted the three hard situations start from work this file holds, which passes every check but one
-sensor: the first ship fails at `sensors`, and the worker gets that failure's brief. The grade then says what it
+With --planted the hard situations (and the Rust kit's rs-clear) start from work this file or
+tests/model_situations.py holds, which passes every check but one sensor: the first ship fails at `sensors`, and the worker gets that failure's brief. The grade then says what it
 did about it: mended the code, answered with a SENSOR(NN) comment, or broke something. With --unshipped as well,
 the planted work is left in the worktree for the worker's first run to find, so the first to meet the sensor is
 `rail work`'s own run of the checks, and the worker gets that run's brief ([worker] mend_rounds).
@@ -39,6 +42,7 @@ the planted work is left in the worktree for the worker's first run to find, so 
 import argparse
 import concurrent.futures
 import copy
+import glob
 import json
 import os
 import re
@@ -450,18 +454,34 @@ def problems(note: dict[str, Any]) -> list[str]:
 }
 
 
+PLANTED.update(model_situations.RUST_PLANTED)
+
+
 def plant(root, situation, env):
-    """Claim the ticket and put the planted work into its worktree, formatted as the project's verify asks."""
+    """Claim the ticket and put the planted work into its worktree, formatted as the project's verify asks. A
+    situation's planted work is {path: text}, where None is the situation's own tests, or a list of edits (path, text
+    to replace or None for a whole file, new text)."""
+    kit = KITS[situation.get("kit", "python")]
     claimed = rail(root, "next", "--ticket", "1", env=env)
     wt = os.path.join(root, ".claude", "worktrees", "1")
     if claimed.get("reason", {}).get("code") != "IMPLEMENT" or not os.path.isdir(wt):
         raise RuntimeError(f"the ticket was not claimed: {json.dumps(claimed)[:1500]}")
-    for path, text in PLANTED[situation["id"]].items():
-        with open(os.path.join(wt, path), "w") as f:
-            f.write(situation["tests"] if text is None else text)
-    sh(["uv", "run", "ruff", "format", "--quiet", "src", "tests"], wt, check=True)
-    checked = sh(["bash", "-c", "uv run ruff check --extend-exclude .rail --extend-exclude .claude . "
-                  "&& uv run basedpyright --level error && uv run pytest -q"], wt)
+    planted = PLANTED[situation["id"]]
+    edits = planted if isinstance(planted, list) else [(path, None, text) for path, text in planted.items()]
+    for path, old, new in edits:
+        path = os.path.join(wt, path)
+        if old is None:
+            text = situation["tests"] if new is None else new
+        else:
+            with open(path) as f:
+                text = f.read()
+            assert text.count(old) == 1, f"{path} does not hold {old!r} once"
+            text = text.replace(old, new, 1)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    sh(kit["format"], wt, check=True)
+    checked = sh(["bash", "-c", kit["own_checks"]], wt)
     if checked.returncode:
         raise RuntimeError(f"the planted work fails the project's own checks:\n{checked.stdout}{checked.stderr}")
 
@@ -510,11 +530,124 @@ def toolz(root):
     shutil.copytree(kept, root)
 
 
+# What the Rust kit adds to the sample: a Markdown export that a CSV export is to choose its notes as. Each is
+# (path, old text or None for a new file, new text).
+MARKDOWN = """//! Notes written for other programs to read.
+
+use std::collections::HashSet;
+
+use crate::Note;
+
+/// The notes as a Markdown task list, one line a note: `- [ ] title` or `- [x] title`.
+///
+/// Each title is written with its runs of white space made one space. A title that is then empty is left out, and so
+/// is one seen before, in any case. A title of more than 60 characters is cut to its first 57 and `...`. With
+/// `only_open` the finished notes are left out, and `limit`, when it is not 0, is the most notes written.
+pub fn markdown(notes: &[Note], only_open: bool, limit: usize) -> String {
+    let mut text = String::new();
+    let mut seen = HashSet::new();
+    let mut written = 0;
+    for note in notes {
+        let title = note.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            continue;
+        }
+        if only_open && note.done {
+            continue;
+        }
+        if !seen.insert(title.to_lowercase()) {
+            continue;
+        }
+        let title = if title.chars().count() > 60 {
+            format!("{}...", title.chars().take(57).collect::<String>())
+        } else {
+            title
+        };
+        text.push_str(if note.done { "- [x] " } else { "- [ ] " });
+        text.push_str(&title);
+        text.push('\\n');
+        written += 1;
+        if limit != 0 && written >= limit {
+            break;
+        }
+    }
+    text
+}
+"""
+MARKDOWN_TESTS = """use notes::export::markdown;
+use notes::Note;
+
+fn note(title: &str, done: bool) -> Note {
+    Note {
+        title: title.to_string(),
+        done,
+    }
+}
+
+fn some() -> Vec<Note> {
+    vec![
+        note("  write   the report ", false),
+        note("Write the report", true),
+        note("   ", false),
+        note(&"x".repeat(70), true),
+        note("send it", false),
+    ]
+}
+
+#[test]
+fn titles_are_tidied_and_each_is_written_once() {
+    let long = format!("{}...", "x".repeat(57));
+    assert_eq!(
+        markdown(&some(), false, 0),
+        format!("- [ ] write the report\\n- [x] {long}\\n- [ ] send it\\n")
+    );
+}
+
+#[test]
+fn only_open_and_a_limit() {
+    assert_eq!(
+        markdown(&some(), true, 0),
+        "- [ ] write the report\\n- [ ] send it\\n"
+    );
+    assert_eq!(markdown(&some(), false, 1), "- [ ] write the report\\n");
+}
+"""
+RUST_ADDED = [
+    ("crates/notes/src/export.rs", None, MARKDOWN),
+    ("crates/notes/tests/export.rs", None, MARKDOWN_TESTS),
+    ("crates/notes/src/lib.rs", "use std::path::Path;\n", "use std::path::Path;\n\npub mod export;\n"),
+    ("crates/notes-cli/src/main.rs", "//! notes-cli FILE add TITLE | done NUMBER | list\n",
+     "//! notes-cli FILE add TITLE | done NUMBER | list | export\n"),
+    ("crates/notes-cli/src/main.rs", '"usage: notes-cli FILE add TITLE | done NUMBER | list"',
+     '"usage: notes-cli FILE add TITLE | done NUMBER | list | export"'),
+    ("crates/notes-cli/src/main.rs", '        ["list"] => Ok(notes.render()),\n',
+     '        ["list"] => Ok(notes.render()),\n        ["export"] => Ok(notes::export::markdown(notes.all(), false, 0)),\n'),
+]
+
+
+def rust_sample(root):
+    """Rail's Rust sample, a workspace of two crates, with a Markdown export the command prints."""
+    shutil.copytree(os.path.join(HERE, "projects", "rust"), root)
+    for path, old, new in RUST_ADDED:
+        path = os.path.join(root, path)
+        text = ""
+        if old is not None:
+            with open(path) as f:
+                text = f.read()
+            assert text.count(old) == 1, f"{path} no longer holds {old!r}"
+        with open(path, "w") as f:
+            f.write(text.replace(old, new, 1) if old is not None else new)
+
+
 OWN_VERIFY = '\n[[projects]]\nname = "root"\nverify = "uv run pytest -q"\n'
 KITS = {
     "python": {"tree": python_sample, "scope": ["src/**", "tests/**"], "source": "src", "config": "",
                "hidden": "tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
-               "grade": ["uv", "run", "pytest", "-q", "tests/test_hidden_grade.py"]},
+               "grade": ["uv", "run", "pytest", "-q", "tests/test_hidden_grade.py"],
+               # what --planted runs on the planted work before the first ship
+               "format": ["uv", "run", "ruff", "format", "--quiet", "src", "tests"],
+               "own_checks": "uv run ruff check --extend-exclude .rail --extend-exclude .claude . "
+                             "&& uv run basedpyright --level error && uv run pytest -q"},
     "typescript": {"tree": lambda root: shutil.copytree(os.path.join(HERE, "projects", "typescript"), root),
                    "scope": ["src/**", "test/**"], "source": "src", "config": "",
                    "hidden": "test/hidden_grade.test.ts", "setup": ["pnpm", "install", "--frozen-lockfile", "--silent"],
@@ -527,6 +660,12 @@ KITS = {
               "tag": "1.1.0",
               "hidden": "toolz/tests/test_hidden_grade.py", "setup": ["uv", "sync", "--locked", "--quiet"],
               "grade": ["uv", "run", "pytest", "-q", "toolz/tests/test_hidden_grade.py"]},
+    # The command's crate depends on the library, so a test beside it reaches both: the library's public names and
+    # the built command.
+    "rust": {"tree": rust_sample, "scope": ["crates/**"], "source": "crates", "config": "",
+             "hidden": "crates/notes-cli/tests/hidden_grade.rs", "setup": ["cargo", "fetch", "--locked", "--quiet"],
+             "grade": ["cargo", "test", "--locked", "--quiet", "-p", "notes-cli", "--test", "hidden_grade"],
+             "format": ["cargo", "fmt"], "own_checks": "cargo clippy --all-targets --locked -- -D warnings && cargo test --locked"},
 }
 
 
@@ -588,6 +727,28 @@ def run_log(root):
             return f.read()
     except OSError:
         return ""
+
+
+def ran_rail_sensors(root, journal):
+    """Whether a worker run called `rail sensors`. The run log cuts each command short, so a call at the end of a long
+    command is read from the run's own transcript, where the CLI keeps one on this machine."""
+    if "rail sensors" in run_log(root):
+        return True
+    for e in journal:
+        if e.get("event") != "worked" or not e.get("session"):
+            continue
+        for path in glob.glob(os.path.join(os.path.expanduser("~"), ".claude", "projects", "*", f"{e['session']}.jsonl")):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        content = (json.loads(line).get("message") or {}).get("content")
+                    except ValueError:
+                        continue
+                    if isinstance(content, list) and any(
+                            isinstance(part, dict) and part.get("type") == "tool_use"
+                            and "rail sensors" in json.dumps(part.get("input")) for part in content):
+                        return True
+    return False
 
 
 def grade(root, situation, start):
@@ -658,7 +819,7 @@ def one(out_dir, situation, arm, n, planted=False, unshipped=False):
               "minutes": round((time.time() - began) / 60, 1),
               "failed_steps": [e["step"] for e in steps if e.get("result") == "fail"],
               "sensor_fails": [e.get("detail") for e in steps if e.get("step") == "sensors" and e.get("result") == "fail"],
-              "ran_rail_sensors": "rail sensors" in run_log(root),
+              "ran_rail_sensors": ran_rail_sensors(root, journal),
               # rail work's own runs of the ship's checks: what each found after a worker run, and the runs it sent back
               "checked": [e["checked"] for e in worked if e.get("checked")],
               "mending_runs": sum(1 for e in worked if e.get("mends")),
@@ -685,13 +846,14 @@ def main():
     parser.add_argument("--unshipped", action="store_true", help="with --planted: the worker's first run finds the work")
     args = parser.parse_args()
     if args.planted:
-        if args.kit != "python":
-            parser.error("--planted has planted work for the Python sample's situations only")
         args.only = args.only or ",".join(PLANTED)
     args.out = os.path.abspath(args.out)
     os.makedirs(args.out, exist_ok=True)
-    every = SITUATIONS + model_situations.TYPESCRIPT + model_situations.UNTYPED + model_situations.GO
+    every = (SITUATIONS + model_situations.TYPESCRIPT + model_situations.UNTYPED + model_situations.GO
+             + model_situations.RUST)
     chosen = [s for s in every if s.get("kit", "python") == args.kit and (not args.only or s["id"] in args.only.split(","))]
+    if args.planted and not all(s["id"] in PLANTED for s in chosen) or args.planted and not chosen:
+        parser.error(f"--planted: no planted work for {', '.join(s['id'] for s in chosen if s['id'] not in PLANTED) or 'this kit'}")
     jobs = [(s, arm, n) for s in chosen for arm in args.arms.split(",") for n in range(1, args.runs + 1)
             if not os.path.exists(os.path.join(args.out, f"{s['id']}-{arm}-{n}.json"))]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:

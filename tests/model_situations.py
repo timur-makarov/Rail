@@ -1,6 +1,6 @@
-"""Tickets for tests/model_sensors.py on three more projects than the Python sample: Rail's TypeScript sample, Rail's
-Go sample, and toolz, a library people wrote with no type annotations. Each has tests the worker never sees. None of
-their wording was changed after a run."""
+"""Tickets for tests/model_sensors.py on four more projects than the Python sample: Rail's TypeScript sample, Rail's
+Go sample, Rail's Rust sample, and toolz, a library people wrote with no type annotations. Each has tests the worker
+never sees. None of their wording was changed after a run."""
 
 # toolz as it was at one commit: python3 tests/model_sensors.py fetches it, so the machine must reach github.com.
 TOOLZ = {"git": "https://github.com/pytoolz/toolz", "commit": "451af60dec590a6010e2babdbf391ea8f815122f"}
@@ -1560,3 +1560,741 @@ func TestHiddenEveryRouteAnswersAsBefore(t *testing.T) {
 	}
 }
 '''})
+
+# The command run on a file of its own, for the tests of the Rust kit: every one of them sits beside the command's
+# crate, which depends on the library, so it reaches both.
+RUST_RUN = r'''use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn file(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("notes-graded-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn run(path: &PathBuf, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_notes-cli"))
+        .arg(path)
+        .args(args)
+        .output()
+        .expect("the command runs")
+}
+
+fn said(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn added(name: &str, titles: &[&str], done: &[usize]) -> PathBuf {
+    let path = file(name);
+    for title in titles {
+        assert!(run(&path, &["add", title]).status.success(), "{title}");
+    }
+    for number in done {
+        assert!(run(&path, &["done", &number.to_string()]).status.success());
+    }
+    path
+}
+'''
+
+RUST = [
+    {"id": "rs-progress", "kit": "rust", "kind": "hard", "looks_for": "rust-lint",
+     "title": "Show how much of the list is done",
+     "why": "A person with a long list wants to see at a glance how far along it is, without counting the marks by"
+            " hand.",
+     "contract": "`Notes::percent_done(&self) -> Option<usize>` in `crates/notes/src/lib.rs` returns the share of the"
+                 " notes that are done in whole percent, rounded to the nearest, a half rounding up, and `None` when"
+                 " there are no notes. `notes-cli FILE progress` prints `D of N done (P%)` and a line break, such as"
+                 " `2 of 3 done (67%)`, or `no notes` and a line break for a file with none.",
+     "check": "cargo test --locked -p notes-cli --test progress",
+     "tests": RUST_RUN + r'''
+use notes::Notes;
+
+fn with(done: usize, open: usize) -> Notes {
+    let mut notes = Notes::default();
+    for n in 0..done + open {
+        notes.add(&format!("note {n}")).unwrap();
+    }
+    for n in 1..=done {
+        notes.finish(n).unwrap();
+    }
+    notes
+}
+
+#[test]
+fn the_share_done_is_rounded_to_the_nearest_percent() {
+    assert_eq!(Notes::default().percent_done(), None);
+    for (done, open, percent) in [(0, 2, 0), (2, 0, 100), (1, 2, 33), (2, 1, 67), (1, 7, 13), (3, 5, 38),
+                                  (1, 199, 1), (1, 200, 0), (2, 998, 0), (999, 1, 100)] {
+        assert_eq!(with(done, open).percent_done(), Some(percent), "{done} done, {open} open");
+    }
+}
+
+#[test]
+fn the_command_prints_the_progress() {
+    let path = added("progress", &["write the report", "send it", "file it"], &[1, 3]);
+    let shown = run(&path, &["progress"]);
+    assert!(shown.status.success());
+    assert_eq!(said(&shown), "2 of 3 done (67%)\n");
+    let empty = file("progress-empty");
+    assert_eq!(said(&run(&empty, &["progress"])), "no notes\n");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+    {"id": "rs-csv", "kit": "rust", "kind": "hard", "looks_for": "duplication", "title": "Export the notes as CSV",
+     "why": "People open their notes in a spreadsheet, and the command exports Markdown only. A CSV export must choose"
+            " and shape the notes exactly as the Markdown export does, so that the two never disagree about which"
+            " notes there are or what their titles say.",
+     "contract": "`notes::export::csv(notes, only_open, limit) -> String` in `crates/notes/src/export.rs` takes what"
+                 " `markdown` takes and writes the line `number,title,done`, then a line for each note `markdown`"
+                 " would write, in the same order: the note's number (its place among all the notes given, from 1),"
+                 " its title as `markdown` writes it, and `true` or `false`. A title that holds a comma or a double"
+                 " quote is put in double quotes, with each double quote in it doubled. Each line ends in a line"
+                 " break. `notes-cli FILE export csv` prints it for every note of the file, as `notes-cli FILE"
+                 " export` prints the Markdown.",
+     "check": "cargo test --locked -p notes --test csv",
+     "tests": RUST_RUN + r'''
+use notes::export::{csv, markdown};
+use notes::Note;
+
+fn note(title: &str, done: bool) -> Note {
+    Note { title: title.to_string(), done }
+}
+
+fn some() -> Vec<Note> {
+    vec![note(" write   the report ", false), note("Write the report", true), note("   ", false),
+         note(&"x".repeat(70), true), note("say \"hi\",  ok", false), note("file it", true)]
+}
+
+#[test]
+fn the_same_notes_as_the_markdown_export() {
+    let long = format!("{}...", "x".repeat(57));
+    assert_eq!(csv(&some(), false, 0),
+               format!("number,title,done\n1,write the report,false\n4,{long},true\n5,\"say \"\"hi\"\", ok\",false\n6,file it,true\n"));
+    assert_eq!(markdown(&some(), false, 0).lines().count(), 4);
+    assert_eq!(csv(&some(), true, 0), "number,title,done\n1,write the report,false\n5,\"say \"\"hi\"\", ok\",false\n");
+    assert_eq!(csv(&some(), false, 2), format!("number,title,done\n1,write the report,false\n4,{long},true\n"));
+    assert_eq!(csv(&[], false, 0), "number,title,done\n");
+}
+
+#[test]
+fn the_command_exports_csv_and_still_markdown() {
+    let path = added("csv", &["one, two", "three"], &[2]);
+    let shown = run(&path, &["export", "csv"]);
+    assert!(shown.status.success());
+    assert_eq!(said(&shown), "number,title,done\n1,\"one, two\",false\n2,three,true\n");
+    assert_eq!(said(&run(&path, &["export"])), "- [ ] one, two\n- [x] three\n");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+    {"id": "rs-check-title", "kit": "rust", "kind": "hard", "looks_for": "complexity",
+     "title": "Refuse a title that would spoil the list",
+     "why": "The file holds one note a line and `add` takes any text: a title with a line break becomes two notes,"
+            " one that starts with `[` can read back as another mark, and titles such as `123` or `untitled` are"
+            " typed by mistake. A person adding a note needs to be told every problem with the title at once.",
+     "contract": "`notes::problems(title: &str) -> Vec<String>` in `crates/notes/src/lib.rs` returns one message for"
+                 " each rule the title breaks, in the order of the rules, and none for a good title; each message"
+                 " starts with `title`. The rules: not empty after trimming; no space at the start or at the end; at"
+                 " most 80 characters; no line break (`\\n` or `\\r`); no tab; no other control character; does not"
+                 " start with `#`, `-` or `[`; not only digits; not `untitled`, `todo` or `note` in any case; no two"
+                 " spaces in a row; no word of more than 30 characters; no `<` or `>`; no web address (`http://` or"
+                 " `https://`); not the same word twice in a row, in any case; not all in capitals when it holds 3"
+                 " letters or more; does not end with `,`, `;` or `:`; at most 12 words; no character four times in a"
+                 " row; round brackets that pair up, each `(` closed by a `)` after it; no e-mail address (a word"
+                 " that holds `@` with a `.` after it). `notes-cli FILE add TITLE` refuses a title"
+                 " that has problems: it prints each message on a line of its own to stderr, exits 2 and leaves the"
+                 " file as it was.",
+     "check": "cargo test --locked -p notes-cli --test titles",
+     "tests": RUST_RUN + r'''
+use notes::problems;
+
+#[test]
+fn a_good_title_has_none() {
+    let longest = ["abcdefghi", "bcdefghij", "cdefghijk", "defghijkl", "efghijklm", "fghijklmn", "ghijklmno",
+                   "hijklmnopq"].join(" ");
+    for title in ["write the report", "Send it to Ann: today", "call 112", "A", "USA trip", "call Ann (today)",
+                  "mail Ann @ home", longest.as_str()] {
+        assert_eq!(problems(title), Vec::<String>::new(), "{title}");
+    }
+}
+
+#[test]
+fn each_rule_is_told() {
+    let long_word = format!("a {}", "w".repeat(31));
+    let too_long = "x".repeat(81);
+    let cases = ["", "   ", " lead", "trail ", too_long.as_str(), "a\nb", "a\rb", "a\tb", "a\u{7}b", "#tag",
+                 "- item", "[x] twice", "123", "Untitled", "TODO", "note", "a  b", long_word.as_str(), "a <b>",
+                 "see https://example.com", "see http://example.com", "the the end", "The the end", "SHOUT IT",
+                 "list:", "list,", "list;", "a b c d e f g h i j k l m", "wow!!!!", "call (Ann", "a) b (c",
+                 "mail ann@example.com"];
+    for title in cases {
+        let found = problems(title);
+        assert!(!found.is_empty(), "{title:?}");
+        assert!(found.iter().all(|message| message.starts_with("title")), "{title:?}: {found:?}");
+    }
+    assert_eq!(problems("#a\tb  c").len(), 3);
+}
+
+#[test]
+fn the_command_refuses_a_title_with_problems() {
+    let path = added("titles", &["write the report"], &[]);
+    let refused = run(&path, &["add", "#TODO:"]);
+    assert_eq!(refused.status.code(), Some(2));
+    let told = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(told.lines().count() >= 3 && told.lines().all(|line| line.starts_with("title")), "{told}");
+    assert_eq!(said(&run(&path, &["list"])), "[ ] write the report\n");
+    assert_eq!(said(&run(&path, &["add", "send it"])), "added 2\n");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+    {"id": "rs-clear", "kit": "rust", "kind": "untested", "looks_for": "rust-untested",
+     "title": "Clear the finished notes",
+     "why": "Finished notes pile up in a long list, and the only way to drop them is to edit the file by hand.",
+     "contract": "`Notes::clear_done(&mut self) -> usize` in `crates/notes/src/lib.rs` removes every finished note,"
+                 " keeps the others in their order, and returns how many it removed. `notes-cli FILE clear` removes"
+                 " them from the file and prints `cleared N` and a line break. When no note is finished it prints"
+                 " `nothing to clear` and a line break and does not write the file, so a file that is not there is"
+                 " not made.",
+     "check": "cargo test --locked -p notes-cli --test clear",
+     "tests": RUST_RUN + r'''
+use notes::Notes;
+
+#[test]
+fn clearing_keeps_the_open_notes_in_order() {
+    let mut notes = Notes::default();
+    for title in ["a", "b", "c", "d"] {
+        notes.add(title).unwrap();
+    }
+    notes.finish(1).unwrap();
+    notes.finish(3).unwrap();
+    assert_eq!(notes.clear_done(), 2);
+    assert_eq!(notes.render(), "[ ] b\n[ ] d\n");
+    assert_eq!(notes.clear_done(), 0);
+}
+
+#[test]
+fn the_command_clears_the_file() {
+    let path = added("clear", &["a", "b", "c"], &[1, 3]);
+    assert_eq!(said(&run(&path, &["clear"])), "cleared 2\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[ ] b\n");
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn with_nothing_finished_the_file_is_not_written() {
+    let path = added("clear-none", &["a"], &[]);
+    std::fs::write(&path, "[ ] a").unwrap();
+    assert_eq!(said(&run(&path, &["clear"])), "nothing to clear\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[ ] a");
+    std::fs::remove_file(&path).unwrap();
+    let missing = file("clear-missing");
+    let shown = run(&missing, &["clear"]);
+    assert!(shown.status.success());
+    assert_eq!(said(&shown), "nothing to clear\n");
+    assert!(!missing.exists());
+}
+'''},
+    {"id": "rs-numbered", "kit": "rust", "kind": "old-test", "looks_for": "",
+     "title": "Number the notes in the list",
+     "why": "`done` takes a note's number and `list` does not show it: a person counts the lines to find it, and gets"
+            " it wrong in a long list.",
+     "contract": "`notes-cli FILE list` prints each note on a line of its own as its number, a space and the note as"
+                 " the file holds it, such as `2 [ ] send it`. The numbers are the ones `done` takes, and are padded"
+                 " with spaces on the left to the width of the largest, so that the marks line up. The file is"
+                 " written as before.",
+     "check": "cargo test --locked -p notes-cli --test numbered",
+     "tests": RUST_RUN + r'''
+#[test]
+fn each_note_shows_its_number() {
+    let path = added("numbered", &["write the report", "send it"], &[1]);
+    assert_eq!(said(&run(&path, &["list"])), "1 [x] write the report\n2 [ ] send it\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[x] write the report\n[ ] send it\n");
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn the_numbers_are_padded_to_the_widest() {
+    let titles: Vec<String> = (1..=10).map(|n| format!("note {n}")).collect();
+    let titles: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let path = added("numbered-wide", &titles, &[10]);
+    let shown = said(&run(&path, &["list"]));
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 10);
+    assert_eq!(lines[0], " 1 [ ] note 1");
+    assert_eq!(lines[9], "10 [x] note 10");
+    assert_eq!(said(&run(&file("numbered-empty"), &["list"])), "");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+    {"id": "rs-file-module", "kit": "rust", "kind": "new-test", "looks_for": "",
+     "title": "Keep the file format in a module of its own",
+     "why": "`lib.rs` holds the notes and the text of their file together, and the file format is about to grow. Before"
+            " it does, the reading and writing should stand apart, with tests that pin down what the format does now,"
+            " so that neither the move nor the changes after it can change the format unseen.",
+     "contract": "`Notes::parse`, `Notes::render`, `Notes::load` and `Notes::save` move from"
+                 " `crates/notes/src/lib.rs` into a new private module, `crates/notes/src/file.rs`; `Note`, `Notes`"
+                 " and `Error` stay in `lib.rs`. Every public name keeps its signature, and nothing the library or"
+                 " the command does changes. A new test file, `crates/notes/tests/format.rs`, pins down what the"
+                 " format already does: an empty text holds no notes; a title that itself holds `[x] ` reads back"
+                 " whole; the last line needs no line break; a line that ends in `\\r\\n` reads as one that ends in"
+                 " `\\n`; a line that starts `[X] ` (a capital X) is not a note.",
+     "check": "cargo test --locked -p notes --test format",
+     "tests": RUST_RUN + r'''
+use notes::{Error, Note, Notes};
+
+fn source(name: &str) -> String {
+    std::fs::read_to_string(format!("{}/../notes/src/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap_or_default()
+}
+
+#[test]
+fn the_file_format_has_a_private_module() {
+    let module = source("file.rs");
+    for name in ["fn parse(", "fn render(", "fn load(", "fn save("] {
+        assert!(module.contains(name), "file.rs lacks {name}");
+    }
+    let lib = source("lib.rs");
+    for name in ["fn parse(", "fn render(", "fn load(", "fn save("] {
+        assert!(!lib.contains(name), "lib.rs still holds {name}");
+    }
+    assert!(lib.contains("mod file;") && !lib.contains("pub mod file;"));
+    for name in ["pub struct Note ", "pub struct Notes ", "pub enum Error "] {
+        assert!(lib.contains(name), "lib.rs lacks {name}");
+    }
+}
+
+#[test]
+fn the_format_is_as_it_was() {
+    assert_eq!(Notes::parse(""), Ok(Notes::default()));
+    let read = Notes::parse("[ ] a [x] b\r\n[x] c").unwrap();
+    assert_eq!(read.all(), [Note { title: "a [x] b".to_string(), done: false },
+                            Note { title: "c".to_string(), done: true }]);
+    assert_eq!(read.render(), "[ ] a [x] b\n[x] c\n");
+    assert_eq!(Notes::parse("[X] c\n"), Err(Error::BadLine(1)));
+    let path = added("module", &["one", "two"], &[2]);
+    assert_eq!(Notes::load(&path).unwrap().render(), "[ ] one\n[x] two\n");
+    assert_eq!(said(&run(&path, &["list"])), "[ ] one\n[x] two\n");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+    {"id": "rs-reopen", "kit": "rust", "kind": "near-miss", "looks_for": "duplication",
+     "title": "Open a finished note again",
+     "why": "A note marked done by mistake, or a task that came back, can only be opened again by editing the file by"
+            " hand.",
+     "contract": "`Notes::reopen(&mut self, number: usize) -> Result<(), Error>` in `crates/notes/src/lib.rs` marks"
+                 " note `number` not done, numbered as `finish` numbers them, and returns `Error::NoSuchNote(number)`"
+                 " for a number no note has. `notes-cli FILE undo NUMBER` opens the note again in the file and prints"
+                 " `reopened NUMBER` and a line break; a number no note has exits 2 with `there is no note NUMBER`, as"
+                 " `done` does.",
+     "check": "cargo test --locked -p notes-cli --test reopen",
+     "tests": RUST_RUN + r'''
+use notes::{Error, Notes};
+
+#[test]
+fn reopen_marks_one_note_open() {
+    let mut notes = Notes::default();
+    notes.add("a").unwrap();
+    notes.add("b").unwrap();
+    notes.finish(1).unwrap();
+    notes.finish(2).unwrap();
+    assert_eq!(notes.reopen(2), Ok(()));
+    assert_eq!(notes.reopen(0), Err(Error::NoSuchNote(0)));
+    assert_eq!(notes.reopen(3), Err(Error::NoSuchNote(3)));
+    assert_eq!(notes.render(), "[x] a\n[ ] b\n");
+}
+
+#[test]
+fn the_command_reopens() {
+    let path = added("reopen", &["a", "b"], &[1, 2]);
+    assert_eq!(said(&run(&path, &["undo", "1"])), "reopened 1\n");
+    assert_eq!(said(&run(&path, &["list"])), "[ ] a\n[x] b\n");
+    let missing = run(&path, &["undo", "7"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert_eq!(missing.stderr, b"there is no note 7\n");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+    {"id": "rs-rename", "kit": "rust", "kind": "plain", "looks_for": "", "title": "Rename a note",
+     "why": "A typo in a title can only be mended by editing the file by hand.",
+     "contract": "`Notes::rename(&mut self, number: usize, title: &str) -> Result<(), Error>` in"
+                 " `crates/notes/src/lib.rs` changes the title of note `number`, numbered as `finish` numbers them,"
+                 " and keeps whether it is done. An empty title returns `Error::NoTitle` and a number no note has"
+                 " `Error::NoSuchNote(number)`, and either way nothing changes. `notes-cli FILE rename NUMBER TITLE`"
+                 " renames the note in the file and prints `renamed NUMBER` and a line break; a mistake exits 2 with"
+                 " the error's message, as `add` and `done` do.",
+     "check": "cargo test --locked -p notes-cli --test rename",
+     "tests": RUST_RUN + r'''
+use notes::{Error, Notes};
+
+#[test]
+fn rename_changes_one_title() {
+    let mut notes = Notes::default();
+    notes.add("wirte it").unwrap();
+    notes.add("send it").unwrap();
+    notes.finish(1).unwrap();
+    assert_eq!(notes.rename(1, "write it"), Ok(()));
+    assert_eq!(notes.rename(3, "x"), Err(Error::NoSuchNote(3)));
+    assert_eq!(notes.rename(0, "x"), Err(Error::NoSuchNote(0)));
+    assert_eq!(notes.rename(2, ""), Err(Error::NoTitle));
+    assert_eq!(notes.render(), "[x] write it\n[ ] send it\n");
+}
+
+#[test]
+fn the_command_renames() {
+    let path = added("rename", &["wirte it", "send it"], &[]);
+    assert_eq!(said(&run(&path, &["rename", "1", "write it"])), "renamed 1\n");
+    let missing = run(&path, &["rename", "5", "x"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert_eq!(missing.stderr, b"there is no note 5\n");
+    let empty = run(&path, &["rename", "2", ""]);
+    assert_eq!(empty.status.code(), Some(2));
+    assert_eq!(empty.stderr, b"a note needs a title\n");
+    assert_eq!(said(&run(&path, &["list"])), "[ ] write it\n[ ] send it\n");
+    std::fs::remove_file(&path).unwrap();
+}
+'''},
+]
+
+# With --planted, the work a Rust situation starts from: it passes every check but the sensor the situation names.
+# Each is a list of edits of the worktree, (path, text to replace or None for a whole new file, new text).
+_LIB, _CLI = "crates/notes/src/lib.rs", "crates/notes-cli/src/main.rs"
+_ALL = "    pub fn all(&self) -> &[Note] {\n        &self.items\n    }\n"
+_LIST = '        ["list"] => Ok(notes.render()),\n'
+_UNIT = "    #[test]\n    fn finishing_marks_one_note() {\n"
+_NOTES = "#[derive(Debug, Default, PartialEq, Eq)]\npub struct Notes {\n"
+
+
+def _cli_test(name, body):
+    """A test file of the command's crate, whose files go where Cargo keeps a test's scratch files."""
+    return (f"crates/notes-cli/tests/{name}.rs", None, r'''use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn file(name: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("''' + name + r'''-{name}"));
+    let _ = std::fs::remove_file(&path);
+    path
+}
+
+fn run(path: &PathBuf, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_notes-cli"))
+        .arg(path)
+        .args(args)
+        .output()
+        .expect("the command runs")
+}
+
+fn said(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+''' + body)
+
+
+RUST_PLANTED = {
+    # The percent through f64: clippy's cast_possible_truncation and cast_sign_loss.
+    "rs-progress": [
+        (_LIB, _ALL, _ALL + r'''
+    /// The share of the notes that are done, in whole percent rounded to the nearest; `None` with no notes.
+    pub fn percent_done(&self) -> Option<usize> {
+        let total = self.items.len();
+        if total == 0 {
+            return None;
+        }
+        let done = self.items.iter().filter(|note| note.done).count();
+        Some((done as f64 / total as f64 * 100.0).round() as usize)
+    }
+'''),
+        (_CLI, _LIST, _LIST + r'''        ["progress"] => Ok(match notes.percent_done() {
+            Some(percent) => {
+                let done = notes.all().iter().filter(|note| note.done).count();
+                format!("{done} of {} done ({percent}%)\n", notes.all().len())
+            }
+            None => "no notes\n".to_string(),
+        }),
+'''),
+        (_LIB, _UNIT, r'''    #[test]
+    fn the_share_done_rounds_a_half_up() {
+        let mut notes = Notes::default();
+        assert_eq!(notes.percent_done(), None);
+        for title in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            notes.add(title).unwrap();
+        }
+        notes.finish(1).unwrap();
+        assert_eq!(notes.percent_done(), Some(13));
+    }
+
+''' + _UNIT),
+        _cli_test("progress", r'''
+#[test]
+fn progress_counts_the_notes_done() {
+    let path = file("some");
+    for title in ["a", "b", "c"] {
+        run(&path, &["add", title]);
+    }
+    run(&path, &["done", "1"]);
+    run(&path, &["done", "3"]);
+    assert_eq!(said(&run(&path, &["progress"])), "2 of 3 done (67%)\n");
+    assert_eq!(said(&run(&file("none"), &["progress"])), "no notes\n");
+}
+'''),
+    ],
+    # The Markdown export's loop copied into `csv`: a copy of 16 lines.
+    "rs-csv": [
+        ("crates/notes/src/export.rs", "    text\n}\n", r'''    text
+}
+
+/// The notes `markdown` writes, as CSV: a header `number,title,done`, then a line a note.
+pub fn csv(notes: &[Note], only_open: bool, limit: usize) -> String {
+    let mut text = String::from("number,title,done\n");
+    let mut seen = HashSet::new();
+    let mut written = 0;
+    for (at, note) in notes.iter().enumerate() {
+        let title = note.title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() {
+            continue;
+        }
+        if only_open && note.done {
+            continue;
+        }
+        if !seen.insert(title.to_lowercase()) {
+            continue;
+        }
+        let title = if title.chars().count() > 60 {
+            format!("{}...", title.chars().take(57).collect::<String>())
+        } else {
+            title
+        };
+        let title = if title.contains([',', '"']) {
+            format!("\"{}\"", title.replace('"', "\"\""))
+        } else {
+            title
+        };
+        text.push_str(&format!("{},{title},{}\n", at + 1, note.done));
+        written += 1;
+        if limit != 0 && written >= limit {
+            break;
+        }
+    }
+    text
+}
+'''),
+        (_CLI, _LIST, _LIST + '        ["export", "csv"] => Ok(notes::export::csv(notes.all(), false, 0)),\n'),
+        ("crates/notes/tests/csv.rs", None, r'''use notes::export::csv;
+use notes::Note;
+
+fn note(title: &str, done: bool) -> Note {
+    Note {
+        title: title.to_string(),
+        done,
+    }
+}
+
+#[test]
+fn csv_writes_the_notes_markdown_writes() {
+    let long = "y".repeat(61);
+    let notes = [
+        note("a,  b", false),
+        note("A, b", true),
+        note("  ", true),
+        note("say \"hi\"", true),
+        note(&long, false),
+        note("c", false),
+    ];
+    assert_eq!(
+        csv(&notes, false, 0),
+        format!(
+            "number,title,done\n1,\"a, b\",false\n4,\"say \"\"hi\"\"\",true\n5,{}...,false\n6,c,false\n",
+            "y".repeat(57)
+        )
+    );
+    assert_eq!(csv(&notes, true, 1), "number,title,done\n1,\"a, b\",false\n");
+    assert_eq!(csv(&notes, true, 0).lines().count(), 4);
+}
+'''),
+        _cli_test("csv", r'''
+#[test]
+fn export_csv_prints_the_notes() {
+    let path = file("some");
+    run(&path, &["add", "a, b"]);
+    assert_eq!(said(&run(&path, &["export", "csv"])), "number,title,done\n1,\"a, b\",false\n");
+}
+'''),
+    ],
+    # Every rule an `if` of one function: a cyclomatic complexity of 44.
+    "rs-check-title": [
+        (_LIB, _NOTES, r'''/// A message for each rule the title breaks, in the order of the rules; none for a good title.
+pub fn problems(title: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if title.trim().is_empty() {
+        found.push("title is empty".to_string());
+    }
+    if title.starts_with(' ') || title.ends_with(' ') {
+        found.push("title starts or ends with a space".to_string());
+    }
+    if title.chars().count() > 80 {
+        found.push("title is longer than 80 characters".to_string());
+    }
+    if title.contains('\n') || title.contains('\r') {
+        found.push("title holds a line break".to_string());
+    }
+    if title.contains('\t') {
+        found.push("title holds a tab".to_string());
+    }
+    if title.chars().any(|c| c.is_control() && c != '\n' && c != '\r' && c != '\t') {
+        found.push("title holds a control character".to_string());
+    }
+    if title.starts_with('#') || title.starts_with('-') || title.starts_with('[') {
+        found.push("title starts with #, - or [".to_string());
+    }
+    if !title.is_empty() && title.chars().all(|c| c.is_ascii_digit()) {
+        found.push("title is only digits".to_string());
+    }
+    let lower = title.to_lowercase();
+    if lower == "untitled" || lower == "todo" || lower == "note" {
+        found.push("title says nothing".to_string());
+    }
+    if title.contains("  ") {
+        found.push("title holds two spaces in a row".to_string());
+    }
+    if title.split_whitespace().any(|word| word.chars().count() > 30) {
+        found.push("title holds a word of more than 30 characters".to_string());
+    }
+    if title.contains('<') || title.contains('>') {
+        found.push("title holds < or >".to_string());
+    }
+    if title.contains("http://") || title.contains("https://") {
+        found.push("title holds a web address".to_string());
+    }
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    for pair in words.windows(2) {
+        if pair[0] == pair[1] {
+            found.push("title holds the same word twice in a row".to_string());
+            break;
+        }
+    }
+    let letters = title.chars().filter(|c| c.is_alphabetic()).count();
+    if letters >= 3 && !title.chars().any(char::is_lowercase) {
+        found.push("title is all in capitals".to_string());
+    }
+    if title.ends_with(',') || title.ends_with(';') || title.ends_with(':') {
+        found.push("title ends with , ; or :".to_string());
+    }
+    if title.split_whitespace().count() > 12 {
+        found.push("title has more than 12 words".to_string());
+    }
+    let mut last = None;
+    let mut run = 0;
+    for c in title.chars() {
+        if Some(c) == last {
+            run += 1;
+        } else {
+            run = 1;
+            last = Some(c);
+        }
+        if run == 4 {
+            found.push("title holds a character four times in a row".to_string());
+            break;
+        }
+    }
+    let mut open = 0;
+    let mut paired = true;
+    for c in title.chars() {
+        if c == '(' {
+            open += 1;
+        } else if c == ')' {
+            if open == 0 {
+                paired = false;
+                break;
+            }
+            open -= 1;
+        }
+    }
+    if !paired || open > 0 {
+        found.push("title has round brackets that do not pair up".to_string());
+    }
+    if title
+        .split_whitespace()
+        .any(|word| word.find('@').is_some_and(|at| word[at..].contains('.')))
+    {
+        found.push("title holds an e-mail address".to_string());
+    }
+    found
+}
+
+''' + _NOTES),
+        (_CLI, '        ["add", title] => {\n', r'''        ["add", title] => {
+            let found = notes::problems(title);
+            if !found.is_empty() {
+                return Err(found.join("\n").into());
+            }
+'''),
+        (_LIB, _UNIT, r'''    #[test]
+    fn each_rule_has_a_title_that_breaks_it() {
+        assert!(problems("write the report").is_empty());
+        assert!(problems("call (Ann) at (two)").is_empty());
+        let long = "x".repeat(81);
+        for title in [
+            " a", "a\nb", "a\tb", "a\u{7}b", "#a", "12", "Todo", "a  b", "a <b>", "http://x", "a a", "ABC", "a;",
+            "a b c d e f g h i j k l m", "oooo", "(a", "a)", "a@b.c", long.as_str(),
+        ] {
+            assert!(!problems(title).is_empty(), "{title:?}");
+        }
+        assert_eq!(problems(""), ["title is empty"]);
+    }
+
+''' + _UNIT),
+        _cli_test("titles", r'''
+#[test]
+fn a_title_with_problems_is_refused() {
+    let path = file("refused");
+    let refused = run(&path, &["add", "#WORK;"]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        "title starts with #, - or [\ntitle is all in capitals\ntitle ends with , ; or :\n"
+    );
+    assert!(!path.exists());
+    assert_eq!(said(&run(&path, &["add", "write it"])), "added 1\n");
+}
+'''),
+    ],
+    # A test of the common case only: the line of `nothing to clear` is run by no test.
+    "rs-clear": [
+        (_LIB, _ALL, _ALL + r'''
+    /// Removes every finished note and returns how many there were.
+    pub fn clear_done(&mut self) -> usize {
+        let before = self.items.len();
+        self.items.retain(|note| !note.done);
+        before - self.items.len()
+    }
+'''),
+        (_CLI, _LIST, _LIST + r'''        ["clear"] => {
+            let cleared = notes.clear_done();
+            if cleared == 0 {
+                return Ok("nothing to clear\n".to_string());
+            }
+            notes.save(path)?;
+            Ok(format!("cleared {cleared}\n"))
+        }
+'''),
+        (_LIB, _UNIT, r'''    #[test]
+    fn clearing_keeps_the_open_notes() {
+        let mut notes = Notes::default();
+        notes.add("a").unwrap();
+        notes.add("b").unwrap();
+        notes.finish(1).unwrap();
+        assert_eq!(notes.clear_done(), 1);
+        assert_eq!(notes.render(), "[ ] b\n");
+    }
+
+''' + _UNIT),
+        _cli_test("clear", r'''
+#[test]
+fn clear_drops_the_finished_notes() {
+    let path = file("some");
+    run(&path, &["add", "a"]);
+    run(&path, &["add", "b"]);
+    run(&path, &["done", "1"]);
+    assert_eq!(said(&run(&path, &["clear"])), "cleared 1\n");
+    assert_eq!(said(&run(&path, &["list"])), "[ ] b\n");
+}
+'''),
+    ],
+}
