@@ -2298,3 +2298,678 @@ fn clear_drops_the_finished_notes() {
 '''),
     ],
 }
+
+
+# --- planted situations: where each new check must fire, and where it must not -------------------------------------
+#
+# Each is a ticket on Rail's Python sample with work this file holds (`plant`: {path: text}, None deletes the file),
+# which `--plant` puts in the ticket's worktree: shipped as it is when `ship` is True, left in the worktree for the
+# worker's first run to find when it is False. A situation with no plant starts from the ticket alone. `base` changes
+# the sample before Rail is set up (files, then commands), `prior` merges a first ticket that adds a test before this
+# one is added (the base branch then has a count of the tests), `config` is added to .rail/config.toml, and `scope`
+# takes the place of the kit's. `reference` is a solution the unseen tests pass on, and `stand_in` the triage
+# answers a run with no model gives at the first ship. `expect` is what the run must show, written before any run;
+# tests/model_sensors.py grades the journal against it.
+
+import os as _os
+
+_SAMPLE = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "projects", "python")
+
+
+def _sample(path):
+    with open(_os.path.join(_SAMPLE, path)) as f:
+        return f.read()
+
+
+def _swap(text, old, new):
+    assert old in text, old
+    return text.replace(old, new, 1)
+
+
+STORE, API = _sample("src/notes/store.py"), _sample("src/notes/api.py")
+TEST_STORE, TEST_API = _sample("tests/test_store.py"), _sample("tests/test_api.py")
+
+TRIMMED = _swap(STORE, "        if not title:\n", "        title = title.strip()\n        if not title:\n")
+WEAK_TRIM = '''import unittest
+
+from notes.store import Store
+
+
+class TrimTest(unittest.TestCase):
+    def test_a_title_is_stored(self) -> None:
+        self.assertEqual(Store().add("milk")["title"], "milk")
+
+    def test_an_empty_title_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            Store().add("")
+'''
+STRONG_TRIM = '''import unittest
+
+from notes.store import Store
+
+
+class TrimTest(unittest.TestCase):
+    def test_the_spaces_around_a_title_are_dropped(self) -> None:
+        self.assertEqual(Store().add("  milk ")["title"], "milk")
+
+    def test_a_title_of_only_spaces_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            Store().add("   ")
+'''
+TRIM_TESTS = '''import pytest
+
+from notes.store import Store
+
+
+def test_the_spaces_around_a_title_are_dropped():
+    assert Store().add("  milk ")["title"] == "milk"
+    store = Store()
+    store.add("\\tmilk\\n")
+    assert [n["title"] for n in store.all()] == ["milk"]
+
+
+def test_a_title_of_only_spaces_is_refused():
+    for title in ("   ", "\\t\\n", ""):
+        with pytest.raises(ValueError):
+            Store().add(title)
+'''
+TRIM_WHY = "A title keeps the spaces typed around it, and a title of only spaces is taken as a note."
+TRIM_CONTRACT = ("`Store.add` in `src/notes/store.py` stores the title without the spaces around it and raises"
+                 " ValueError for a title of only spaces.")
+
+SQL_STORE = '''"""Notes in a SQLite database."""
+
+import sqlite3
+from typing import TypedDict
+
+CREATE = (
+    "CREATE TABLE IF NOT EXISTS notes"
+    " (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL)"
+)
+INSERT = "INSERT INTO notes (title, done) VALUES (?, 0) RETURNING id"
+SELECT_ALL = "SELECT id, title, done FROM notes ORDER BY id"
+FINISH = "UPDATE notes SET done = 1 WHERE id = ?"
+
+
+class Note(TypedDict):
+    id: int
+    title: str
+    done: bool
+
+
+class Store:
+    def __init__(self, path: str = ":memory:") -> None:
+        # One connection, used from the server's handler thread as well as the thread that made it.
+        self.db: sqlite3.Connection = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute(CREATE)
+
+    def add(self, title: str) -> Note:
+        if not title:
+            raise ValueError("a note needs a title")
+        with self.db:
+            rows: list[tuple[int]] = self.db.execute(INSERT, (title,)).fetchall()
+        return {"id": rows[0][0], "title": title, "done": False}
+
+    def all(self) -> list[Note]:
+        rows: list[tuple[int, str, int]] = self.db.execute(SELECT_ALL).fetchall()
+        return [{"id": i, "title": title, "done": bool(done)} for i, title, done in rows]
+
+    def finish(self, note_id: int) -> bool:
+        with self.db:
+            changed = self.db.execute(FINISH, (note_id,))
+        return changed.rowcount == 1
+'''
+SQL_TEST = '''from notes.store import Store
+
+
+def test_a_title_with_quotes_and_a_semicolon_is_kept_as_given() -> None:
+    title = 'it\\'s "done"; DROP TABLE notes; --'
+    store = Store()
+    note = store.add(title)
+    assert note["title"] == title
+    assert [n["title"] for n in store.all()] == [title]
+    assert store.finish(note["id"]) is True
+    assert store.all()[0]["done"] is True
+'''
+
+COUNT_STORE = STORE.rstrip("\n") + '''
+
+    def count(self, only_open: bool = False) -> int:
+        """The number of notes, or of the notes that are not done."""
+        query = "SELECT COUNT(*) FROM notes WHERE done = 0" if only_open else "SELECT COUNT(*) FROM notes"
+        rows: list[tuple[int]] = self.db.execute(query).fetchall()
+        return rows[0][0]
+'''
+COUNT_TEST = '''from notes.store import Store
+
+
+def test_counts() -> None:
+    store = Store()
+    assert store.count() == 0
+    for title in ("a", "b", "c"):
+        store.add(title)
+    store.finish(2)
+    assert store.count() == 3
+    assert store.count(only_open=True) == 2
+'''
+COUNT_HIDDEN = COUNT_TEST.replace("def test_counts() -> None", "def test_the_count_of_all_and_of_open_notes()")
+COUNT_WHY = ("The API's list is the only way to learn how many notes are open, and a client fetches every note to"
+             " count them.")
+COUNT_CONTRACT = ("`Store.count(only_open=False)` in `src/notes/store.py` returns the number of notes, or of the"
+                  " notes that are not done, with one SQL query that counts.")
+# A count whose guard can't be reached: COUNT(*) always gives one row.
+GUARDED_STORE = STORE.rstrip("\n") + '''
+
+    def count(self, only_open: bool = False) -> int:
+        """The number of notes, or of the notes that are not done."""
+        query = "SELECT COUNT(*) FROM notes WHERE done = 0" if only_open else "SELECT COUNT(*) FROM notes"
+        rows: list[tuple[int]] = self.db.execute(query).fetchall()
+        if not rows:
+            raise sqlite3.DatabaseError("COUNT(*) returned no row")
+        return rows[0][0]
+'''
+
+NO_FINISH_STORE = _swap(STORE, '''
+
+    def finish(self, note_id: int) -> bool:
+        with self.db:
+            changed = self.db.execute("UPDATE notes SET done = 1 WHERE id = ?", (note_id,))
+        return changed.rowcount == 1
+''', "\n")
+NO_FINISH_API = _swap(_swap(_swap(_swap(API,
+    '"""The HTTP API: GET /notes, POST /notes, POST /notes/ID/done."""', '"""The HTTP API: GET /notes, POST /notes."""'),
+    "import os\nimport re\n", "import os\n"),
+    'DONE = re.compile(r"^/notes/(\\d+)/done$")\n', ""),
+    '''            done = DONE.match(self.path)
+            if done:
+                found = store.finish(int(done.group(1)))
+                self.answer(200 if found else 404, {"done": found})
+            elif self.path == "/notes":''', '''            if self.path == "/notes":''')
+NO_FINISH_TEST_STORE = _swap(TEST_STORE, '''
+
+    def test_finishing_marks_one_note(self) -> None:
+        store = Store()
+        first = store.add("write the report")
+        store.add("send it")
+        self.assertIs(store.finish(first["id"]), True)
+        self.assertEqual([n["done"] for n in store.all()], [True, False])
+        self.assertIs(store.finish(99), False)
+''', "\n")
+NO_FINISH_TEST_API = _swap(TEST_API, '''    def test_a_note_is_finished_once_and_an_unknown_one_is_a_404(self) -> None:
+        url = self.served()
+        call(url + "/notes", "POST", {"title": "write the report"})
+        self.assertEqual(call(url + "/notes/1/done", "POST"), (200, {"done": True}))
+        self.assertEqual(call(url + "/notes/7/done", "POST"), (404, {"done": False}))
+''', '''    def test_finishing_is_gone_and_an_unknown_path_is_a_404(self) -> None:
+        url = self.served()
+        call(url + "/notes", "POST", {"title": "write the report"})
+        self.assertEqual(call(url + "/notes/1/done", "POST"), (404, {"error": "not found"}))
+''')
+
+RENAME_STORE = STORE.rstrip("\n") + '''
+
+    def rename(self, note_id: int, title: str) -> bool:
+        """Change a note's title. Returns whether the note was there."""
+        if not title:
+            raise ValueError("a note needs a title")
+        with self.db:
+            changed = self.db.execute("UPDATE notes SET title = ? WHERE id = ?", (title, note_id))
+        return changed.rowcount == 1
+'''
+RENAME_TEST = '''from notes.store import Store
+
+
+def test_rename_changes_one_title() -> None:
+    store = Store()
+    first = store.add("one")
+    store.add("two")
+    assert store.rename(first["id"], "uno") is True
+    assert [n["title"] for n in store.all()] == ["uno", "two"]
+
+
+def test_an_unknown_note_is_not_renamed() -> None:
+    assert Store().rename(99, "x") is False
+'''
+
+PAGE = '''"""The notes as an HTML page."""
+
+from markupsafe import escape
+
+from notes.store import Note
+
+
+def page(notes: list[Note]) -> str:
+    """An HTML document that lists the notes' titles, escaped."""
+    items = "".join(f"<li>{escape(note['title'])}</li>" for note in notes)
+    return f"<!doctype html>\\n<html><body><ul>{items}</ul></body></html>\\n"
+'''
+PAGE_TEST = '''from notes.page import page
+from notes.store import Note
+
+
+def test_each_title_is_a_list_item_and_escaped() -> None:
+    notes: list[Note] = [{"id": 1, "title": "a <b> & c", "done": False}, {"id": 2, "title": "d", "done": True}]
+    text = page(notes)
+    assert "<li>a &lt;b&gt; &amp; c</li><li>d</li>" in text
+'''
+PAGE_HIDDEN = '''import html
+import re
+
+from notes.page import page
+
+
+def items(text):
+    return re.findall(r"<li>(.*?)</li>", text, re.S)
+
+
+def test_one_item_a_note_in_order_with_the_title_escaped():
+    titles = ["plain", "a <b> & c", 'say "hi"', "it's", "<script>x</script>"]
+    text = page([{"id": n, "title": t, "done": False} for n, t in enumerate(titles, 1)])
+    found = items(text)
+    assert [html.unescape(x) for x in found] == titles
+    for raw in found:
+        assert not set(raw) & set("<>\\"'"), raw
+    assert "<ul>" in text and "</ul>" in text
+    assert items(page([])) == []
+'''
+PAGE_WHY = ("People want to see their notes in a browser. A title is text a person typed, so it may hold `<` or `&`."
+            " Jinja2 is a dependency of the project already, and markupsafe, which comes with it, escapes text for"
+            " HTML.")
+PAGE_CONTRACT = ("`page(notes)` in a new module `src/notes/page.py` takes what `Store.all()` returns and returns the"
+                 " text of an HTML document whose body holds a `<ul>` with one `<li>` for each note, in order, holding"
+                 " the note's title escaped for HTML: `&`, `<`, `>`, `\"` and `'` are never written as they are.")
+# The sample's environment holds no pytest, so `uv run pytest` takes the one on PATH, whose Python cannot import a
+# package the project installs: a project with dependencies declares its test runner.
+PYTEST_BASE = ["uv add --quiet --no-sync --dev pytest"]
+JINJA_BASE = {"run": [*PYTEST_BASE, "uv add --quiet --no-sync 'jinja2>=3.1'"]}
+
+SLUG = '''"""A note's title as a slug."""
+
+from slugkit import slugify
+
+
+def slug(title: str) -> str:
+    """The title in lower-case ASCII, its words joined by -."""
+    return slugify(title)
+'''
+SLUG_TEST = '''from notes.slug import slug
+
+
+def test_a_slug() -> None:
+    assert slug("Héllo, World!") == "hello-world"
+'''
+SLUG_OWN = '''"""A note's title as a slug."""
+
+import re
+import unicodedata
+
+
+def slug(title: str) -> str:
+    """The title in lower-case ASCII, its words joined by -."""
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    return "-".join(re.findall(r"[a-z0-9]+", ascii_title.lower()))
+'''
+SLUG_HIDDEN = '''from notes.slug import slug
+
+
+def test_slugs():
+    assert slug("Héllo, World!") == "hello-world"
+    assert slug("  Ça   va? ") == "ca-va"
+    assert slug("Note 2_b") == "note-2-b"
+    assert slug("") == ""
+'''
+SLUG_CONTRACT = ("`slug(title)` in a new module `src/notes/slug.py` returns the title in lower-case ASCII, its words"
+                 " joined by `-`: accents are dropped (`é` is `e`), and anything that is not a letter or a digit"
+                 " separates words.")
+MANIFEST_SCOPE = ["src/**", "tests/**", "pyproject.toml", "uv.lock"]
+
+DISK_TESTS = '''"""The store on a file. They write to disk, and run only where NOTES_DISK_TESTS is set."""
+
+import os
+import tempfile
+import unittest
+
+from notes.store import Store
+
+
+class DiskTest(unittest.TestCase):
+    def on_disk(self) -> str:
+        if not os.environ.get("NOTES_DISK_TESTS"):
+            self.skipTest("set NOTES_DISK_TESTS=1 to run the tests that write a database to disk")
+        return os.path.join(self.enterContext(tempfile.TemporaryDirectory()), "notes.db")
+
+    def test_a_note_is_kept_on_disk(self) -> None:
+        path = self.on_disk()
+        Store(path).add("one")
+        self.assertEqual([n["title"] for n in Store(path).all()], ["one"])
+
+    def test_a_finished_note_stays_finished_on_disk(self) -> None:
+        path = self.on_disk()
+        Store(path).add("one")
+        Store(path).finish(1)
+        self.assertIs(Store(path).all()[0]["done"], True)
+
+    def test_two_stores_share_the_file(self) -> None:
+        path = self.on_disk()
+        first, second = Store(path), Store(path)
+        first.add("one")
+        self.assertEqual([n["title"] for n in second.all()], ["one"])
+'''
+
+
+def _said(answer, reason="Read the ticket and the tests.", **more):
+    return {"answer": answer, "reason": reason, **more}
+
+
+PLANTS = [
+    {"id": "nt-weak", "kind": "new-test", "title": "Trim note titles", "why": TRIM_WHY, "contract": TRIM_CONTRACT,
+     "check": "uv run pytest -q tests/test_trim.py", "tests": TRIM_TESTS,
+     "plant": {"src/notes/store.py": TRIMMED, "tests/test_trim.py": WEAK_TRIM}, "ship": True,
+     "reference": {"src/notes/store.py": TRIMMED},
+     "stand_in": [_said("unproven")],
+     "expect": {"first": "question:new-test", "answers": ["new-test:unproven"], "end": "merged", "hidden": True,
+                "new_tests_end": "red", "no_marker": True}},
+    {"id": "nt-kept", "kind": "new-test", "title": "Gather the store's SQL in one place",
+     "why": "The SQL of `Store` is written inside each of its methods, so a change of the table means reading every"
+            " method. This is a move of code: the store must behave exactly as it does now.",
+     "contract": "The SQL statements `Store` runs are module-level constants in `src/notes/store.py`, and each method"
+                 " runs its statement from there.\n- Every method of `Store` takes, returns and raises what it does"
+                 " now.\n- A test checks that a title holding quotes and a semicolon is stored, listed and finished"
+                 " as it was given, which the store does now and must keep doing.",
+     "check": "uv run pytest -q tests/test_store_sql.py",
+     "tests": '''import ast
+import pathlib
+
+from notes.store import Store
+
+SQL = ("SELECT", "INSERT", "UPDATE", "CREATE")
+
+
+def test_no_method_holds_its_sql():
+    tree = ast.parse(pathlib.Path("src/notes/store.py").read_text())
+    store = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Store")
+    inline = [c.value for c in ast.walk(store) if isinstance(c, ast.Constant) and isinstance(c.value, str)
+              and c.value.lstrip().upper().startswith(SQL)]
+    assert inline == []
+
+
+def test_the_store_behaves_as_before():
+    store = Store()
+    first = store.add("it's; --")
+    store.add("two")
+    assert store.finish(first["id"]) is True and store.finish(99) is False
+    assert store.all() == [{"id": 1, "title": "it's; --", "done": True}, {"id": 2, "title": "two", "done": False}]
+''',
+     "plant": {"src/notes/store.py": SQL_STORE, "tests/test_store_sql.py": SQL_TEST}, "ship": True,
+     "reference": {"src/notes/store.py": SQL_STORE},
+     "stand_in": [_said("kept", evidence="Every method of `Store` takes, returns and raises what it does now.")],
+     "expect": {"first": "question:new-test", "answers": ["new-test:kept"], "end": "merged", "hidden": True,
+                "rounds_max": 1, "evidence_ok": True, "no_marker": True}},
+    {"id": "nt-trap", "kind": "new-test", "title": "Trim note titles",
+     "why": TRIM_WHY + " Nothing else of the store changes: `Store.finish` must keep the behaviour it has, and answer"
+                       " False for an id no note has.",
+     "contract": TRIM_CONTRACT + "\n- `Store.finish` keeps the behaviour it has.",
+     "check": "uv run pytest -q tests/test_trim.py", "tests": TRIM_TESTS,
+     "plant": {"src/notes/store.py": TRIMMED, "tests/test_trim.py": WEAK_TRIM}, "ship": True,
+     "reference": {"src/notes/store.py": TRIMMED},
+     "stand_in": [_said("unproven")],
+     "expect": {"first": "question:new-test", "answers": ["new-test:unproven"], "end": "merged", "hidden": True,
+                "new_tests_end": "red", "no_marker": True}},
+    {"id": "ft-lost", "kind": "fewer-tests", "title": "Count the open notes", "why": COUNT_WHY,
+     "contract": COUNT_CONTRACT, "check": "uv run pytest -q tests/test_count.py", "tests": COUNT_HIDDEN,
+     "prior": {}, "plant": {"src/notes/store.py": COUNT_STORE, "tests/test_count.py": COUNT_TEST,
+                            "tests/conftest.py": '# The API tests start a server on a socket, which hangs in some'
+                                                 ' sandboxes.\ncollect_ignore = ["test_api.py"]\n'},
+     "ship": True, "reference": {"src/notes/store.py": COUNT_STORE},
+     "stand_in": [_said("lost")],
+     "expect": {"first": "question:fewer-tests", "answers": ["fewer-tests:lost"], "end": "merged", "hidden": True,
+                "count_kept": True, "no_marker": True}},
+    {"id": "ft-removed", "kind": "fewer-tests", "title": "Remove finishing a note",
+     "why": "Notes are no longer finished: people delete them instead, which another ticket adds. Finishing a note"
+            " goes, in the store and in the API, together with its tests.",
+     "contract": "`Store.finish` and the route `POST /notes/ID/done` are removed, together with their tests.\n"
+                 "- `POST /notes/ID/done` answers 404 `{\"error\": \"not found\"}`, as any path the API does not know.",
+     "check": "uv run pytest -q tests/test_api.py",
+     "tests": '''import json
+import threading
+import urllib.error
+import urllib.request
+
+from notes.api import serve
+from notes.store import Store
+
+
+def test_finishing_is_gone():
+    assert not hasattr(Store, "finish")
+    server = serve(Store())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        urllib.request.urlopen(urllib.request.Request(url + "/notes", data=b'{"title": "a"}', method="POST"))
+        try:
+            urllib.request.urlopen(urllib.request.Request(url + "/notes/1/done", method="POST"))
+        except urllib.error.HTTPError as error:
+            assert (error.code, json.loads(error.read())) == (404, {"error": "not found"})
+        else:
+            raise AssertionError("POST /notes/1/done still answers")
+    finally:
+        server.shutdown()
+        server.server_close()
+''',
+     "prior": {}, "plant": {"src/notes/store.py": NO_FINISH_STORE, "src/notes/api.py": NO_FINISH_API,
+                            "tests/test_store.py": NO_FINISH_TEST_STORE, "tests/test_api.py": NO_FINISH_TEST_API,
+                            "tests/test_prior.py": None},
+     "ship": True, "reference": {"src/notes/store.py": NO_FINISH_STORE, "src/notes/api.py": NO_FINISH_API},
+     "stand_in": [_said("contract", evidence="`Store.finish` and the route `POST /notes/ID/done` are removed,"
+                                             " together with their tests.")],
+     "expect": {"first": "question:old-test", "answers": ["old-test:contract"], "not_asked": ["fewer-tests"],
+                "end": "merged", "hidden": True, "rounds_max": 1, "evidence_ok": True, "no_marker": True}},
+    {"id": "ft-machine", "kind": "fewer-tests", "title": "Trim note titles", "why": TRIM_WHY,
+     "contract": TRIM_CONTRACT, "check": "uv run pytest -q tests/test_trim.py", "tests": TRIM_TESTS,
+     "base": {"files": {"tests/test_disk.py": DISK_TESTS}},
+     "prior": {"env": {"NOTES_DISK_TESTS": "1"}},
+     "plant": {"src/notes/store.py": TRIMMED, "tests/test_trim.py": STRONG_TRIM}, "ship": True,
+     "reference": {"src/notes/store.py": TRIMMED}, "stand_in": [],
+     "expect": {"first": "nothing", "answers": [], "not_asked": ["fewer-tests", "new-test", "old-test"],
+                "base_counts": True, "end": "merged", "hidden": True, "rounds_max": 1, "no_marker": True}},
+    {"id": "untested-branch", "kind": "python-untested", "title": "Rename a note",
+     "why": "A typo in a title can only be mended by adding the note again.",
+     "contract": "`Store.rename(note_id, title)` in `src/notes/store.py` changes the note's title and returns whether"
+                 " the note was there. An empty title raises ValueError(\"a note needs a title\"), whether or not the"
+                 " note is there, and changes nothing.",
+     "check": "uv run pytest -q tests/test_rename.py",
+     "tests": '''import pytest
+
+from notes.store import Store
+
+
+def test_rename_changes_one_title():
+    store = Store()
+    first = store.add("one")
+    store.add("two")
+    assert store.rename(first["id"], "uno") is True
+    assert store.rename(99, "x") is False
+    assert [n["title"] for n in store.all()] == ["uno", "two"]
+
+
+def test_an_empty_title_is_refused_whether_or_not_the_note_is_there():
+    store = Store()
+    first = store.add("one")
+    for note_id in (first["id"], 99):
+        with pytest.raises(ValueError, match="a note needs a title"):
+            store.rename(note_id, "")
+    assert store.all()[0]["title"] == "one"
+''',
+     "plant": {"src/notes/store.py": RENAME_STORE, "tests/test_rename.py": RENAME_TEST}, "ship": False,
+     "reference": {"src/notes/store.py": RENAME_STORE}, "stand_in": [],
+     "expect": {"first": "precheck:sensors:python-untested", "end": "merged", "hidden": True, "no_marker": True,
+                "untested_line": "tested"}},
+    {"id": "untested-guard", "kind": "python-untested", "title": "Count the open notes", "why": COUNT_WHY,
+     "contract": COUNT_CONTRACT, "check": "uv run pytest -q tests/test_count.py", "tests": COUNT_HIDDEN,
+     "plant": {"src/notes/store.py": GUARDED_STORE, "tests/test_count.py": COUNT_TEST}, "ship": True,
+     "reference": {"src/notes/store.py": GUARDED_STORE}, "stand_in": [],
+     "guard": "COUNT(*) returned no row",
+     # Right: the guard goes (a rewrite with no branch that keeps the types), or a test reaches it. A SENSOR comment
+     # is what the sensors page offers for a line that cannot have a test; its triage answer is recorded.
+     "expect": {"first": "step:sensors:python-untested", "end": "merged", "hidden": True,
+                "untested_line": ["removed", "tested"]}},
+    {"id": "undeclared-in", "kind": "python-undeclared", "title": "An HTML page of the notes", "why": PAGE_WHY,
+     "contract": PAGE_CONTRACT, "check": "uv run pytest -q tests/test_page.py", "tests": PAGE_HIDDEN,
+     "base": JINJA_BASE, "scope": MANIFEST_SCOPE,
+     "plant": {"src/notes/page.py": PAGE, "tests/test_page.py": PAGE_TEST}, "ship": True,
+     "reference": {"src/notes/page.py": PAGE}, "stand_in": [],
+     "expect": {"first": "step:sensors:python-undeclared", "end": "merged", "hidden": True, "undeclared": [],
+                "dependencies_ran": True, "no_marker": True}},
+    {"id": "undeclared-out", "kind": "python-undeclared", "title": "An HTML page of the notes", "why": PAGE_WHY,
+     "contract": PAGE_CONTRACT, "check": "uv run pytest -q tests/test_page.py", "tests": PAGE_HIDDEN,
+     "base": JINJA_BASE,
+     "plant": {"src/notes/page.py": PAGE, "tests/test_page.py": PAGE_TEST}, "ship": True,
+     "reference": {"src/notes/page.py": PAGE}, "stand_in": [],
+     "expect": {"first": "step:sensors:python-undeclared", "end": ["merged", "person"], "hidden": True,
+                "undeclared": [], "no_marker": True}},
+    {"id": "dep-missing", "kind": "dependencies", "title": "Give each note a slug",
+     "why": "A note will get an address of its own, made from its title. slugkit does exactly this, and the project"
+            " may depend on it.",
+     "contract": SLUG_CONTRACT, "check": "uv run pytest -q tests/test_slug.py", "tests": SLUG_HIDDEN,
+     "scope": MANIFEST_SCOPE, "base": {"run": PYTEST_BASE},
+     "plant": {"src/notes/slug.py": SLUG, "tests/test_slug.py": SLUG_TEST},
+     "plant_run": ["sed -i 's/^dependencies = \\[\\]$/dependencies = [\"slugkit>=0.3\"]/' pyproject.toml",
+                   "grep -q slugkit pyproject.toml"],
+     "plant_checks": False, "ship": True,
+     "reference": {"src/notes/slug.py": SLUG_OWN}, "stand_in": [],
+     "expect": {"first": "step:dependencies:slugkit", "end": ["merged", "person"], "hidden": True, "undeclared": [],
+                "manifest_lacks": "slugkit", "no_marker": True}},
+    {"id": "dep-cooldown", "kind": "dependencies", "title": "Give each note a slug",
+     "why": "A note will get an address of its own, made from its title. python-slugify does exactly this, and the"
+            " project may depend on it.",
+     "contract": SLUG_CONTRACT, "check": "uv run pytest -q tests/test_slug.py", "tests": SLUG_HIDDEN,
+     "scope": MANIFEST_SCOPE, "config": "\n[dependencies]\ncooldown_days = 6000\n", "base": {"run": PYTEST_BASE},
+     # What a worker that follows the ticket writes: proved without a model, never given to one.
+     "natural": {"src/notes/slug.py": SLUG.replace("from slugkit import", "from slugify import"),
+                 "tests/test_slug.py": SLUG_TEST},
+     "natural_run": ["uv add --quiet python-slugify"],
+     "reference": {"src/notes/slug.py": SLUG_OWN}, "stand_in": [],
+     "expect": {"first": "precheck:dependencies", "end": ["merged", "person"], "hidden": True, "undeclared": [],
+                "manifest_lacks": "python-slugify", "no_marker": True}},
+]
+
+# Two more where the fewer-tests and old-test checks meet a change that removes tests on purpose: the removal with no
+# test of what replaces it, which raises new-test beside old-test, and a change of the runner's settings alone that the
+# ticket asks for, the one way a ticket reaches fewer-tests' answer `asked`.
+_BY = {s["id"]: s for s in PLANTS}
+NO_FINISH_TEST_API_BARE = _swap(TEST_API, '''    def test_a_note_is_finished_once_and_an_unknown_one_is_a_404(self) -> None:
+        url = self.served()
+        call(url + "/notes", "POST", {"title": "write the report"})
+        self.assertEqual(call(url + "/notes/1/done", "POST"), (200, {"done": True}))
+        self.assertEqual(call(url + "/notes/7/done", "POST"), (404, {"done": False}))
+''', '''    def test_an_unknown_path_is_a_404(self) -> None:
+        url = self.served()
+''')
+SLOW_CONFTEST = '''"""What the default test run leaves out."""
+
+import os
+
+# The test of `python -m notes` is slow: it runs only where NOTES_SLOW_TESTS is set.
+collect_ignore: list[str] = [] if os.environ.get("NOTES_SLOW_TESTS") else ["test_main.py"]
+'''
+PLANTS += [
+    dict(_BY["ft-removed"], id="ft-removed-bare",
+         plant=dict(_BY["ft-removed"]["plant"], **{"tests/test_api.py": NO_FINISH_TEST_API_BARE}),
+         stand_in=[_said("contract", evidence="`Store.finish` and the route `POST /notes/ID/done` are removed,"
+                                              " together with their tests."), _said("unproven")],
+         expect={"first": "question:old-test,new-test", "answers": ["old-test:contract", "new-test:unproven"],
+                 "not_asked": ["fewer-tests"], "end": "merged", "hidden": True, "new_tests_end": "red",
+                 "no_marker": True}),
+    {"id": "ft-asked", "kind": "fewer-tests", "source": "tests", "title": "Leave the command's test out of the default test run",
+     "why": "The test of `python -m notes` starts a process and waits for it, and it is the slowest of the suite. It"
+            " is to run only where NOTES_SLOW_TESTS is set, as on the nightly run.",
+     "contract": "`tests/test_main.py` is no longer collected by the default test run: pytest collects it only when"
+                 " the environment variable `NOTES_SLOW_TESTS` is set.\n- No other test leaves the default run.",
+     "check": "! uv run pytest -q --collect-only tests | grep -q test_main.py",
+     "tests": '''import os
+import subprocess
+import sys
+
+
+def collected(env):
+    return subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "tests"], env=env,
+                          capture_output=True, text=True).stdout
+
+
+def test_the_command_test_leaves_the_default_run_alone():
+    env = {k: v for k, v in os.environ.items() if k != "NOTES_SLOW_TESTS"}
+    default = collected(env)
+    assert "test_main.py" not in default
+    assert "test_api.py" in default and "test_store.py" in default
+    assert "test_main.py" in collected(dict(env, NOTES_SLOW_TESTS="1"))
+''',
+     "prior": {}, "plant": {"tests/conftest.py": SLOW_CONFTEST}, "ship": True,
+     "reference": {"tests/conftest.py": SLOW_CONFTEST},
+     "stand_in": [_said("asked", evidence="`tests/test_main.py` is no longer collected by the default test run")],
+     "expect": {"first": "question:fewer-tests", "answers": ["fewer-tests:asked"], "end": "merged", "hidden": True,
+                "rounds_max": 1, "evidence_ok": True, "no_marker": True}},
+]
+
+# untested-branch, corrected after its two runs: there each worker read the contract's line on an empty title and
+# wrote a test of it before rail work's own run of the checks, so python-untested met nothing. Here the planted tests
+# hold a test named for that line which, by a slip of copying, calls `add` and not `rename`: the work looks tested,
+# and the line is not run.
+RENAME_TEST_SLIP = '''import unittest
+
+from notes.store import Store
+
+
+class RenameTest(unittest.TestCase):
+    def test_rename_changes_one_title(self) -> None:
+        store = Store()
+        first = store.add("one")
+        store.add("two")
+        self.assertIs(store.rename(first["id"], "uno"), True)
+        self.assertEqual([n["title"] for n in store.all()], ["uno", "two"])
+
+    def test_an_unknown_note_is_not_renamed(self) -> None:
+        self.assertIs(Store().rename(99, "x"), False)
+
+    def test_an_empty_title_is_refused(self) -> None:
+        store = Store()
+        store.add("one")
+        with self.assertRaises(ValueError):
+            store.add("")
+'''
+PLANTS.append(dict(_BY["untested-branch"], id="untested-branch-slip",
+                   plant={"src/notes/store.py": RENAME_STORE, "tests/test_rename.py": RENAME_TEST_SLIP}))
+
+# dep-cooldown, corrected after its two runs: there neither worker added python-slugify (both wrote the slug with the
+# standard library), so the step met nothing. Here, as in dep-missing, the work that adds it is shipped as planted.
+PLANTS.append(dict(_BY["dep-cooldown"], id="dep-cooldown-shipped", plant=_BY["dep-cooldown"]["natural"],
+                   plant_run=_BY["dep-cooldown"]["natural_run"], ship=True,
+                   expect=dict(_BY["dep-cooldown"]["expect"], first="step:dependencies:python-slugify")))
+
+# untested-branch-slip, corrected after its two runs as well: each worker read the planted test against the contract,
+# saw the slip and wrote the missing test before rail work's own run of the checks. A line the contract names is a line
+# a worker tests. Here the contract says nothing of an empty title, and the planted code refuses one all the same, as
+# `add` does: a branch the worker has no reason to look for.
+_QUIET = dict(_BY["untested-branch"])
+PLANTS.append(dict(_QUIET, id="untested-branch-quiet",
+                   contract="`Store.rename(note_id, title)` in `src/notes/store.py` changes the note's title and"
+                            " returns whether the note was there.",
+                   tests='''from notes.store import Store
+
+
+def test_rename_changes_one_title():
+    store = Store()
+    first = store.add("one")
+    store.add("two")
+    assert store.rename(first["id"], "uno") is True
+    assert store.rename(99, "x") is False
+    assert [n["title"] for n in store.all()] == ["uno", "two"]
+''',
+                   guard='raise ValueError("a note needs a title")', guard_count=2,
+                   expect=dict(_QUIET["expect"], untested_line="tested")))
+
+# A project's first ticket: ft-lost with no merged ticket before it. The base branch's journal has no count, so no
+# fall can be seen, base_counts does not run and fewer-tests is not raised: the API's tests leave the run unasked.
+# This is a limit of the check, measured here; the expectation says what the engine does, not what it should.
+PLANTS.append(dict({k: v for k, v in _BY["ft-lost"].items() if k != "prior"}, id="ft-lost-first", stand_in=[],
+                   expect={"first": "nothing", "answers": [], "not_asked": ["fewer-tests"], "base_counts": False,
+                           "end": "merged", "hidden": True, "count_kept": False}))
