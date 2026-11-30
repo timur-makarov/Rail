@@ -861,7 +861,7 @@ tests/run.py --languages` on a Mac, with what it finds mended.
 
 **Kept when.** The run passes on macOS on ARM, or each failure has a line here.
 
-**Waits for.** A Mac.
+**Waits for.** The owner taking it up again: set aside on 2026-11-30.
 
 #### Mutation score on changed lines
 
@@ -2700,6 +2700,14 @@ Stated here once, as facts the features rest on.
   the base ran is a question, a change's tests are run against the old code, and an added line no test ran
   fails. A new dependency is looked up before `verify`, and an import of a package no manifest declares fails
   (2026-11-29).
+- What is tested is tested where it decides something: a check gets a case it must catch and a near case it
+  must let through, with the expected result written down before the run, and a test that turns out too easy
+  or wrong is corrected before its result is used. What needs no decision of the owner's is done and reported
+  afterwards (2026-11-30).
+- Next after the round of checks on tests and dependencies, in this order: **One ship gives every fact it
+  can**, a real project taken from an empty repository to merged tickets on GitHub, and one run of the tests
+  that serves `verify` and the untested-line sensor. The wording that no model run has tested, and **Mutation
+  score on changed lines**, wait for the owner's word. The run on macOS is set aside (2026-11-30).
 
 ## Dropped
 
