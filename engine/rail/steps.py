@@ -489,6 +489,52 @@ def new_tests(project, t, ticket, ref, patch_id):
         gitx.git(["clean", "-fdq"], wt, check=False)
 
 
+def base_counts(project, t, ref, patch_id, run):
+    """Count the base branch's tests on this machine, and return the base_counts event: for each verify step of this
+    ship that ran fewer tests than the base branch's journal last recorded for it, what the same command runs on the
+    base branch's code here, in a scratch worktree after the project's setup. The journal's count may come from
+    another machine, which has a service or a tool this one lacks; the count taken here is a fact about the change
+    (rail docs triage). It runs once for a patch, and only when a count fell, since it costs a setup and a test
+    run. None when no count fell, the patch already has its event, or something went wrong."""
+    if any(e.get("event") == "base_counts" and e.get("patch_id") == patch_id for e in t.events):
+        return None
+    fell = {}
+    for e in run.events:
+        if e.get("event") == "step" and e.get("result") == "pass" and isinstance(e.get("tests"), dict):
+            before = counted.on_base(project, e["step"])
+            if before and e["tests"]["ran"] < before["ran"]:
+                fell[e["step"]] = before
+    if not fell:
+        return None
+    keep_alive(project, t)
+    base = gitx.rev(project.base_ref, project.root)
+    layout = project.layout(project.base_ref)
+    try:
+        here, set_up = {}, set()
+        with scratch(project, base) as path:
+            env = {"RAIL_TICKET": "", "RAIL_BASE": project.base_ref}
+            for step in fell:
+                setup, verify, folder = project.config["commands"]["setup"], project.config["commands"]["verify"], ""
+                if step != "verify":
+                    p = layout.by_name.get(step.split(":", 1)[1])
+                    if not p or not p["verify"]:
+                        continue  # a project the base does not have
+                    setup, verify, folder = p["setup"], p["verify"], p["folder"] or ""
+                where = os.path.join(path, folder) if folder else path
+                if setup and (setup, where) not in set_up:
+                    set_up.add((setup, where))
+                    run_shell(setup, where, env, configmod.timeout(project.config, "setup"))
+                code, output, _ = run_shell(verify, where, env, configmod.timeout(project.config, "verify"))
+                tests = counted.counts(output) if code == 0 else None
+                if tests:
+                    here[step] = tests
+        return event(t.id, "base_counts", patch_id=patch_id, base=base[:12], steps=here,
+                     journal={step: {"ran": b["ran"], "skipped": b["skipped"], "ticket": b["ticket"]}
+                              for step, b in fell.items()})
+    except Exception:
+        return None  # a fact the engine couldn't gather: the ship goes on without it
+
+
 @contextlib.contextmanager
 def scratch(project, commit):
     """A throwaway worktree at `commit`, detached, with the files .worktreeinclude lists. Removed afterwards."""
@@ -748,7 +794,8 @@ def ship(project, f, run):
     # this same patch still stands, and fails the step again.
     from . import triage
     for held in (base_tests(project, t, Ticket(text or ""), ref, patch_id),
-                 new_tests(project, t, Ticket(text or ""), ref, patch_id)):
+                 new_tests(project, t, Ticket(text or ""), ref, patch_id),
+                 base_counts(project, t, ref, patch_id, run)):
         if held:
             run.events.append(held)
     if not triage.raise_at_ship(project, f, run, ref, patch_id):

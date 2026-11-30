@@ -693,14 +693,15 @@ Size: S.
 (`rail docs languages`): no test at all fails the step, and fewer tests than the last merged change ran raise
 the triage question `fewer-tests` (`rail docs triage`). What is left:
 
-- The base's count is the one a merged ticket's ship recorded, which may come from another machine. A count
-  taken on the same machine, from a run of the base's tests, would end the answer `machine`.
+- The base's tests are counted on the same machine only when the journal's last count is higher than the
+  change's. A fall is missed when the last merged ticket was shipped where fewer tests run. Counting the
+  base's tests at every ship would see it, and costs a setup and a test run each time.
 - A runner whose summary is none of the shapes read is not counted. A result file (JUnit XML) would be read
   whatever the runner prints.
 - The question's wording was answered by no model run.
 
-**Kept when.** Gate cases, no model, for each: a count that differs between two machines raises nothing; a
-runner with a reporter of its own is counted from its result file.
+**Kept when.** Gate cases, no model, for each: a fall is seen whatever the journal holds; a runner with a
+reporter of its own is counted from its result file.
 
 **Waits for.** The owner restarting the model tests, for the wording.
 

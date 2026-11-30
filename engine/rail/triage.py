@@ -504,22 +504,26 @@ question(
 
 
 def _find_fewer_tests(project, f, ref, patch_id, run):
-    from . import counted
     if _find_old_test(project, f, ref, patch_id, run):
         return []  # the old tests fail on the new code: what was lost is asked about already
+    events = [*f.t.events, *run.events]
+    counted_here = next((e for e in reversed(events) if e.get("event") == "base_counts"
+                         and e.get("patch_id") == patch_id), None)
+    if not counted_here:
+        return []
     now = {}
     for e in run.events:
         if e.get("event") == "step" and e.get("result") == "pass" and isinstance(e.get("tests"), dict):
             now[e["step"]] = e["tests"]
     found = []
-    for step, tests in now.items():
-        base = counted.on_base(project, step)
-        if not base or tests["ran"] >= base["ran"]:
-            continue
+    for step, base in (counted_here.get("steps") or {}).items():
+        tests = now.get(step)
+        if not tests or tests["ran"] >= base["ran"]:
+            continue  # the base branch's code runs no more tests on this machine than the change does
         found.append({"key": step, "step": step, "ran": tests["ran"], "skipped": tests["skipped"],
-                      "base_ran": base["ran"], "base_skipped": base["skipped"], "base_ticket": base["ticket"],
-                      "said": f"`{step}` ran {tests['ran']} test(s) and skipped {tests['skipped']}; the last change"
-                              f" merged to the base branch (ticket {base['ticket']}) ran {base['ran']} and skipped"
+                      "base_ran": base["ran"], "base_skipped": base["skipped"], "base": counted_here.get("base"),
+                      "said": f"`{step}` ran {tests['ran']} test(s) and skipped {tests['skipped']}; the same command"
+                              f" on the base branch's code, run on this machine, ran {base['ran']} and skipped"
                               f" {base['skipped']}."})
     return found
 
@@ -535,10 +539,11 @@ def _show_fewer_tests(project, f, fact):
     other = [path for path in project.changed_files(f.t.ref)
              if not any(path in (old, new) for _, old, new in test_changes(project, f.t.ref))]
     return ["## The counts", f"- With this change: {fact['ran']} ran, {fact['skipped']} skipped.",
-            f"- The last change merged to the base branch (ticket {fact['base_ticket']}): {fact['base_ran']} ran,"
+            f"- The base branch's code ({fact.get('base') or 'its tip'}): {fact['base_ran']} ran,"
             f" {fact['base_skipped']} skipped.",
-            "The engine read both from the test runner's own summary. The second is from that ticket's ship, which"
-            " may have run on another machine.", "",
+            "The engine ran the same command for both on this machine, the second in a fresh checkout of the base"
+            " branch after the project's setup, and read each count from the test runner's own summary. So the"
+            " difference comes from the change, not from the machine.", "",
             "## The command", f"$ {command or '(not found)'}", f"It runs {where}. Run it to see what is skipped or"
             " no longer collected, and why.", "",
             "## The test files the change touches", *(touched or ["(none)"]), "",
@@ -551,17 +556,14 @@ STATUS_SAID = {"M": "edited", "A": "new in this change", "D": "deleted", "R": "r
 # Not tested with a model run: the question, its answers and what the worker is told are a first wording.
 question(
     "fewer-tests",
-    "A `verify` passed and its test runner ran fewer tests than it did for the last change merged to the base"
-    " branch, and the `old-test` question was not raised for the patch.",
+    "A `verify` passed and its test runner ran fewer tests than the same command runs on the base branch's code on"
+    " the same machine, and the `old-test` question was not raised for the patch.",
     "The checks pass, and fewer tests ran than on the base branch. Does the contract ask for the tests that no"
     " longer run to go?",
     {"asked": {"means": "the contract asks for those tests to be removed, moved to another command or switched"
                         " off.", "then": GO,
                "evidence": "the Done Contract line or the sentence of ## Why that asks for it, word for word.",
                "check": quoted_in_ticket},
-     "machine": {"means": "the tests are missing for a reason of this machine and not of the change: it lacks a"
-                          " service, a tool or a setting, so the runner skips or does not collect them here, and"
-                          " would on the base branch too.", "then": GO},
      "lost": {"means": "the change stops tests from running, and the contract does not ask for that.", "then": STOP,
               "told": "Make the tests run again: take out what skips them, deselects them or keeps the runner from"
                       " collecting them. If the contract should ask for fewer tests, amend it so that it says so"

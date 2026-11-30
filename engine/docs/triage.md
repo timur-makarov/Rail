@@ -59,7 +59,7 @@ name and the engine's check of it.
 |---|---|---|---|
 | `old-test` | A command that passed at ship fails with the base branch's version of the test files the change edits | `contract`, `moved` | `lost` |
 | `new-test` | Every command passes with the change's tests and the base branch's version of the other files it touches | `kept` | `unproven` |
-| `fewer-tests` | A `verify` passed and its test runner ran fewer tests than for the last change merged to the base branch | `asked`, `machine` | `lost` |
+| `fewer-tests` | A `verify` passed and its test runner ran fewer tests than the same command runs on the base branch's code, on the same machine | `asked` | `lost` |
 | `sensor-exempt` | The change adds a `SENSOR(NN): why` comment that excuses a sensor's violation | `holds` | `does-not-hold` |
 | `decided` | The ticket gains a `VERIFIED: decided, not checked:` row | `choice` | `checkable`, `contract` |
 | `secret` | The change adds a line to `.gitleaksignore` | `not-a-secret` | `secret`, which waits for a person |
@@ -188,10 +188,13 @@ every `verify` (`rail docs languages`), and the step's event holds the count (`t
 - **No test at all fails `verify`.** A `verify` that exits 0 with a summary that counts no test run fails
   with the detail `no test ran`. When the base branch runs none either, it is a red base as any other
   (`rail docs retries`): the ticket `rail next` then opens adds the first test.
-- **Fewer tests than the base raise `fewer-tests`.** The base's count is the latest one a merged ticket's
-  journal holds for the same step, read from the 40 newest tickets on the base branch. When the change's
-  `verify` ran fewer tests, the question is raised for the patch, unless `old-test` is raised for it: old tests
-  that fail on the new code are asked about already.
+- **Fewer tests than the base raise `fewer-tests`.** The count a merged ticket's journal last holds for the
+  same step (read from the 40 newest tickets on the base branch) is only the sign to look: it may come from a
+  machine with a service or a tool this one lacks. When the change's `verify` ran fewer tests than that, the
+  engine runs the same command on the base branch's code here, in a fresh checkout after the project's
+  `setup`, and records both counts in a `base_counts` event, once for a patch. When the change still ran fewer
+  tests than the base does on this machine, the question is raised for the patch, unless `old-test` is raised
+  for it: old tests that fail on the new code are asked about already.
 
 The run is shown both counts, the command, the test files the change touches, the names of the other files it
 touches, and the ticket's `## Why` and Done Contract. It can run the command itself.
@@ -199,13 +202,12 @@ touches, and the ticket's `## Why` and Done Contract. It can run the command its
 | Answer | Means | Evidence the engine checks | What the engine does |
 |---|---|---|---|
 | `asked` | The contract asks for those tests to be removed, moved to another command or switched off | The quoted Done Contract line or `## Why` sentence is in the ticket | Records it; the ticket goes on |
-| `machine` | The tests are missing for a reason of this machine and not of the change: a service, a tool or a setting it lacks | None: the run's reason is recorded, and the reviewer's brief has the counts | Records it; the ticket goes on |
 | `lost` | The change stops tests from running, and the contract does not ask for that | None | Fails `triage`; the worker makes the tests run again, or amends the contract |
 
 The question's wording has not been tested with a model run. What is not counted: a runner whose summary is
 none of the shapes `rail docs languages` lists, and a project's first ticket, since no merged ticket has a
-count yet. The base's count comes from another ship, which may have run on another machine: a machine with
-fewer services skips more, and `machine` is the answer for that.
+count yet. A fall is looked for only when the journal's count is higher than the change's: where the last
+merged ticket was shipped on a machine that runs fewer tests than this one, a smaller fall is not seen.
 
 ### An exemption the author writes
 

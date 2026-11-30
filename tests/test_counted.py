@@ -130,14 +130,17 @@ class Counted(RailTest):
         stopped = p.rail("advance", "2", expect=3)
         asked = events(p, "question", "2-tidy")
         self.assertEqual([(q["id"], q["type"], q["key"]) for q in asked], [("Q1", "fewer-tests", "verify")])
-        self.assertEqual(asked[0]["fact"]["said"], "`verify` ran 1 test(s) and skipped 2; the last change merged to the"
-                                                   " base branch (ticket 1) ran 3 and skipped 0.")
+        self.assertEqual(asked[0]["fact"]["said"], "`verify` ran 1 test(s) and skipped 2; the same command on the base"
+                                                   " branch's code, run on this machine, ran 3 and skipped 0.")
+        (here,) = events(p, "base_counts", "2-tidy")
+        self.assertEqual((here["steps"], here["journal"]), (
+            {"verify": {"ran": 3, "skipped": 0}}, {"verify": {"ran": 3, "skipped": 0, "ticket": "1"}}))
         (run,) = p.briefs()[-1:]
         for text in ("# One question about ticket 2 (Q1, fewer-tests)", "- With this change: 1 ran, 2 skipped.",
-                     "- The last change merged to the base branch (ticket 1): 3 ran, 0 skipped.", f"$ {RUN}",
+                     f"- The base branch's code ({here['base']}): 3 ran, 0 skipped.",
+                     "So the difference comes from the change, not from the machine.", f"$ {RUN}",
                      "## The test files the change touches\n(none)", "- src/flags.py",
                      "- `asked`: the contract asks for those tests to be removed,",
-                     "- `machine`: the tests are missing for a reason of this machine and not of the change:",
                      "- `lost`: the change stops tests from running,"):
             self.assertIn(text, run["brief"])
         self.assertEqual((stopped["state"], stopped["steps"][-1]["detail"]), ("implementing", "Q1 fewer-tests: lost"))
@@ -148,8 +151,9 @@ class Counted(RailTest):
         p.queue_reviews(clean())
         self.assertEqual(p.rail("advance", "2")["state"], "merge-ready")
         self.assertEqual(len(events(p, "question", "2-tidy")), 1)
+        self.assertEqual(len(events(p, "base_counts", "2-tidy")), 1)  # counted once, when the count fell
 
-    def test_asked_with_a_line_of_the_ticket_and_machine_let_it_go_on(self):
+    def test_asked_with_a_line_of_the_ticket_lets_it_go_on_and_a_count_that_differs_by_machine_asks_nothing(self):
         p = self.project()
         self.first(p)
         self.second(p, body=f"{ASKS}\n", src__flags="SLOW = False\n")
@@ -158,13 +162,26 @@ class Counted(RailTest):
         self.assertEqual([(a["answer"], a.get("evidence_ok")) for a in events(p, "answered", "2-tidy")],
                          [("asked", False), ("asked", True)])
 
+        # The base branch's journal holds a count from a machine that has a service this one lacks. The base's
+        # tests are counted here, where they run no more than the change's do, and nothing is asked.
         q = self.fixture("machine", config=config(), files={
             "src/calc.py": "def add(a, b):\n    return a - b\n", "src/flags.py": "SLOW = True\n",
-            "tests/test_calc.py": SUITE})
-        self.first(q)
-        self.second(q, src__flags="SLOW = False\n")
-        q.queue_reviews(said("machine", "The slow tests need a service this machine lacks."), clean())
+            "tests/test_calc.py": SUITE.replace("@unittest.skipUnless(flags.SLOW, 'slow tests are off')\n    def test_bigger",
+                                                "@unittest.skipUnless(os.environ.get('NOTES_SERVICE'), 'no service')\n"
+                                                "    def test_bigger")})
+        q.add(ticket(scope=("src/**", "tests/**"), check=CHECK))
+        q.rail("next")
+        q.write("src/calc.py", "def add(a, b):\n    return a + b\n", base=q.worktree("1"))
+        q.queue_reviews(clean())
+        there = {"NOTES_SERVICE": "1"}
+        self.assertEqual(q.rail("advance", "1", env_extra=there)["state"], "merge-ready")
+        self.assertEqual(q.rail("advance", "1", env_extra=there)["state"], "merged")
+        self.second(q, src__flags="SLOW = True\nNOTE = 'tidied'\n")
+        q.queue_reviews(clean())
         self.assertEqual(q.rail("advance", "2")["state"], "merge-ready")
+        (here,) = events(q, "base_counts", "2-tidy")
+        self.assertEqual((here["journal"]["verify"]["ran"], here["steps"]), (3, {"verify": {"ran": 2, "skipped": 1}}))
+        self.assertEqual(events(q, "question", "2-tidy"), [])
 
     def test_a_run_of_no_test_fails_verify_and_a_base_that_runs_none_is_a_red_base(self):
         p = self.project()
