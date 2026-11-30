@@ -330,6 +330,47 @@ func Open(note Note) bool { return note.Done == false }
 // Ended says whether reading stopped at the end.
 func Ended(err error) bool { return err == io.EOF }
 '''
+# A command that prints the file it is given, and says what it read; and one that runs its input in a shell.
+CAT = '''// Command cat prints the file it is given.
+package main
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	name := filepath.Clean(os.Args[1])
+	data, err := os.ReadFile(name)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	log.Printf("read %q", name)
+	fmt.Print(string(data))
+}
+'''
+SHELL = '''// Command shell runs its input in a shell.
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+)
+
+func main() {
+	out, err := exec.CommandContext(context.Background(), "sh", "-c", os.Args[1]).Output()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	fmt.Print(string(out))
+}
+'''
 OLD_LOOP = '''package notes
 
 // Total counts to n, the old way.
@@ -416,6 +457,20 @@ class GoGates(GoGate):
         p = self.claimed()
         p.write("internal/notes/off.go", LEFT_OFF, base=p.worktree("1"))
         self.sensors(p, 0)
+
+    def test_a_command_that_opens_the_file_it_is_given_passes_and_one_that_runs_its_input_in_a_shell_fails(self):
+        # gosec's taint rules G703 (the path) and G706 (a log line with it, quoted) report this program; the set
+        # leaves them out, as it leaves out G304. A command run with its input is G204's, once.
+        p = self.claimed()
+        work = p.worktree("1")
+        p.write("cmd/cat/main.go", CAT, base=work)
+        self.sensors(p, 0)
+        p.write("cmd/shell/main.go", SHELL, base=work)
+        brief = self.sensors(p, 3)
+        self.assertIn("cmd/shell/main.go:", brief)
+        self.assertIn("G204", brief)
+        self.assertNotIn("G702", brief)  # the same command by taint analysis: G204 has said it
+        self.assertNotIn("cmd/cat/main.go", brief)
 
     def test_the_fix_step_applies_the_six_fixers_to_the_change_only_and_never_past_the_modules_go(self):
         p = self.claimed({"internal/notes/old.go": OLD_LOOP})
@@ -505,8 +560,8 @@ class Untested(GoGate):
     def found(self, brief):
         """[(path, line)] of go-untested's findings in a brief."""
         return [(line.split(":")[0], int(line.split(":")[1])) for line in brief.splitlines()
-                if line.endswith("Sensor go-untested: Write a test that runs the line, or delete the line if nothing"
-                                 " can reach it.")]
+                if ": no test ran this line. Sensor go-untested: Write a test that runs the line. Delete a line" in line
+                or ": no test loads this file. Sensor go-untested: Write a test that runs the line." in line]
 
     def test_an_added_line_no_test_runs_fails_and_a_test_that_runs_it_passes(self):
         p = self.claimed()
@@ -563,6 +618,24 @@ class Untested(GoGate):
         # Line 7 is Shout's `func` line, which only an older Go counts (above).
         self.assertIn(self.found(brief), [[("internal/labels/labels.go", 7), ("internal/labels/labels.go", 8)],
                                           [("internal/labels/labels.go", 8)]])
+
+    def test_a_line_that_only_hands_an_error_up_is_no_finding_and_one_that_wraps_it_is(self):
+        p = self.claimed()
+        work = p.worktree("1")
+        save = ("package notes\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"io\"\n)\n\n"
+                "// Save writes the notes as JSON.\nfunc (s *Store) Save(w io.Writer) (int, error) {\n"
+                "\tdata, err := json.Marshal(s.All())\n\tif err != nil {\n\t\treturn 0, err\n\t}\n"
+                "\tif _, err := w.Write(data); err != nil {\n\t\treturn 0, fmt.Errorf(\"save: %w\", err)\n\t}\n"
+                "\treturn len(data), nil\n}\n")
+        p.write("internal/notes/save.go", save, base=work)
+        p.write("internal/notes/save_test.go", "package notes\n\nimport (\n\t\"bytes\"\n\t\"testing\"\n)\n\n"
+                "func TestSave(t *testing.T) {\n\tvar out bytes.Buffer\n"
+                "\tif n, err := (&Store{}).Save(&out); err != nil || n != out.Len() {\n\t\tt.Fatal(n, err)\n"
+                "\t}\n}\n", base=work)
+        # Neither return of an error ran. The first is `return 0, err` alone under its check, which is no
+        # logic and guards a call that cannot fail here; the second builds a message, which is code.
+        self.assertEqual(self.found(self.sensors(p, 3)), [("internal/notes/save.go", n) for n in numbers(
+            save, save.count("\n"), 'return 0, fmt.Errorf("save: %w", err)')])
 
     def test_a_change_to_test_files_only_starts_nothing(self):
         p = self.claimed()

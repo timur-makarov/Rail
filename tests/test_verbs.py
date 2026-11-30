@@ -3,6 +3,7 @@ stats."""
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -130,7 +131,7 @@ class Text(RailTest):
         self.assertEqual(lines[1], "cwd: .claude/worktrees/1")
         self.assertIn("  ticket-lint: ran, pass", lines)
         self.assertIn("  rules: not_run", lines)
-        self.assertIn("  verify: ran, pass (exit 0)", lines)
+        self.assertTrue(any(re.fullmatch(r"  verify: ran, pass \(exit 0; \d+\.\d s\)", line) for line in lines), lines)
         self.assertIn("AssertionError", text)
         p.fix_calc("1")
         dropped = p.rail("drop", "1", "--reason", "not needed", raw=True).stdout

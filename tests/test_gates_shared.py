@@ -3,7 +3,9 @@ rule this file writes, since Semgrep's own rules are in no repository, the code 
 Python and a Go project, and a TypeScript import of a package nothing declares. Each plants a mistake in a ticket's worktree and asks `rail sensors`, which runs the
 sensors the ship would and records nothing."""
 
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -70,6 +72,16 @@ class Semgrep(Gate):
         self.assertIn(": python.no-os-system: Start a program with subprocess.run and a list, not with os.system."
                       ". Sensor python-semgrep: Do what the rule's message asks.", brief)
         self.assertIn("src/notes/store.py:", brief)
+        # The same call in a test file is no finding of this sensor: the security rules are not for tests. The
+        # type checker, which reads test files, has its own word on the call.
+        subprocess.run(["git", "checkout", "--quiet", "--", "."], cwd=work, check=True)
+        edit(work, "tests/test_show.py", "",
+             'import os\n\n\ndef test_the_folder_lists():\n    assert os.system("ls " + os.getcwd()) == 0\n')
+        brief = p.rail("sensors", "1", expect=3, env_extra=env)["action"]["brief"]
+        self.assertIn("tests/test_show.py:5: ", brief)
+        self.assertNotIn("python-semgrep", brief)
+        edit(work, "src/notes/store.py", "",
+             '\n\ndef show(path: str) -> int:\n    import os\n\n    return os.system("ls " + path)  # nosemgrep\n')
         # With no rules to read, the sensor checks nothing and says nothing: a folder a person names is theirs.
         self.assertNotIn("python-semgrep", p.rail("sensors", "1", expect=None)["action"].get("brief", ""))
 
@@ -86,6 +98,14 @@ class Semgrep(Gate):
             os.makedirs(os.path.dirname(os.path.join(fetched, path)), exist_ok=True)
             with open(os.path.join(fetched, path), "w") as f:
                 f.write(RULE.replace("no-os-system", os.path.basename(path).split(".")[0]))
+        # A rule whose own metadata calls it an audit rule is left out wherever it stands, in each of the shapes
+        # the fetched rules write it in; one that names only `vuln` is kept.
+        for name, subcategory in (("said", " audit"), ("bracketed", " [audit]"), ("listed", "\n      - audit"),
+                                  ("second", "\n      - vuln\n      - 'audit'"), ("vuln", "\n      - vuln")):
+            with open(os.path.join(fetched, "python", "lang", "security", f"{name}.yaml"), "w") as f:
+                f.write(RULE.replace("no-os-system", name)
+                        + f"    metadata:\n      category: security\n      subcategory:{subcategory}\n"
+                        "      likelihood: LOW\n      confidence: LOW\n")
         with open(os.path.join(fetched, ".rail-fetched"), "w") as f:
             f.write("")
         folder = os.path.join(self.tmp, "repo")
@@ -99,11 +119,11 @@ class Semgrep(Gate):
         done = subprocess.run([sys.executable, script, "python"], cwd=folder, env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertEqual([line.split(": ")[1] for line in done.stdout.splitlines()],
-                         ["python.flask.security.kept-too", "python.lang.security.kept"])
+                         ["python.flask.security.kept-too", "python.lang.security.kept", "python.lang.security.vuln"])
         # A project's own folder of rules is read whole, whatever its folders are called.
         done = subprocess.run([sys.executable, script, "python"], cwd=folder, capture_output=True, text=True,
                               env=dict(env, RAIL_SEMGREP_RULES=fetched))
-        self.assertEqual(len(done.stdout.splitlines()), 5, done.stdout + done.stderr)
+        self.assertEqual(len(done.stdout.splitlines()), 10, done.stdout + done.stderr)
 
     def test_without_the_rules_nothing_is_checked_and_the_sensor_says_what_fetches_them(self):
         if not have("git"):
@@ -155,3 +175,34 @@ class Undeclared(Gate):
         self.assertIn(": package left-pad is imported and no package.json declares it (fallow unlisted-dependencies)."
                       " Sensor typescript-deps", brief)
         self.assertIn("src/notes.ts:", brief)
+
+
+class PastCommits(RailTest):
+    """tests/past_commits.py, the tool that takes a project's past commits as tickets: one run of it on a clone."""
+
+    def test_a_commit_of_a_clone_is_judged_by_the_sensors_due_for_its_files(self):
+        missing = [tool for tool in ("uv", "vulture") if not have(tool)]
+        if missing:
+            said = f"this run needs {', '.join(missing)} on this machine"
+            self.fail(said) if STRICT else self.skipTest(said)
+        clone = os.path.join(self.tmp, "clone")
+        shutil.copytree(os.path.join(HERE, "projects", "python"), clone)
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=clone, check=True,
+                           capture_output=True)
+        git("init", "--quiet", "-b", "main")
+        git("add", "-A")
+        git("commit", "--quiet", "-m", "start")
+        edit(clone, "src/notes/store.py", "", "\n\ndef spare(text: str) -> str:\n    return text.lower()\n")
+        git("commit", "--quiet", "-am", "add a function nothing calls")
+        out = os.path.join(self.tmp, "report.json")
+        tool = os.path.join(HERE, "past_commits.py")
+        done = subprocess.run([sys.executable, tool, clone, "--commits", "2", "--only", "python-dead", "--out", out],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr[-3000:])
+        with open(out) as f:
+            (commit,) = json.load(f)["commits"]  # the first commit has no parent to compare with
+        (found,) = commit["sensors"].values()
+        self.assertEqual((found["id"], found["status"]), ("python-dead", "fail"), found)
+        self.assertIn("nothing refers to the function 'spare'. Sensor python-dead", found["violations"][0])

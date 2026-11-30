@@ -118,8 +118,8 @@ class Triage(RailTest):
         p.queue_reviews(said("not-asked", "The contract has one check, and it does not read the comment."))
         stopped = p.rail("advance", "1", expect=3)
         self.assertEqual((stopped["state"], stopped["owner"], stopped["reason"]["code"]), ("implementing", "agent", "STEP_FAILED"))
-        self.assertEqual(stopped["steps"][-1], {"step": "triage", "status": "ran", "result": "fail",
-                                                "detail": "Q1 marked: not-asked"})
+        self.assertEqual({k: v for k, v in stopped["steps"][-1].items() if k != "duration_ms"},
+                         {"step": "triage", "status": "ran", "result": "fail", "detail": "Q1 marked: not-asked"})
         self.assertEqual(len(p.briefs()), 1)  # no review of a patch that is about to change
         self.assertEqual(events(p, "shipped")[-1]["patch_id"], steps(p)[0]["patch_id"])
         self.assertNotIn("counted", steps(p)[0])  # it counts toward the retry budget like any failed step
