@@ -42,6 +42,11 @@ RULES = [("python-lint", re.compile(r"^([A-Z]+\d+) ")), ("python-types", re.comp
 KEPT = ("target", "node_modules", ".venv")   # what a setup leaves, kept from one commit to the next
 
 
+def cut(output, each=1500):
+    """The start and the end of a run's output: the cause is said first, and the engine's own closing words last."""
+    return output if len(output) <= 2 * each else f"{output[:each]}\n[...]\n{output[-each:]}"
+
+
 def git(args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, errors="replace")
 
@@ -102,7 +107,7 @@ def one(wt, sha, only, notes):
                         "status": "pass" if found["passed"] else found.get("status") or
                         ("timeout" if "timeout" in (found.get("detail") or "") else "fail"),
                         "violations": lines,
-                        **({"output": found["output"][-1500:]} if found.get("status") else {})}
+                        **({"output": cut(found["output"])} if found.get("status") else {})}
     project.config["sensors"] = every
     return {"sha": sha[:12], "subject": git(["log", "-1", "--format=%s", sha], wt).stdout.strip()[:100],
             "files": len(changed), "sensors": results}

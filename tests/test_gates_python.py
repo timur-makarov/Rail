@@ -399,10 +399,13 @@ def name() -> str:
 # lines is reported on each.
 CASES = '''"""What a test runs, and what it can't."""
 
+import typing as t
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+if t.TYPE_CHECKING:
+    from collections.abc import Sized as _Sized
 
 
 class Sized(Protocol):
@@ -439,6 +442,9 @@ from shapes.cases import total
 class CasesTest(unittest.TestCase):
     def test_a_total(self) -> None:
         self.assertEqual(total([1, 2]), 3)
+
+    def test_the_hash_seed_is_the_same_each_run(self) -> None:
+        self.assertEqual(os.environ.get("PYTHONHASHSEED"), "0")
 
     def test_run_in_a_python_of_its_own(self) -> None:
         code = "from shapes.cases import run; raise SystemExit(run())"
@@ -550,11 +556,15 @@ class Untested(Shapes):
         p, work = self.claimed(files={"pyproject.toml": PYPROJECT + OWN_COVERAGE})
         p.write("src/shapes/cases.py", CASES, base=work)
         p.write("tests/test_cases.py", TEST_CASES, base=work)
-        self.assertEqual(untested(self.sensors(p, 3)), [("src/shapes/cases.py", n) for n in (20, 21, 22)])
+        # A tool's own settings, which the tool reads and no test imports.
+        p.write("docs/conf.py", 'project = "shapes"\n', base=work)
+        p.write("noxfile.py", "SESSIONS = ['tests']\n", base=work)
+        self.assertEqual(untested(self.sensors(p, 3)), [("src/shapes/cases.py", n) for n in (23, 24, 25)])
         # Nothing is left in the project: coverage's data goes to a folder of its own.
         status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=work,
                                 capture_output=True, text=True).stdout.split("\n")
-        self.assertEqual(sorted(line[3:] for line in status if line), ["src/shapes/cases.py", "tests/test_cases.py"])
+        self.assertEqual(sorted(line[3:] for line in status if line),
+                         ["docs/conf.py", "noxfile.py", "src/shapes/cases.py", "tests/test_cases.py"])
 
 
 class Versions(unittest.TestCase):

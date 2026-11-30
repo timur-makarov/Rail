@@ -10,8 +10,8 @@ type_check_file = "tsconfig.json"                          # type checking is on
 domains = ["registry.npmjs.org", "registry.yarnpkg.com"]   # npm's registry (npm, pnpm, Bun) and Yarn's default
 generated = []
 migration_paths = ["**/drizzle/**"]                        # Drizzle Kit's migrations
-tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/e2e/**", "**/vitest.config.*",
-         "**/playwright.config.*"]
+tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/test/**", "**/tests/**", "**/e2e/**",
+         "**/vitest.config.*", "**/playwright.config.*"]
 
 # A project's commands: `setup`, and the parts of `verify`, run in the project's folder. The manager is the first
 # whose lockfile is tracked beside the manifest, or at the workspace's root; with none, the first one. Each

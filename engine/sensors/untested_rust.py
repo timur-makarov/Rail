@@ -39,6 +39,8 @@ What the counts get wrong, handled here:
   reported, as for a file under tests/. A test that panics on purpose never runs the lines after the panic, and
   a helper of the tests that none calls is counted as code no test ran. A file of a module declared as tests
   (`#[cfg(test)] mod tests;`), or in its folder, is a test file.
+- A line that holds only closing brackets, or only an attribute, is no code. rustc counts the `}` after a `return`
+  as code that never ran, and puts what a derive macro writes on the attribute's line.
 - A line counts as run when any part of it ran. A match arm on one line counts as run when its pattern was tried,
   as it is whenever a later arm is reached: only a body on lines of its own is told apart.
 - An lcov report that names none of the package's files says nothing: the sensor could not run.
@@ -233,6 +235,18 @@ def test_lines(text):
             for n in range(code.count("\n", 0, start) + 1, code.count("\n", 0, end) + 2)}
 
 
+def not_code(text):
+    """The numbers of the lines that hold only closing brackets, or only an attribute. rustc counts the `}` after a
+    `return` as code that never ran, and puts what a derive macro writes on the attribute's line; no test can be
+    written for either, and every line of code of a block that did not run is reported on its own."""
+    found = set()
+    for n, line in enumerate(strip_code(text).splitlines(), 1):
+        line = line.strip()
+        if line and (not line.strip("})];,") or re.fullmatch(r"#!?\[.*\]", line)):
+            found.add(n)
+    return found
+
+
 def test_files(path, text, roots):
     """The paths of the files and folders of the modules that `path` declares as tests (`#[cfg(test)] mod tests;`),
     relative to the same folder as `path`. `roots` are the crates' root files, whose modules sit beside them."""
@@ -374,8 +388,9 @@ def measured(files, package, root, target, here, tools):
         if path in mine:
             hits.setdefault(path, {})  # taken in, and no line of code in it
             with open(path, encoding="utf-8", errors="replace") as f:
-                for n in test_lines(f.read()):
-                    hits[path].pop(n, None)
+                text = f.read()
+            for n in test_lines(text) | not_code(text):
+                hits[path].pop(n, None)
     return untested.report(hits, files, unmeasured=[p for p in files if p not in mine])
 
 

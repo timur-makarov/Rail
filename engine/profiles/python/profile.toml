@@ -6,7 +6,7 @@ manifests = ["pyproject.toml", "setup.cfg", "requirements*.txt"]   # file names,
 domains = ["pypi.org", "files.pythonhosted.org"]           # the package index, for the agent's own installs
 generated = ["**/*_pb2.py", "**/*_pb2_grpc.py"]            # protobuf and gRPC output, left out of the size count
 migration_paths = ["**/alembic/versions/**"]               # Alembic's migrations
-tests = ["**/tests/**", "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/pytest.ini"]
+tests = ["**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/pytest.ini"]
 
 # A project's commands: `setup`, and the parts of `verify`, run in the project's folder. A [[projects]] entry of
 # the config puts the repository's own commands in their place. `member_setup` is the setup of a member of a uv

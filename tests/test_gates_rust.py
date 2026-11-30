@@ -197,6 +197,17 @@ class Untested(Sample):
              "fn halving_two_gives_one() {\n    assert_eq!(crate::halved(2), 1);\n}\n")
         self.assertEqual(self.sensed(p, 0), "")
 
+    def test_a_line_that_is_only_a_closing_brace_is_no_code(self):
+        p, work = self.claimed()
+        # No test passes the `if` and goes round the loop again, so rustc counts the two closing braces after the
+        # return as code that never ran. Each line that holds code ran.
+        edit(work, LIB, TESTS, "pub fn first_over(items: &[u32], most: u32) -> Option<u32> {\n    for &x in items {\n"
+             "        if x > most {\n            return Some(x);\n        }\n    }\n    None\n}\n\n" + TESTS)
+        edit(work, LIB, UNIT, "    #[test]\n    fn the_first_number_over_the_limit_is_found() {\n"
+             "        assert_eq!(first_over(&[11], 10), Some(11));\n        assert_eq!(first_over(&[], 10), None);\n"
+             "    }\n\n" + UNIT)
+        self.assertEqual(self.sensed(p, 0), "")
+
     def test_an_old_line_fails_nothing_and_a_change_to_tests_alone_starts_nothing(self):
         p, work = self.claimed(base={LIB: HALVED + "\n"})
         edit(work, "crates/notes/tests/numbers.rs", "",
