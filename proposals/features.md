@@ -808,8 +808,8 @@ docs sensors`). A line that cannot have a test is answered with a `SENSOR(NN)` c
 judges, and not with a `not tested:` line of the ticket: one way to excuse a sensor's finding, not two. What
 is left:
 
-- The tests run twice, in `verify` and in the sensor. One run with coverage on that serves both would halve
-  the time; Go's `-race` and coverage together are slower than either.
+- The tests run twice, in `verify` and in the sensor: step 15 under "Next, in this order". Go's `-race` and
+  coverage together are slower than either.
 - `verify`'s own Rust build is made from nothing in each ticket's worktree (381 s on fd). The instrumented
   build is shared by a clone's worktrees, under a lock and with a clean of the workspace's own crates when
   the checkout changes; the same could serve `verify`, at the price of one ticket's `verify` at a time for a
@@ -825,12 +825,10 @@ is left:
   of date and its audit part always fails. The lockfile's first line tells them apart.
 - A project whose `test` script calls a package manager Rail has no lines for (zod's `nub`) cannot be set
   up, so nothing of it runs.
-- No worker has met a finding of these sensors in a model run.
 
-**Kept when.** A gate case for each point above that is taken up. A model run in which a worker meets an
-added line with no test and writes the test.
+**Kept when.** A gate case for each point above that is taken up.
 
-**Waits for.** Nothing but for the last, which waits for the owner restarting the model tests.
+**Waits for.** Nothing.
 
 #### A new dependency is looked up
 
