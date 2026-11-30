@@ -9,8 +9,9 @@ with what the steps below built.
 
 ## How to read this page
 
-- **Next, in this order** holds the steps the owner confirmed on 2026-11-26 and 2026-11-27. Nothing in them
-  waits for anything but an earlier step, unless a step says so.
+- **Next, in this order** holds the steps the owner confirmed on 2026-11-26 and 2026-11-27, and the three of
+  2026-11-30 after them. Steps 2 to 12 are built and hold only what was left of them; 13 to 15 are next.
+  Nothing in them waits for anything but an earlier step, unless a step says so.
 - **Waits for a condition** groups the rest by what has to be true first: tools on the machine, model tests,
   real tickets, a deploy target, more people, the owner taking up a feature set aside.
 - **Dropped** names what the owner decided not to build, so that it is not proposed again.
@@ -413,6 +414,105 @@ number. The run cost 448 calls to GitHub's REST API, 64 for each merged ticket.
 - `pnpm --filter NAME` exits 0 when it matches no package, for a member's name as for the root's. Rail reads
   the names from the members' own `package.json`, so a member's filter matches; nothing checks that it did.
 
+### 13. One ship gives every fact it can
+
+Size: M.
+
+**What it does.** The ship stops at its first failing step. A change with a lint error, a failing test and a
+missing check costs three ships and three attempts. The steps that do not depend on each other all run, and
+the brief holds every failure.
+
+**How.**
+
+- `verify`'s parts stop being joined with `&&`: each is run and reported under its own name. The sensors run
+  whether `verify` passed or not.
+- What does depend stays in order: nothing runs after a failed `setup`, and the triage and the review still
+  wait for a clean ship.
+- The triage step answers every open question of a patch before the change goes back, where it stops now at
+  the first answer that stops. Seen in a worker run on toolz (2026-11-29, `rail docs sensors`): a change with
+  five `SENSOR` comments had them refused one a ship, which took five rounds, a stuck diagnosis and 1.50
+  dollars where the six other runs that went back cost 0.25 to 0.70.
+- The retry budget counts ships, so one ship with three failures is one attempt where it was three. The
+  signatures that tell "the same failure again" apart (`rail docs retries`) are made to hold for a set of
+  failures.
+- Files that change: `engine/rail/steps.py`, `engine/rail/layout.py`, `engine/rail/retries.py`,
+  `engine/docs/loop.md`, `engine/docs/retries.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model: a change with three independent failures gets all three in one brief
+and one attempt; a failed `setup` still stops the ship; the same set of failures twice in a row is "the same
+failure again", and a set that lost one failure is not.
+
+**Waits for.** Nothing.
+
+**Assumed, not verified.** That a worker mends several failures from one brief as well as one at a time: no
+model run.
+
+### 14. A real project, from an empty repository to merged tickets on GitHub
+
+Size: M, most of it runs and not code.
+
+**What it does.** Everything so far was tried on Rail's samples, on planted situations and on other people's
+past commits. No product has been built by Rail's loop from its first ticket. One small product is: a new
+repository on GitHub, `rail init`, and its tickets worked by `rail work` on GitHub's runners with a real
+worker, reviewer and triage run, until the product does what its first request says.
+
+**How.**
+
+- A product of two languages with a surface each, so that projects within a repository, a web surface and a
+  dependency or two are all met: a Python service with a TypeScript page in front of it, in
+  `timur-makarov/throw-away-repo` or a repository beside it. The request is written first and not changed to
+  fit what the run finds.
+- Twelve tickets or more, written with `rail-grill` and `rail-slice` as a person would, AUTO and PERSON among
+  them, at least two that change code an earlier ticket wrote, one refactor, one that adds a dependency.
+- Nothing is mended by hand in the product. A fault of Rail's that stops a ticket is fixed in Rail with a test,
+  and the ticket goes on.
+- What is written down for each ticket, from the journal and `rail stats`: ships, attempts, which step failed,
+  each sensor finding and what the worker did with it, each triage question and its answer, each write outside
+  the scope, the time a ship took, the dollars, and whether a person had to act and why.
+
+**Kept when.** It decides nothing by itself: it gives the numbers three decisions wait for. A write outside
+the scope refused when it is made (**A write outside the ticket's scope is refused when it is made**) is
+decided on how many such writes there were and what they cost. The cost of the tests running twice
+(**One run of the tests serves `verify` and the untested-line sensor**) is read off the ship times. Each fix
+line that a worker did not follow is reworded and tried again.
+
+**Waits for.** **One ship gives every fact it can**, so that the run measures the loop as it will be.
+
+**Open decision.** Whether there is a ceiling on what the run spends. The worker runs of 2026-11-30 cost 0.25
+to 1.50 dollars a ticket, so twelve tickets are 5 to 20 dollars.
+
+### 15. One run of the tests serves `verify` and the untested-line sensor
+
+Size: M.
+
+**What it does.** A ship runs the project's tests twice where the untested-line sensor is due: once as the
+`tests` part of `verify`, once under coverage. On Rail's samples the second run adds 0.5 to 9 seconds
+(`rail docs sensors`); on a project whose tests take minutes it doubles the ship. One run under coverage gives
+both: whether the tests pass, and which added lines they ran.
+
+**How.**
+
+- Where the sensor is due for a project, its command runs first and its record of the test run (the exit
+  code, the counted tests, the output) is what the `tests` part of `verify` reports. Where it is not due,
+  `verify` runs its part as now.
+- The run is still the profile's own test command with coverage laid over it, so a project that puts its own
+  `verify` in the config keeps two runs, and the page says so.
+- In Rust the instrumented build is not the build `verify`'s clippy part makes, so the two builds stay; only
+  the second run of the tests goes.
+- Files that change: `engine/rail/steps.py`, `engine/rail/sensors.py`, the four `engine/sensors/untested_*.py`,
+  `engine/docs/sensors.md`, `engine/docs/loop.md`, `CHANGELOG.md`.
+
+**Kept when.** Gate cases, no model, in each of the four languages: the tests are started once in a ship (a
+test that counts its own runs says so); a failing test fails `verify` with the output it had; the counted
+tests are the same numbers; a line no test ran is still a finding. And the ship of each sample takes less time
+than it does now, by about the time of one test run.
+
+**Waits for.** **A real project, from an empty repository to merged tickets on GitHub**, whose ship times say
+how much there is to win.
+
+**Assumed, not verified.** That coverage changes no test's result. One case is known: a Python test that
+walked a set passed or failed with the hash seed, which the sensor now fixes at 0 and `verify` does not.
+
 ## Waits for a condition
 
 Each group names what has to be true before its features are built or kept. Within a group the features stand
@@ -655,39 +755,6 @@ model and is marked as not tested until a model run shows the worker then writes
 
 **Assumed, not verified.** That a denial with a reason makes a headless worker write elsewhere and go on: a
 proposal's author reported it for Claude Code 2.1.332; it was not run in Rail.
-
-#### One ship gives every fact it can
-
-Size: M.
-
-**What it does.** The ship stops at its first failing step. A change with a lint error, a failing test and a
-missing check costs three ships and three attempts. The steps that do not depend on each other all run, and
-the brief holds every failure.
-
-**How.**
-
-- `verify`'s parts stop being joined with `&&`: each is run and reported under its own name. The sensors run
-  whether `verify` passed or not.
-- What does depend stays in order: nothing runs after a failed `setup`, and the triage and the review still
-  wait for a clean ship.
-- The triage step answers every open question of a patch before the change goes back, where it stops now at
-  the first answer that stops. Seen in a worker run on toolz (2026-11-29, `rail docs sensors`): a change with
-  five `SENSOR` comments had them refused one a ship, which took five rounds, a stuck diagnosis and 1.50
-  dollars where the six other runs that went back cost 0.25 to 0.70.
-- The retry budget counts ships, so one ship with three failures is one attempt where it was three. The
-  signatures that tell "the same failure again" apart (`rail docs retries`) are made to hold for a set of
-  failures.
-- Files that change: `engine/rail/steps.py`, `engine/rail/layout.py`, `engine/rail/retries.py`,
-  `engine/docs/loop.md`, `engine/docs/retries.md`, `CHANGELOG.md`.
-
-**Kept when.** Gate cases, no model: a change with three independent failures gets all three in one brief
-and one attempt; a failed `setup` still stops the ship; the same set of failures twice in a row is "the same
-failure again", and a set that lost one failure is not.
-
-**Waits for.** Nothing.
-
-**Assumed, not verified.** That a worker mends several failures from one brief as well as one at a time: no
-model run.
 
 #### The tests that ran are counted
 
