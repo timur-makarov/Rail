@@ -786,6 +786,17 @@ class Workspaces(RailTest):
         self.assertEqual(due, {"rust/Cargo.lock": [], "uv.lock": ["python"],
                                "rust/crates/notes/src/lib.rs": ["rust"], "src/notes.py": ["python"]})
 
+    def test_a_file_of_a_project_the_change_adds_reaches_that_project_and_not_the_one_its_folder_was_in(self):
+        old = {"pyproject.toml": "[project]\nname = 'notes'\n", "uv.lock": "", "src/notes.py": "", "web/notes.md": ""}
+        base, branch = derived(old), derived({**old, "web/package.json": "{}", "web/pnpm-lock.yaml": "", "web/src/a.ts": ""})
+        from rail import layout
+        # On the base nothing was at web/src/a.ts, so no project there lost or gained a file by it.
+        self.assertEqual(layout.reach(branch, base, ["web/package.json", "web/pnpm-lock.yaml", "web/src/a.ts"]), ["web"])
+        # A file the base had was the root project's there: that project lost it to the new one.
+        self.assertEqual(layout.reach(branch, base, ["web/notes.md"]), ["root", "web"])
+        # A file the change removes is judged where it was.
+        self.assertEqual(layout.reach(base, branch, ["web/src/a.ts"]), ["root"])
+
     def test_two_languages_in_one_folder_nested_manifests_and_manifests_that_mark_nothing(self):
         files = {"svc/pyproject.toml": "[project]\nname = 'svc'\n", "svc/package.json": "{}", "svc/tools/package.json": "{}",
                  "docs/package.json": "{}", "vendor/x/go.mod": "module x\n", "web/node_modules/y/package.json": "{}",
