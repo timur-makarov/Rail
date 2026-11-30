@@ -604,9 +604,13 @@ work found and left, each small and each its own change.
 | Rust | A package with a target that builds on nightly only (a bench with `#![feature(test)]`) cannot be checked: 51 of ripgrep's last 200 commits | Leave out the targets that do not build, and say which |
 | Python | `python-types` reads added lines only, so a caller that a changed signature breaks is seen by `verify`'s errors alone | `compare = "base"` for the sensor, once its run on a base with no environment is settled |
 | Python | No Poetry or pip project goes through a gate test | A gate test for each, on a machine with Poetry |
-| TypeScript | Not run: Yarn PnP, the workspaces of npm, Yarn and Bun, a `tsconfig.json` made only of `references` | A fixture for each |
+| TypeScript | Not run: Yarn PnP, a `tsconfig.json` made only of `references` | A fixture for each |
 | TypeScript | `verbatimModuleSyntax` reports every import in a package with no `"type": "module"` | Leave the option out where the package is CommonJS |
-| All | Semgrep reads the security rules outside `audit`, a choice made by folder. No rule that is left was read by a person, and the cut set was not run over past commits | Run the past commits again with the cut set, and read each rule that still fails often |
+| All | Semgrep reads the security rules outside an `audit` folder that do not call themselves audit rules. No rule that is left was read by a person, and the cut set was counted from the recorded findings of the past commits, not run over them | Run the past commits again with the cut set, and read each rule that still fails often |
+| Go | gosec's G204 reports every command given a variable, a function's parameter as much as a request's text: it is the one rule that catches `sh -c` with input, so it stays | A rule of Rail's own for a shell given input, and G204 off |
+| Rust | `verify`'s own `cargo clippy -- -D warnings` fails on three lints that `rust-lint`'s set allows (`type_complexity`, `too_many_arguments`, `doc_lazy_continuation`), and the profile forbids `#[allow(`, so a worker must mend them | Pass the set's allow list to `verify`'s clippy too, which would override a project's own `[lints]` for the three |
+| Python | The profile's rule against `@pytest.mark.skip` refuses `@pytest.mark.skipif(` too, since a rule matches part of a line | Rules that match a pattern, or a token's end |
+| All | The seed's rule `todo-names-its-ticket` matches `TODO:` inside a string (a test with the title `"#TODO:"` failed `rules`) | The same: a rule that reads comments and not strings |
 
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
@@ -693,17 +697,16 @@ Size: S.
 (`rail docs languages`): no test at all fails the step, and fewer tests than the last merged change ran raise
 the triage question `fewer-tests` (`rail docs triage`). What is left:
 
-- The base's tests are counted on the same machine only when the journal's last count is higher than the
-  change's. A fall is missed when the last merged ticket was shipped where fewer tests run. Counting the
-  base's tests at every ship would see it, and costs a setup and a test run each time.
+- Where the journal holds a count, the base's tests are counted on the same machine only when that count is
+  higher than the change's. A fall is missed when the last merged ticket was shipped where fewer tests run.
+  Counting the base's tests at every ship would see it, and costs a setup and a test run each time.
 - A runner whose summary is none of the shapes read is not counted. A result file (JUnit XML) would be read
   whatever the runner prints.
-- The question's wording was answered by no model run.
 
 **Kept when.** Gate cases, no model, for each: a fall is seen whatever the journal holds; a runner with a
 reporter of its own is counted from its result file.
 
-**Waits for.** The owner restarting the model tests, for the wording.
+**Waits for.** Nothing.
 
 #### A new test is run against the old code
 
@@ -718,13 +721,15 @@ triage`). What is left:
   to name one file, for each profile.
 - Rust's unit tests are in the source files, which are put back with the rest, so only tests under `tests/`
   count there.
-- The question's wording was answered by no model run on a ticket of each kind: one that changes behaviour
-  and one that only moves code.
+- A test that names something the change adds does not build on the old code in Go or Rust, so its command
+  is red and nothing is asked, whatever the test asserts (14 of the 18 Go worker runs whose new tests were red
+  there). Reading a build failure as "could not run", and asking when the commands that did build are green,
+  would ask about every new function too: it needs its own measure on past commits first.
 
-**Kept when.** A model run answers `unproven` on tickets whose tests prove nothing and `kept` on tickets
-that keep behaviour, over a set of both.
+**Kept when.** For each point taken up, a gate case, and on the three histories of `rail docs triage` the
+share of changes that are then asked about.
 
-**Waits for.** The owner restarting the model tests.
+**Waits for.** Nothing.
 
 #### A test runs each added line
 
@@ -825,6 +830,26 @@ version; a file whose hash was changed by hand installs nothing.
 
 **Assumed, not verified.** That `uv tool install` takes a requirements file with hashes for the tool's own
 environment.
+
+#### A project whose tests cannot run as root
+
+Size: M.
+
+**What it does.** A cloud session and most containers run as root, and root may read and write any file. A
+test that expects a permission error then fails or panics, so `verify` fails on the base branch and no
+ticket of the project can ship there. Seen on past commits run on such a machine: cobra's tests failed on
+all 49 of the 100 commits that hold the test (`TestFailGenFishCompletionFile`), and sd's on 4; as another
+user, on a copy of the clone that user owns, cobra ran on all 100. Rail would run a project's `setup`,
+`verify`, checks and sensors as an unprivileged user when it finds itself root.
+
+**How.** Not designed. What it has to settle: who owns the worktree and the caches (the tool box, the
+package managers' stores, the shared Rust build), the home folder of that user, and what `rail doctor` says
+where no such user can be made.
+
+**Kept when.** A gate case run as root: a project with a test that expects a permission error passes
+`verify`, and its sensors measure it.
+
+**Waits for.** Nothing.
 
 #### A run on macOS
 
