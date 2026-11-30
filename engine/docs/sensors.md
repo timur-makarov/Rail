@@ -175,8 +175,28 @@ On the last 30 commits of a project each, taken as tickets (`tests/past_commits.
 | antfu/utils (TypeScript, vitest 3, 60 commits, provider lent by Rail) | 9 | 0 | 51 lines; 20 of them were checked by putting a `throw` on the line and running the project's tests, which still passed for all 20 |
 | sxzz/magic-string-ast (TypeScript, vitest 4, 60 commits, provider lent) | 2 | 0 | 2 lines, both checked the same way and both true |
 
-So of the four, the sensor was seen to judge changes people merged in Go and Rust only: 4 of 60 commits
-failed. For Python and TypeScript these runs say that it starts and stops cleanly, not how often it fails.
+On 2026-11-30 the same tool ran over 100 commits a project (60 for the TypeScript and JavaScript ones), and
+118 of the lines it reported were checked by putting a failing statement on the line and running the
+project's tests: the tests still passed for 115, one was reported on some runs only (a test walked a set), and
+two had no statement to put it on (a closing brace, an attribute). Those three, and lines of Sphinx's settings
+file and of a `TYPE_CHECKING` block, are no longer reported; the table is after those fixes.
+
+| Project | Commits that touch code | Failed | Could not run | Lines reported |
+|---|---|---|---|---|
+| flask (Python) | 53 | 5 | 9 | 68 |
+| more-itertools (Python) | 74 | 3 | 0 | 3 |
+| chi (Go) | 75 | 8 | 0 | 14 |
+| cobra (Go), as a user that is not root | 49 | 9 | 0 | 39 |
+| fd (Rust), before the fixes | 32 | 9 | 0 | 57 |
+| sd (Rust) | 35 | 12 | 10 | 66 |
+| ufo, commander, citty (TypeScript) | 58 | 0 | 35: vitest's coverage provider did not fit the TypeScript of the older commits | 0 |
+| express (JavaScript) | 11 | 0 | 3 | 0 |
+
+So a change a person merged fails the sensor about once in ten in Python and Go and about once in three in
+Rust, on lines that no test runs: an error branch, a deprecation warning, a new match arm. In TypeScript and
+JavaScript the two runs give 11 failed commits, all in the two small libraries of the first table. cobra's
+tests cannot run as root (a test makes a file it then expects to be refused), so on a machine where the agent
+is root the sensor could not run on any of its commits: `proposals/features.md` has the entry.
 
 <!-- Not tested with a model run: no worker has met an `-untested` finding it had to answer with a `SENSOR` comment. -->
 
