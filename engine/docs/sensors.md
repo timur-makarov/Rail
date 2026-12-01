@@ -308,6 +308,13 @@ hours on one machine.
   (`go.lang.security.injection.open-redirect`, on chi) and "Any sensor" falls from 234 to 207; the commits
   were not run again with the cut set.
 - **Dead code.** `python-dead` failed none of 260, `go-dead` 6 of 400, `typescript-deps` 11 of 270.
+- **Duplication, new code next to old copies.** jscpd joins a function pasted after old code that is copied
+  too into one pair of mostly old lines, which `duplication` passed until it read runs of added lines as well
+  (the table's row above). Run again on 2026-12-01 over the newest 200 commits of each of the eight projects,
+  with the rule before and after: the same 22 of 1,600 commits fail, with the same violations. On a Python
+  project not in the table (`JordanGunn/agent-slop-lint`, 54 commits) the change adds six violations to one
+  commit that already failed, each a real copy: two Ruby helpers pasted into two files, and one loop pasted
+  into three.
 
 Six small tickets on the Python sample were each given twice to a worker (Sonnet) through `rail work` with
 every sensor on, and graded with tests the worker did not see. All twelve merged; eleven passed the unseen
