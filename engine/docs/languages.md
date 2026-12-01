@@ -186,10 +186,15 @@ tests ran and one way to install it with no root:
   anywhere.
 - **When.** When a ticket is claimed and when it is shipped, before the commands run; in `rail ci`; and in
   `rail provision`, which a cloud environment's setup script runs so that the machine's snapshot holds them.
-  Only a tool the machine lacks is installed: one that is on `PATH` already is used as it is, whatever its
-  version. The answer's `tools` receipt says what was installed.
+  A tool is installed when the machine lacks it at the version the list pins: one on `PATH` counts only when
+  `NAME --version` (for a Go program, `go version -m`) names that version, and one of another version, a person's
+  own or an earlier pin's, is installed over in the tools folder, which every command has first on `PATH`. A
+  program that answered is not asked again until it changes on disk. Seen on 2026-12-01: a machine whose own
+  golangci-lint was 2.5.0 ran Rail's `go-lint` with it, and every run of the sensor failed on the linters its
+  config names, which that version does not know. The package managers on the list, `uv` and `pnpm`, are the
+  project's to choose: any version of them counts. The answer's `tools` receipt says what was installed.
 - **Where.** `~/.local/bin`, or the `bin` folder of the folder `RAIL_TOOLS_DIR` names. Every command the engine
-  runs has that folder on its `PATH`. Your own shell has it only if your `PATH` does.
+  runs has that folder first on its `PATH`. Your own shell has it only if your `PATH` does.
 - **On your own machine too.** These installs touch nothing outside that folder and need no root, so Rail makes
   them on a person's machine as it does in a cloud session. `[commands] provision`, which runs as root, never
   runs there.

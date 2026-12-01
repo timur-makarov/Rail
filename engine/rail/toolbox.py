@@ -57,13 +57,53 @@ def folder(name):
 
 
 def present(name):
+    """Whether the tool is on this machine as the list pins it: a program of that name that reports the list's
+    version. One of another version, a person's own or an earlier pin's, is installed over in the tools folder,
+    which comes first on PATH."""
     entry = catalog().get(name) or {}
     if "git" in entry:
         return bool(os.environ.get(entry.get("env") or "")) or os.path.isfile(os.path.join(folder(name), FETCHED))
     if entry.get("probe"):
         return subprocess.run(["bash", "-c", entry["probe"]], env=with_tools(dict(os.environ)), capture_output=True,
                               stdin=subprocess.DEVNULL).returncode == 0
-    return bool(which(name))
+    path = which(name)
+    return bool(path) and pinned(name, path)
+
+
+def pinned(name, path):
+    """Whether the program at `path` is the version the list pins: what `NAME --version` prints names it, or, for a
+    program Go built, `go version -m` names its module's version. A package manager the list marks `any_version`
+    is the project's to choose, so any version counts. A program that answered is not asked again until it
+    changes on disk: the answer is kept beside the tools."""
+    entry = catalog()[name]
+    version = entry.get("version")
+    if not version or entry.get("any_version"):
+        return True
+    real = os.path.realpath(path)
+    try:
+        stat = os.stat(real)
+    except OSError:
+        return False
+    key = f"{real} {stat.st_mtime_ns} {stat.st_size} {version}"
+    mark = os.path.join(tools_dir(), "share", "rail", "versions", name)
+    try:
+        with open(mark) as f:
+            if f.read().strip() == key:
+                return True
+    except OSError:
+        pass
+    command, want = (["go", "version", "-m", real], f"v{version}") if kind(name) == "go" else ([path, "--version"], version)
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+                              env=with_tools(dict(os.environ)))
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if not re.search(rf"(?<![\d.]){re.escape(want)}(?![\d.])", done.stdout + done.stderr):
+        return False
+    os.makedirs(os.path.dirname(mark), exist_ok=True)
+    with open(mark, "w") as f:
+        f.write(key + "\n")
+    return True
 
 
 def _named(text):
@@ -207,7 +247,8 @@ def install(name, timeout=None):
         ok = code == 0
         output = f"$ {line(name)}\n{tail(output, 20)}"
     if ok and not present(name):
-        ok, output = False, f"{output}\n{name} is still not on PATH after its install ({bin_dir()} is where it goes)"
+        ok, output = False, (f"{output}\n{name} {entry.get('version', '')} is still not what PATH finds after its"
+                             f" install ({bin_dir()} is where it goes): {which(name) or 'nothing'}")
     return ok, "" if ok else output
 
 

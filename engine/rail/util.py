@@ -178,12 +178,12 @@ def tools_dir():
 
 
 def with_tools(env):
-    """`env` with the tools folder's bin on PATH, first, when it is not there: a shell that was started before a
-    tool was installed, or one whose PATH lacks the folder, still finds it."""
+    """`env` with the tools folder's bin first on PATH: a shell that was started before a tool was installed, or one
+    whose PATH lacks the folder, still finds it, and a copy of another version further up PATH does not hide the
+    one the list pins."""
     folder = os.path.join(tools_dir(), "bin")
-    path = env.get("PATH") or os.defpath
-    if folder not in path.split(os.pathsep):
-        env["PATH"] = folder + os.pathsep + path
+    rest = [part for part in (env.get("PATH") or os.defpath).split(os.pathsep) if part != folder]
+    env["PATH"] = os.pathsep.join([folder] + rest)
     return env
 
 

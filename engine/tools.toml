@@ -15,11 +15,15 @@
 #                        tools folder: files a tool reads, which Rail's own repository must not hold. `env` names a
 #                        variable that, when set, names a folder to use in its place.
 # `probe` is a command that exits 0 when the tool is there, for a tool that is no program of its own name on PATH.
+# A tool counts as there when the program PATH finds reports the entry's version (`NAME --version`, or `go version
+# -m` for a Go program); one of another version is installed over, in the tools folder, which comes first on PATH.
+# `any_version = true` marks a package manager, which the project chooses: any version of it counts.
 # The language's own toolchain (Python, Node, Rust, Go) is not here: Rail installs none, and `rail doctor` says
 # which one a project needs. Nor is a tool a project runs from its own dependencies: pytest, oxlint, tsc.
 
 [uv]
 version = "0.11.32"
+any_version = true
 file = "https://github.com/astral-sh/uv/releases/download/{version}/uv-{asset}.tar.gz"
 member = "uv-{asset}/uv"
 [uv.assets]
@@ -52,6 +56,7 @@ uv = "pip-audit"
 
 [pnpm]
 version = "10.28.0"
+any_version = true
 npm = "pnpm"
 
 # The TypeScript sensor's linter. A project's own `verify` runs the oxlint among its dependencies.

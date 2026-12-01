@@ -160,6 +160,8 @@ READERS = {
     "guides.contract": "next: the page the brief carries that asks for the contract of a ticket that came in as a"
                        " request",
     "guides.split": "advance and next: the page the SPLIT brief carries",
+    "guides.stuck_split": "next and advance: the page the STUCK_SPLIT brief carries, which has the contract writer"
+                          " file the parts of a ticket its diagnosis found too large",
     "guides.setup": "next: the page the init task carries",
 }
 
