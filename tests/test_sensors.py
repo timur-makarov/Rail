@@ -146,6 +146,14 @@ class RailsOwn(RailTest):
         shipped = p.rail("advance", "1")
         self.assertEqual(step(shipped, "sensors")["result"], "pass")
 
+    def test_lines_rewritten_in_place_inside_both_old_copies_add_no_copy(self):
+        p = self.claimed(**{"src/steps.py": STEPS, "src/other_steps.py": STEPS})
+        rewritten = STEPS.replace(kept("render", 3), kept("render", 3).replace("\n", "  # checked\n"))
+        p.write("src/steps.py", rewritten, base=p.worktree("1"))       # 12 of the pair's 40 lines, each replaced
+        p.write("src/other_steps.py", rewritten, base=p.worktree("1"))
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
     def test_a_function_the_change_takes_over_the_cap_fails_and_one_that_was_over_it_only_when_it_gets_much_worse(self):
         p = self.claimed(**{"src/legacy.py": branchy("legacy", 30), "src/near.py": branchy("near", 12)})
         p.write("src/legacy.py", branchy("legacy", 31), base=p.worktree("1"))  # 61 before, 63 now

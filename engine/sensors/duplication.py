@@ -4,10 +4,10 @@ violation a line, `path:start-end: message`, and exit 1 with any.
 
 jscpd compares every source file of the tree, so a copy of code that was there before is found. Each pair it finds
 is printed for each side that the change wrote: the whole side when more than half of its lines are lines the
-change adds, and otherwise each run of added lines inside it that is as long as a copy (--min-lines), alone.
-jscpd joins a pasted function to the old copies around it into one pair, which is mostly old lines; the run still
-names it. Two old copies fail nothing, nor does a line edited inside one of them, and the engine drops code that
-was only moved.
+change adds, and otherwise each run of added lines inside it that adds as many lines as a copy holds (--min-lines)
+beyond those it replaced, alone. jscpd joins a pasted function to the old copies around it into one pair, which is
+mostly old lines; the run still names it. Two old copies fail nothing, nor does a line edited inside one of them,
+nor lines rewritten in place inside both, and the engine drops code that was only moved.
 
 usage: duplication.py [--min-tokens N] [--min-lines N]
 """
@@ -32,26 +32,28 @@ def option(argv, name, default):
 
 
 def added_runs(start, path):
-    """The runs of lines the change adds to a file, each (first, last); None when every line is new."""
+    """The runs of lines the change adds to a file, each (first, last, how many old lines it replaced); None when
+    every line is new."""
     found = common.hunks(start, path)
     if found is None:
         return None
-    return [(first, first + count - 1) for _, _, first, count in found if count]
+    return [(first, first + count - 1, replaced) for _, replaced, first, count in found if count]
 
 
 def written(mine, runs, least, lines):
     """What the change wrote of one side of a pair, as (first, last, words). The whole side when every line is new
-    or more than half are; else each run of added lines inside it of `least` lines or more: a copy jscpd joined to
-    old code around it. A line edited inside one of two old copies is a short run and adds no copy."""
+    or more than half are; else each run of added lines inside it that adds `least` lines or more beyond the old
+    lines it replaced: a copy jscpd joined to old code around it. A line edited inside one of two old copies, or a
+    block rewritten in place inside both, adds none."""
     first, last = mine["start"], mine["end"]
     size = last - first + 1
     if runs is None:
         return [(first, last, f"these {lines or size} lines are also")]
-    inside = [(max(a, first), min(b, last)) for a, b in runs if a <= last and b >= first]
-    if 2 * sum(b - a + 1 for a, b in inside) > size:
+    inside = [(max(a, first), min(b, last), replaced) for a, b, replaced in runs if a <= last and b >= first]
+    if 2 * sum(b - a + 1 for a, b, _ in inside) > size:
         return [(first, last, f"these {lines or size} lines are also")]
     return [(a, b, f"these {b - a + 1} added lines are part of {size} lines at {first}-{last}, also")
-            for a, b in inside if b - a + 1 >= least]
+            for a, b, replaced in inside if b - a + 1 - replaced >= least]
 
 
 def main(argv):
