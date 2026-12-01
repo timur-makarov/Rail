@@ -331,7 +331,9 @@ def grilling(tickets, states, merged_at, start):
             row["hidden"] += bool(req.get("hidden_removed"))
             if state == "merged":
                 row["first_try"] += _first_try(t, ships)
-                row["minutes"].append(max(0.0, (merged_at[nn] - parse_iso(req["at"]).timestamp()) / 60))
+                # A pull request GitHub merged whose squash commit is not on the base branch has no merge time.
+                if nn in merged_at:
+                    row["minutes"].append(max(0.0, (merged_at[nn] - parse_iso(req["at"]).timestamp()) / 60))
     for row in [*groups.values(), *channels.values(), *agents.values()]:
         minutes = row.pop("minutes")
         row["median_minutes"] = round(statistics.median(minutes), 1) if minutes else None

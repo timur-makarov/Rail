@@ -136,6 +136,14 @@ class Stats(RailTest):
         self.assertEqual(list(answer["stats"]["grilling"]["channels"]), ["session"])
         self.assertIn("GRILLING", answer["text"])
 
+    def test_a_ticket_merged_on_github_with_no_squash_on_the_base_counts_with_no_time(self):
+        # Seen on a real repository: the pull request reads merged, and its merge commit is not on the base branch.
+        t = SimpleNamespace(ticket={}, dropped_request=None, last=lambda kind: None,
+                            events=[{"event": "requested", "at": "2026-11-28T12:00:00Z", "channel": "issue"}])
+        found = engine_stats().grilling({"27": t}, {"27": "merged"}, {}, None)
+        row = found["groups"]["not grilled"]
+        self.assertEqual((row["merged"], row["median_minutes"]), (1, None))
+
 
 def engine_stats():
     """The stats module of the engine the launcher under test runs."""
