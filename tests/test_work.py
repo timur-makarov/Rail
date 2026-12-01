@@ -66,6 +66,28 @@ class Work(RailTest):
         shipped = p.rail("advance", "1")  # the runner's next move ships what the worker left
         self.assertNotEqual(shipped["state"], "implementing", shipped)
 
+    def test_the_squash_commit_names_the_agent_and_each_model_that_answered(self):
+        p = self.fixture(config=WORK)
+        p.add(ticket())
+        p.rail("next")
+        # The first run's models come from the stream, once each in the order they answered; the second run's stream
+        # names none, so the model the engine asked for stands in.
+        p.queue_work({"write": {"src/calc.py": "def add(a, b):\n    return a\n"}, "served": ["model-a", "model-b", "model-a"]})
+        p.rail("work", "1")
+        self.assertEqual(events(p, name="worked")[0]["served"], ["model-a", "model-b"])
+        self.assertEqual(events(p, name="worked")[0]["agent"], "python3")  # the program [worker] command runs
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(failed["reason"]["code"], "STEP_FAILED", failed)
+        p.queue_work({"write": {"src/calc.py": FIXED}, "served": []})
+        p.rail("work", "1")
+        asked = p.work_log()[-1]["env"]["RAIL_MODEL"]
+        self.assertNotIn("served", events(p, name="worked")[-1])
+        p.rail("advance", "1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        body = p.git("log", "-1", "--format=%b", "main")
+        self.assertIn(f"Review: reviewer\nAssisted-by: python3:model-a\nAssisted-by: python3:model-b\n"
+                      f"Assisted-by: python3:{asked}", body)
+
     def test_it_runs_only_for_a_tickets_agent_work(self):
         p = self.fixture(config=APPROVE + WORK.replace("timeout_secs = 60", 'setup = "exit 1"\ntimeout_secs = 60'))
         p.add(ticket())

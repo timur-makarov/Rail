@@ -330,6 +330,7 @@ class Forge:
         self._by_branch = {}
         self._full = {}
         self._checks = {}
+        self._runs = {}
         self._required = earlier._required if earlier else None  # the base branch's rules don't change mid-command
         self._stops = earlier._stops if earlier else None        # a person's brake is read once per command
         self._firsts = earlier._firsts if earlier else None      # and so are the issues a person marked to go first
@@ -475,6 +476,7 @@ class Forge:
             latest = {}
             for run in runs:
                 latest.setdefault(run.get("name"), run)
+            self._runs[sha] = latest
             failing, waiting = [], False
             for name in self.required():
                 run = latest.get(name)
@@ -486,6 +488,22 @@ class Forge:
                     failing.append((name, (said.strip() or self.job_output(run))[:3000]))
             self._checks[sha] = ("red" if failing else "pending" if waiting else "green", failing)
         return self._checks[sha]
+
+    def evidence(self, sha):
+        """The link to the artifact `rail-evidence` that the run of the `rail` check on this head uploaded (the seed
+        workflow's last step), or None. The check run's details_url names its workflow run; the artifact's own page
+        is that run's page with /artifacts/ID."""
+        self.checks(sha)
+        run = (self._runs.get(sha) or {}).get("rail") or {}
+        url = run.get("details_url") or ""
+        found = re.match(r"(https://[^ ]+/actions/runs/(\d+))", url)
+        if not found:
+            return None
+        listed = self.call("GET", f"actions/runs/{found.group(2)}/artifacts?name=rail-evidence") or {}
+        for artifact in listed.get("artifacts") or []:
+            if artifact.get("name") == "rail-evidence" and not artifact.get("expired") and artifact.get("id"):
+                return f"{found.group(1)}/artifacts/{artifact['id']}"
+        return None
 
     def job_output(self, run):
         """A check run from GitHub Actions carries no output of its own: what the job printed is in its log, and

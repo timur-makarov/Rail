@@ -295,18 +295,24 @@ class GitHub:
         return subprocess.run(["git", "--git-dir", bare, "rev-parse", f"refs/heads/{branch}"], capture_output=True,
                               text=True).stdout.strip()
 
-    def ci(self, branch, conclusion="success", summary="", log=None):
+    def ci(self, branch, conclusion="success", summary="", log=None, evidence=None):
         """GitHub's CI finishes on the branch's head: the `rail` check passes or fails. With `log`, the check run
-        is shaped like one from GitHub Actions: no output of its own, and the job's log behind its id."""
+        is shaped like one from GitHub Actions: no output of its own, and the job's log behind its id. With
+        `evidence` (an artifact id), the run is workflow run 9000 + that id and uploaded the artifact rail-evidence."""
         sha = self.head(branch)
         run = {"name": "rail", "status": "completed", "conclusion": conclusion, "output": {"summary": summary}}
         if log is not None:
             run.update(id=7001, app={"slug": "github-actions"}, output={"title": None, "summary": "", "text": None})
+        if evidence is not None:
+            run.update(details_url=f"https://github.com/acme/app/actions/runs/{9000 + evidence}/job/7001")
 
         def change(s):
             s["checks"][sha] = [run]
             if log is not None:
                 s.setdefault("logs", {})["7001"] = log
+            if evidence is not None:
+                s.setdefault("artifacts", {})[str(9000 + evidence)] = [{"id": evidence, "name": "rail-evidence",
+                                                                        "expired": False}]
 
         self.update(change)
 

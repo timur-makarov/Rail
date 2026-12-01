@@ -17,8 +17,8 @@ from . import config as configmod
 from . import gitx
 from .util import could_not_run, run_shell, shell, shell_ended, tail
 
-KINDS = ("web", "api", "cli", "agent", "data", "integration", "mobile")
-NEEDS_IDENTITY = ("web", "api", "agent", "mobile")  # kinds a user signs in to: they need a seeded test identity
+KINDS = ("web", "api", "cli", "agent", "data", "integration")
+NEEDS_IDENTITY = ("web", "api", "agent")            # kinds a user signs in to: they need a seeded test identity
 NEEDS_NO_START = ("cli", "data")                    # kinds whose check may run the built program itself
 FILE_BYTES, SURFACE_BYTES = 64 * 1024, 256 * 1024   # text evidence kept: for each file, and for a surface in all
 BRIEF_BYTES = 16 * 1024                             # of a surface's evidence, what a reviewer's brief carries
@@ -311,12 +311,11 @@ def bar_key(name):
     return "bar#" + name.replace(" ", "-")
 
 
-def bar(project, names, executable=None, machine=None):
+def bar(project, names, executable=None):
     """What the project has of the pieces the machine needs to start, seed and drive the product with no person:
-    [(name, passed, detail, kind)]. On a line that fails, `kind` says whose act the piece is: `ticket` for work the
-    machine can do, `grant` for a person's one-time act. `names` are the tracked files; `executable(path)` says
-    whether one can be run, where the files are on disk. It runs no command of the project's."""
-    import sys
+    [(name, passed, detail, kind)]. On a line that fails, `kind` is `ticket`: each piece is work the machine can do
+    as a ticket. `names` are the tracked files; `executable(path)` says whether one can be run, where the files are
+    on disk. It runs no command of the project's."""
     config, surfaces = project.config["product"], project.config["surfaces"]
     # Not tested with a model run: the wording of the lines below, which the agent that files their tickets reads.
     if not surfaces:
@@ -354,14 +353,6 @@ def bar(project, names, executable=None, machine=None):
                       f"{wrong}, so nothing drives this {s['kind']} surface. One ticket writes the script: it uses the"
                       f" surface as a user would, writes what it saw into $RAIL_EVIDENCE, and exits 0 only when the"
                       f" surface works", None if not wrong else "ticket"))
-    if "mobile" in kinds:
-        here = machine or {"kvm": os.path.exists("/dev/kvm"), "mac": sys.platform == "darwin"}
-        can = here["kvm"] or here["mac"]
-        lines.append(("product machine", bool(can),
-                      "this machine can run a device emulator" if can else
-                      "a mobile surface needs a machine that can run a device emulator, and this one has no hardware"
-                      " acceleration (/dev/kvm) and is no Mac. A person gives the work a runner with hardware"
-                      " acceleration, or a Mac", None if can else "grant"))
     return lines
 
 

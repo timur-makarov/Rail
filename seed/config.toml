@@ -141,6 +141,7 @@ findings = ".rail/engine/guides/findings.md"
 conflict = ".rail/engine/guides/conflict.md"
 contract = ".claude/skills/rail-blast-radius/SKILL.md"
 split = ".claude/skills/rail-slice/SKILL.md#2. Three tests for each draft#When the engine offered the split"
+stuck_split = ".claude/skills/rail-slice/SKILL.md#1. Cut by behaviour#2. Three tests for each draft#3. Order"
 setup = ".claude/skills/rail-verify/SKILL.md"
 
 # [[projects]]                            # reader: claim, ship, CI and doctor; only what the tracked manifests don't show.
@@ -178,7 +179,7 @@ setup = ".claude/skills/rail-verify/SKILL.md"
 
 # [[surfaces]]                            # reader: ship and CI, the product step, and doctor; one way users reach
 # name = "web"                            # the product, and the script that drives it
-# kind = "web"                            # web, api, cli, agent, data, integration or mobile
+# kind = "web"                            # web, api, cli, agent, data or integration
 # projects = ["frontend", "backend"]      # a change that reaches one of these projects runs this surface's check
 # check = ".rail/checks/web.sh"           # writes what it saw into $RAIL_EVIDENCE; counts as a test
 

@@ -267,20 +267,20 @@ class Reach(ShopTest):
         p = self.shop()
         nn, claimed = self.claim(p, "Raise the total", ["web/**"])
         self.assertEqual(ran(claimed, "setup"), ["web"])
-        self.assertEqual(self.calls(), ["pnpm web: install --frozen-lockfile --ignore-scripts --filter shop-web..."])
+        self.assertEqual(self.calls(), ["pnpm web: install --frozen-lockfile --ignore-scripts --filter shop-web... --fail-if-no-match"])
         (reached,) = p.rail("context", nn)["projects"]  # what the ticket's scope reaches, and the commands
         self.assertEqual((reached["name"], reached["paths"], reached["uses"], reached["setup"]),
                          ("web", ["web/**"], ["lib-typescript"],
-                          "pnpm install --frozen-lockfile --ignore-scripts --filter shop-web..."))
-        self.assertIn("pnpm --filter shop-web test", reached["verify"])
+                          "pnpm install --frozen-lockfile --ignore-scripts --filter shop-web... --fail-if-no-match"))
+        self.assertIn("pnpm --filter shop-web --fail-if-no-match test", reached["verify"])
         p.write("web/index.ts", "export const total = 2\n", base=p.worktree(nn))
         p.queue_reviews(clean())
         shipped = p.rail("advance", nn)
         self.assertEqual(shipped["state"], "merge-ready")
         self.assertEqual((ran(shipped, "setup"), ran(shipped, "verify")), ([], ["web"]))  # the claim set it up
-        self.assertEqual(self.calls(), ["pnpm web: --filter shop-web exec oxlint --deny-warnings",
-                                        "pnpm web: --filter shop-web exec tsc --noEmit",
-                                        "pnpm web: --filter shop-web test", "whole"])
+        self.assertEqual(self.calls(), ["pnpm web: --filter shop-web --fail-if-no-match exec oxlint --deny-warnings",
+                                        "pnpm web: --filter shop-web --fail-if-no-match exec tsc --noEmit",
+                                        "pnpm web: --filter shop-web --fail-if-no-match test", "whole"])
         self.assertEqual(p.git("diff", "--name-only", "main", "1-raise-the-total", "--", ".rail/config.toml"), "")
 
         checked = self.ci(p, "1-raise-the-total")
@@ -294,16 +294,16 @@ class Reach(ShopTest):
         self.assertEqual(ran(claimed, "setup"), ALL)  # a project before the projects that use it
         self.assertEqual(self.calls(), [
             "uv lib: sync --locked --package shop-lib", "uv api: sync --locked --package shop-api",
-            "pnpm lib: install --frozen-lockfile --ignore-scripts --filter shop-lib-js...",
-            "pnpm web: install --frozen-lockfile --ignore-scripts --filter shop-web..."])
+            "pnpm lib: install --frozen-lockfile --ignore-scripts --filter shop-lib-js... --fail-if-no-match",
+            "pnpm web: install --frozen-lockfile --ignore-scripts --filter shop-web... --fail-if-no-match"])
         p.write("lib/shop.py", "def price(n):\n    return n * 3\n", base=p.worktree(nn))
         p.queue_reviews(clean())
         shipped = p.rail("advance", nn)
         self.assertEqual(ran(shipped, "verify"), ALL)
         called = self.calls()
         self.assertIn("uv api: run pytest -q", called)
-        self.assertIn("pnpm lib: --filter shop-lib-js test", called)
-        self.assertNotIn("pnpm lib: --filter shop-lib-js exec tsc --noEmit", called)  # the library has no tsconfig.json
+        self.assertIn("pnpm lib: --filter shop-lib-js --fail-if-no-match test", called)
+        self.assertNotIn("pnpm lib: --filter shop-lib-js --fail-if-no-match exec tsc --noEmit", called)  # the library has no tsconfig.json
         self.assertEqual(ran(self.ci(p, "1-double-the-price"), "verify"), ALL)
 
     def test_a_root_file_reaches_every_project_and_a_workspaces_lockfile_its_members(self):
@@ -534,7 +534,7 @@ class Uncovered(ShopTest):
                          " requirements-txt | pip-audit --disable-pip --no-deps -r /dev/stdin; }")
         self.assertEqual(found["project web"]["detail"], "typescript, pnpm, a member of the workspace at the root, changed"
                          " by its [[projects]] entry; paths web/**; uses api, lib-typescript; setup: pnpm install"
-                         " --frozen-lockfile --ignore-scripts --filter shop-web...; verify: pnpm test")
+                         " --frozen-lockfile --ignore-scripts --filter shop-web... --fail-if-no-match; verify: pnpm test")
         self.assertEqual(found["coverage"]["detail"], "inside no project, and not answered about yet: design/ (.svg,"
                          " README); infra/ (.tf). No check reads these files. The next ship, or rail next, asks what each"
                          " folder holds")
@@ -560,6 +560,29 @@ def shown(found, *keys):
     return {p["name"]: tuple(p[key] for key in keys) for p in found.projects}
 
 
+class Owners(RailTest):
+    def test_a_file_is_owned_by_the_same_projects_through_the_folder_index_as_by_every_projects_globs(self):
+        # A root project with a service and a crate below it, a workspace member, and an entry whose paths are no
+        # whole folder: the index finds the folders' projects, and the entry's globs are still matched.
+        found = derived({
+            "pyproject.toml": '[project]\nname = "shop"\n', "src/shop.py": "", "README.md": "",
+            "services/api/pyproject.toml": '[project]\nname = "api"\n', "services/api/app.py": "",
+            "services/api/deep/er/x.py": "", "services/notes.md": "",
+            "tools/cut/Cargo.toml": '[package]\nname = "cut"\n', "tools/cut/src/main.rs": "",
+            "pnpm-workspace.yaml": "packages:\n  - web/*\n", "package.json": '{"name": "root", "private": true}',
+            "web/app/package.json": '{"name": "app"}', "web/app/src/a.ts": "",
+            "infra/main.tf": "", "deploy/prod.tf": "", "deploy/README.md": ""},
+            config={"projects": [{"name": "infra", "paths": ["infra/**", "deploy/*.tf"], "verify": "terraform validate"}]})
+        from rail import layout
+        for path in found.files + ["services", "nowhere/x", ".hidden/y"]:
+            self.assertEqual([p["name"] for p in found.owners(path)],
+                             [p["name"] for p in layout.owners_among(found.projects, path)], path)
+        self.assertEqual([p["name"] for p in found.owners("tools/cut/src/main.rs")], ["tools/cut"])  # the deepest
+        self.assertEqual([p["name"] for p in found.owners("services/api/deep/er/x.py")], ["root"])  # one language
+        self.assertEqual([p["name"] for p in found.owners("deploy/prod.tf")], ["infra", "root"])
+        self.assertEqual([p["name"] for p in found.owners("deploy/README.md")], ["root"])
+
+
 class Workspaces(RailTest):
     """Each workspace gives one project for each member, with commands that name the member and `uses` as the
     workspace's own files say. The commands are not checked against the tools here."""
@@ -577,11 +600,11 @@ class Workspaces(RailTest):
             "apps/admin": ("apps/admin", "@shop/admin", ["packages/ui"]), "apps/web": ("apps/web", "@shop/web", ["packages/ui"]),
             "packages/old": ("packages/old", None, []), "packages/ui": ("packages/ui", "@shop/ui", [])})
         web = found.by_name["apps/web"]
-        self.assertEqual(web["setup"], "pnpm install --frozen-lockfile --ignore-scripts --filter @shop/web...")
+        self.assertEqual(web["setup"], "pnpm install --frozen-lockfile --ignore-scripts --filter @shop/web... --fail-if-no-match")
         self.assertEqual(web["verify"], "oxfmt --check --no-error-on-unmatched-pattern"
                          " '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**' &&"
-                         " pnpm --filter @shop/web exec oxlint --deny-warnings && pnpm --filter @shop/web exec"
-                         " tsc --noEmit && pnpm --filter @shop/web test && { git diff --quiet \"$RAIL_BASE\"...HEAD --"
+                         " pnpm --filter @shop/web --fail-if-no-match exec oxlint --deny-warnings && pnpm --filter @shop/web --fail-if-no-match exec"
+                         " tsc --noEmit && pnpm --filter @shop/web --fail-if-no-match test && { git diff --quiet \"$RAIL_BASE\"...HEAD --"
                          " ':(top)pnpm-lock.yaml' || pnpm audit; }")
         self.assertNotIn("tsc", found.by_name["apps/admin"]["verify"])  # no tsconfig.json
         engine()
@@ -602,7 +625,7 @@ class Workspaces(RailTest):
         self.assertEqual((root["setup"], root["member"]), ("pnpm install --frozen-lockfile --ignore-scripts", "notes-web"))
         self.assertIn("pnpm test", root["verify"])
         self.assertNotIn("--filter", root["verify"])
-        self.assertIn("pnpm --filter notes-report test", found.by_name["tools/report"]["verify"])
+        self.assertIn("pnpm --filter notes-report --fail-if-no-match test", found.by_name["tools/report"]["verify"])
         engine()
         from rail import layout
         self.assertEqual(layout.reach(found, found, ["src/notes.ts"]), ["root", "tools/report"])

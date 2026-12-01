@@ -63,6 +63,7 @@ class AddToMerge(RailTest):
         subject, body = p.git("log", "-1", "--format=%s%x00%b", "main").split("\x00")
         self.assertEqual(subject, "1: fix add")
         self.assertIn("Ticket: 1\nTier: AUTO\nReview: reviewer", body)
+        self.assertNotIn("Assisted-by", body)  # the session worked it outside rail work: no run says who wrote it
         self.assertIn("| check: python3 -c", body)
         self.assertEqual(p.git("show", "main:src/calc.py"), "def add(a, b):\n    return a + b\n")
         self.assertEqual(read(p.path("src", "calc.py")), "def add(a, b):\n    return a + b\n")

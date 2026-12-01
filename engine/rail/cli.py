@@ -108,7 +108,7 @@ def worker(f, action, code=None):
 
 # The brief a [guides] situation is named in: a table row, or the init task.
 GUIDED = {"IMPLEMENT": "start", "STEP_FAILED": "stuck", "ANSWER_FINDINGS": "findings", "REBASING": "conflict",
-          "TICKET_LINT": "contract", "SPLIT": "split", "INIT_TASK": "setup"}
+          "TICKET_LINT": "contract", "SPLIT": "split", "STUCK_SPLIT": "stuck_split", "INIT_TASK": "setup"}
 
 
 def guide(project, code, action, f=None):
@@ -372,7 +372,29 @@ def ensure_pr(project, f, receipts):
 def described(project, f):
     """The title and description of a shipped ticket's pull request, from the ticket as its branch has it."""
     ticket = Ticket(gitx.read_blobs([f"{f.t.ref}:{ticket_path(f.id)}"], project.root)[f"{f.t.ref}:{ticket_path(f.id)}"])
-    return steps.describe(project, f.t, ticket, f.tier)
+    return steps.describe(project, f.t, ticket, f.tier, evidence=evidence_link(project, f))
+
+
+def evidence_link(project, f):
+    """The link to what the CI run of the pull request's head uploaded as `rail-evidence`, for a ticket whose last
+    ship drove the product. It is looked up once the head's checks are green, which is after the upload, and kept
+    in the local cache by head: the journal takes no commit between green CI and the merge."""
+    from .forge import ForgeError
+
+    sha = (f.pr or {}).get("head", {}).get("sha")
+    if not project.remote or not f.pr_open or not sha or not steps.drove(f.t):
+        return None
+    kept = (project.cache_read("evidence-link", f.id) or "").split()
+    if kept and kept[0] == sha:
+        return kept[1] if len(kept) > 1 else None
+    if f.ci != "green":
+        return None
+    try:
+        url = project.forge.evidence(sha)
+    except ForgeError:
+        return None  # looked up again by the next command
+    project.cache_write("evidence-link", f.id, f"{sha} {url}" if url else sha)
+    return url
 
 
 def update_pr(project, f, receipts):
@@ -1721,7 +1743,7 @@ def forge_merge(project, f, receipts):
 
     pr = f.pr
     ticket = Ticket(gitx.read_blobs([f"{f.t.ref}:{ticket_path(f.id)}"], project.root)[f"{f.t.ref}:{ticket_path(f.id)}"])
-    subject, body = steps.describe(project, f.t, ticket, f.tier)
+    subject, body = steps.describe(project, f.t, ticket, f.tier, evidence=evidence_link(project, f))
     show_read_these(project, f)
     requested, why = project.forge.merge(pr["number"], pr["head"]["sha"], f"{subject} (#{pr['number']})", body)
     if requested:

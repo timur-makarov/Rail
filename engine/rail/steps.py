@@ -878,10 +878,25 @@ def ship_failed_brief(t, run):
 SHIP_FACTS = ("base_tests", "new_tests", "base_counts", "question", "answered")
 
 
-def describe(project, t, ticket, tier):
-    """The PR title and description. Locally they are the squash commit's subject and body."""
-    title = ticket.title.strip()
-    subject = f"{t.id}: {title[:1].lower()}{title[1:]}"
+def assisted_by(events):
+    """Who wrote the change, from the ticket's `worked` events, in the Linux kernel's form `AGENT:MODEL`: the program
+    the worker command ran and each model that answered in its run (the model asked for, when the run named none),
+    once each, in the order they first worked. Work a session did outside `rail work` leaves no event, so no line."""
+    found = []
+    for e in events:
+        if e.get("event") != "worked":
+            continue
+        agent = e.get("agent") or "agent"
+        for model in e.get("served") or [e.get("model") or ""]:
+            who = f"{agent}:{model}" if model else agent
+            if who not in found:
+                found.append(who)
+    return found
+
+
+def last_ship(t):
+    """The events of the ticket's last ship, newest first: its `shipped` event and the steps and tier raises before
+    it."""
     run_events = []
     for e in reversed(t.events):
         if e.get("event") == "shipped" and not run_events:
@@ -890,6 +905,21 @@ def describe(project, t, ticket, tier):
             run_events.append(e)
         elif run_events and e.get("event") not in SHIP_FACTS:
             break
+    return run_events
+
+
+def drove(t):
+    """Whether the ticket's last ship drove a surface of the product (rail docs product): then CI drives it too, and
+    the run uploads what it saw."""
+    return any(e.get("event") == "step" and (e.get("step") or "").startswith("product:") for e in last_ship(t))
+
+
+def describe(project, t, ticket, tier, evidence=None):
+    """The PR title and description. Locally they are the squash commit's subject and body. `evidence`: the link to
+    the files the CI run of the pull request's head uploaded, once it is known."""
+    title = ticket.title.strip()
+    subject = f"{t.id}: {title[:1].lower()}{title[1:]}"
+    run_events = last_ship(t)
     rows = []
     for e in reversed(run_events):
         if e.get("event") != "step":
@@ -938,11 +968,14 @@ def describe(project, t, ticket, tier):
         "## Why", f"{ticket.sections.get('Why', '')} (ticket {t.id})", "",
         "## Look at", ticket.sections.get("Look at") or "(not written)", "",
         "## Evidence", "| Step | Status |", "|---|---|", *rows, "",
+        *([f"What the driving checks saw in CI, screenshots and traces among it: [rail-evidence]({evidence})", ""]
+          if evidence else []),
         *(["Advisory findings left open, for the sweep:", *[f"- {line}" for line in advisory], ""] if advisory else []),
         "## Risk", risk, "",
         # Trailers. The sweep reads Review: to find what merged with no reviewer.
         f"Ticket: {t.id}", f"Tier: {tier}",
         "Review: " + (("reviewer, security seat" if tier == "PERSON" else "reviewer") if reviewed else "none"),
+        *[f"Assisted-by: {who}" for who in assisted_by(t.events)],
     ]
     from . import revert
     reverted = revert.target(project, ticket, project.tickets())

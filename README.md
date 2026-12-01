@@ -104,8 +104,8 @@ You answer with the label `rail:go`, a comment, or the merge button. The agent n
 the next ticket.
 
 **Afterwards you can check what happened.** Each merge is one squash commit with the ticket, the tier, a
-table of every step that ran, and a `Review:` trailer that says who reviewed it. `rail status` lists every
-ticket and what it waits for. `rail stats` counts, over the merged tickets, how many needed a person, how
+table of every step that ran, a `Review:` trailer that says who reviewed it, and an `Assisted-by:` line for
+each model that wrote it. `rail status` lists every ticket and what it waits for. `rail stats` counts, over the merged tickets, how many needed a person, how
 many were reverted, which steps failed, what the reviewer cost and how often its findings ended in a fix, and how the grilling went. Every 20
 merged tickets, a sweep reads the areas those tickets changed and any changes that merged with no review,
 gathers what the tickets left behind (parked findings, proposed checks, the problems workers noticed, a

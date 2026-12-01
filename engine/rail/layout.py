@@ -324,10 +324,11 @@ def _go_work(tree, folders, files):
 # --- the projects of a tree ---------------------------------------------------------------------
 
 
-def _manager(profile, names, folder, space):
+def _manager(profile, names, folder, space, in_folder):
     """The profile's package manager for a project: the first whose lockfile is tracked in the project's folder or at
     its workspace's root; with none tracked, the first whose `without_lockfile` names a file tracked in the folder,
-    with that file's name in its commands; else the first one. `lock` is the lockfile's path."""
+    with that file's name in its commands; else the first one. `lock` is the lockfile's path. `in_folder`: the names
+    of the files tracked directly in each folder."""
     managers = profile.get("managers") or []
     spots = [folder] + ([space] if space is not None and space != folder else [])
     for m in managers:
@@ -335,8 +336,7 @@ def _manager(profile, names, folder, space):
             if _join(spot, m["lockfile"]) in names:
                 return dict(m, lock=_join(spot, m["lockfile"]))
     for m in managers:
-        loose = sorted(posixpath.basename(p) for p in names if posixpath.dirname(p) == folder
-                       and match_any([m.get("without_lockfile") or ""], posixpath.basename(p)))
+        loose = sorted(base for base in in_folder.get(folder, ()) if match_any([m.get("without_lockfile") or ""], base))
         if loose:
             swap = lambda text: text.replace(m["lockfile"], loose[0])  # noqa: E731
             return dict(m, lockfile=loose[0], lock=_join(folder, loose[0]), setup=swap(m["setup"]),
@@ -392,6 +392,9 @@ class Layout:
         tree.load([p for p in self.files if posixpath.basename(p) in (
             "pyproject.toml", "Cargo.toml", "package.json", "go.mod", "go.work", "pnpm-workspace.yaml")
             and not match_any(other, p)] + [p for p in self.files if COVERAGE.match(p)])
+        in_folder = {}
+        for path in tree.files:
+            in_folder.setdefault(posixpath.dirname(path), []).append(posixpath.basename(path))
         self.workspaces = (_uv(tree, marks.get("python") or set()) + _node(tree, marks.get("typescript") or set(), self.files)
                            + _cargo(tree, marks.get("rust") or set()) + _go_work(tree, marks.get("go") or set(), self.files))
         found = []
@@ -404,13 +407,16 @@ class Layout:
             for folder in sorted(marks[name] - virtual, key=lambda f: (f.count("/") + bool(f), f)):
                 if folder in member_of or not any(above != folder and _under(above, folder) for above in chosen):
                     chosen.append(folder)
+            # The folders that hold the profile's type check file at any depth below them.
+            checked = set()
+            for p in self.files if profile.get("type_check_file") else ():
+                if posixpath.basename(p) == profile["type_check_file"]:
+                    parts = p.split("/")[:-1]
+                    checked.update("/".join(parts[:n]) for n in range(len(parts) + 1))
             for folder in chosen:
                 space = member_of.get(folder)
-                type_check = None
-                if profile.get("type_check_file"):
-                    type_check = any(posixpath.basename(p) == profile["type_check_file"] and _under(folder, p)
-                                     for p in self.files)
-                manager = _manager(profile, tree.names, folder, space["root"] if space else None)
+                type_check = (folder in checked) if profile.get("type_check_file") else None
+                manager = _manager(profile, tree.names, folder, space["root"] if space else None, in_folder)
                 member = space["members"][folder] if space else None
                 # Where the manager's filter does not match the package at a workspace's root, that package runs
                 # the lines a project outside a workspace runs, in the root.
@@ -453,11 +459,14 @@ class Layout:
         self.projects = sorted(found, key=lambda p: p["name"])
         self.by_name = {p["name"]: p for p in self.projects}
         self._own = {}
+        self._owners = None
 
     def owners(self, path):
         """The projects a file is inside: those whose paths match it. Of the projects that hold their folder, such as
         a repository's root and a service below it, the file is inside the deepest one only."""
-        return owners_among(self.projects, path)
+        if self._owners is None:
+            self._owners = Owners(self.projects)
+        return self._owners(path)
 
     def workspace_of(self, path):
         """The workspace whose own file this is: a manifest, a lockfile or the workspace's file at its root. A change
@@ -631,12 +640,43 @@ def _scoped(paths, glob):
     return [(path[:-2] + glob) for path in paths if path == "**" or path.endswith("/**")]
 
 
+def _whole(p):
+    """Whether a project's paths are its whole folder, as a derived project's are."""
+    return p["folder"] is not None and p["paths"] == [_join(p["folder"], "**")]
+
+
 def owners_among(projects, path):
     """Layout.owners over any list of projects, such as those of several trees taken together."""
     hit = [p for p in projects if match_any(p["paths"], path)]
-    whole = [p for p in hit if p["folder"] is not None and p["paths"] == [_join(p["folder"], "**")]]
+    return _deepest(hit)
+
+
+def _deepest(hit):
+    whole = [p for p in hit if _whole(p)]
     deepest = max((len(p["folder"]) for p in whole), default=0)
     return [p for p in hit if p not in whole or len(p["folder"]) == deepest]
+
+
+class Owners:
+    """owners_among for one list of projects, asked about many files: a project whose paths are its whole folder
+    is found by the folders above the file, so a tree of many files and many projects is not every file matched
+    against every project's globs. The rest are matched as before."""
+
+    def __init__(self, projects):
+        self.order = {id(p): n for n, p in enumerate(projects)}
+        self.whole, self.other = {}, []
+        for p in projects:
+            if _whole(p):
+                self.whole.setdefault(p["folder"], []).append(p)
+            else:
+                self.other.append(p)
+
+    def __call__(self, path):
+        parts = path.split("/")[:-1]
+        hit = [p for n in range(len(parts) + 1) for p in self.whole.get("/".join(parts[:n]), ())]
+        hit += [p for p in self.other if match_any(p["paths"], path)]
+        hit.sort(key=lambda p: self.order[id(p)])
+        return _deepest(hit)
 
 
 def extras(layouts):

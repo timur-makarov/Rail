@@ -46,7 +46,11 @@ commands that make the clone fetch every branch; after them, `rail next --ticket
   nothing merges early by mistake.
 - At ship the engine writes the title and description: Read these (below), Why, Look at, Evidence, Risk, and the trailers
   `Ticket:`, `Tier:` and `Review:` (`reviewer`, `reviewer, security seat`, or `none` when the change needed no
-  review). The squash commit carries the same text.
+  review), and one `Assisted-by: AGENT:MODEL` line, the Linux kernel's form, for each model that wrote the change
+  in a `rail work` run: AGENT is the program `[worker] command` runs, MODEL each model the run's stream says
+  answered (the model the engine asked for, when the stream names none), once each in the order they first worked.
+  Work a session did outside `rail work` leaves no record of its model, so it adds no line. The squash commit
+  carries the same text.
 - A red required check, or a conflict with the base, returns the ticket to the agent. A pull request that is
   behind its base, when the base requires up-to-date branches, is rebased with no agent work.
 - An AUTO ticket merges through the async merge endpoint once the required checks are green. A person

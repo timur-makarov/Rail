@@ -205,6 +205,9 @@ def handle(state, method, path, body):
     if len(rest) == 3 and rest[0] == "commits" and rest[2] == "check-runs":
         runs = state.setdefault("checks", {}).get(rest[1], [])
         return respond(200, {"total_count": len(runs), "check_runs": runs})
+    if len(rest) == 4 and rest[:2] == ["actions", "runs"] and rest[3] == "artifacts" and method == "GET":
+        found = [a for a in state.get("artifacts", {}).get(rest[2], []) if a["name"] == query.get("name", a["name"])]
+        return respond(200, {"total_count": len(found), "artifacts": found})
     if len(rest) == 4 and rest[:2] == ["actions", "jobs"] and rest[3] == "logs":
         log = state.get("logs", {}).get(rest[2])  # plain text, as GitHub sends a job's log
         print(log if log is not None else json.dumps({"message": "Not Found"}))

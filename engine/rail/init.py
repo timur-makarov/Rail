@@ -75,7 +75,7 @@ INIT_TASK = """Rail is installed, and this project isn't set up for it yet: .rai
 7. The product. When users reach what this repository holds, say in .rail/config.toml how: [product] `start`
    (starts the product in the checkout and returns), `ready` (exits 0 once it answers), `seed` (loads test data
    and a test identity from files in the repository) and `stop`; and one [[surfaces]] entry for each way users
-   reach it, with its `name`, its `kind` (web, api, cli, agent, data, integration or mobile), the `projects`
+   reach it, with its `name`, its `kind` (web, api, cli, agent, data or integration), the `projects`
    whose change reaches it, and `check`, the path of a script that uses the surface as a user would, writes what
    it saw into $RAIL_EVIDENCE and exits 0 only when the surface works. Ask what the product has that is built for
    agents (a command line, an API, an MCP server, markdown docs): when it has one, that is a surface of kind
@@ -129,7 +129,7 @@ once by reading and merging one pull request. {projects}Read the repository to l
 6. The product. When users reach what this repository holds, say in .rail/config.toml how: [product] `start`
    (starts the product in the checkout and returns), `ready` (exits 0 once it answers), `seed` (loads test data
    and a test identity from files in the repository) and `stop`; and one [[surfaces]] entry for each way users
-   reach it, with its `name`, its `kind` (web, api, cli, agent, data, integration or mobile), the `projects`
+   reach it, with its `name`, its `kind` (web, api, cli, agent, data or integration), the `projects`
    whose change reaches it, and `check`, the path of a script that uses the surface as a user would, writes what
    it saw into $RAIL_EVIDENCE and exits 0 only when the surface works. Ask what the product has that is built for
    agents (a command line, an API, an MCP server, markdown docs): when it has one, that is a surface of kind
