@@ -101,6 +101,18 @@ def kept(name, k):
 # two makes one pair of 40 lines with jscpd, of which 14 are new.
 STEPS = "\n\n".join([kept("prepare", 2), kept("render", 3), kept("finish", 4)])
 TWO_STEPS = "\n\n".join([kept("prepare", 2), kept("finish", 4)])
+# Ten lines of a function, pasted in place of one old line.
+PASTED = '''def render(rows, limit):
+    shown = []
+    for row in rows:
+        if row.size > limit:
+            shown.append(row.size * 3)
+        elif row.kind == "gift":
+            shown.append(0)
+        else:
+            shown.append(row.size)
+    return sorted(shown)
+'''
 
 
 def branchy(name, branches):
@@ -153,6 +165,18 @@ class RailsOwn(RailTest):
         p.write("src/other_steps.py", rewritten, base=p.worktree("1"))
         shipped = p.rail("advance", "1")
         self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_a_block_pasted_into_both_old_copies_in_place_of_one_line_fails(self):
+        # Ten added lines that replaced one: counting the lines added beyond those replaced (nine) passed this.
+        old = kept("prepare", 2) + "# the steps between\n" + kept("finish", 4)
+        p = self.claimed(**{"src/steps.py": old, "src/other_steps.py": old})
+        pasted = old.replace("# the steps between\n", PASTED)
+        p.write("src/steps.py", pasted, base=p.worktree("1"))
+        p.write("src/other_steps.py", pasted, base=p.worktree("1"))
+        brief = p.rail("advance", "1", expect=3)["action"]["brief"]
+        self.assertRegex(brief, r"src/steps\.py:13-22: these 10 added lines are part of \d+ lines at 1-\d+, also at"
+                                r" src/other_steps\.py:")
+        self.assertRegex(brief, r"src/other_steps\.py:13-22: these 10 added lines are part of")
 
     def test_a_function_the_change_takes_over_the_cap_fails_and_one_that_was_over_it_only_when_it_gets_much_worse(self):
         p = self.claimed(**{"src/legacy.py": branchy("legacy", 30), "src/near.py": branchy("near", 12)})
