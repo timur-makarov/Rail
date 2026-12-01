@@ -4,8 +4,10 @@ violation a line, `path:start-end: message`, and exit 1 with any.
 
 jscpd compares every source file of the tree, so a copy of code that was there before is found. Each pair it finds
 is printed once for each side that the change wrote: more than half of the side's lines are lines the change
-adds. Two old copies fail nothing, nor does a line edited inside one of them, and the engine drops code that was
-only moved.
+adds, or one run of added lines inside it is a copy by itself, as long as jscpd's own --min-lines, counted less the
+lines that run replaced. Such a run is printed alone: jscpd joins new code pasted next to old code that is copied
+too into one long pair, mostly old. Two old copies fail nothing, nor do lines edited inside one of them, and the
+engine drops code that was only moved.
 
 usage: duplication.py [--min-tokens N] [--min-lines N]
 """
@@ -29,6 +31,20 @@ def option(argv, name, default):
     return argv[argv.index(name) + 1] if name in argv else str(default)
 
 
+def new_copies(hunks, start, end, least):
+    """The ranges of one side of a pair, lines start to end, that the change made a copy: the whole side when more
+    than half of its lines are added, else each run of added lines inside it that has at least `least` lines more
+    than it replaced. A file the change adds (hunks None) is new throughout. An edit inside an old copy adds no
+    copy: a line or a block rewritten, however long, replaces as many lines as it adds."""
+    if hunks is None:
+        return [(start, end)]
+    runs = [(max(first, start), min(first + count - 1, end), replaced)
+            for _, replaced, first, count in hunks if count and first <= end and first + count - 1 >= start]
+    if 2 * sum(last - first + 1 for first, last, _ in runs) > end - start + 1:
+        return [(start, end)]
+    return [(first, last) for first, last, replaced in runs if last - first + 1 - replaced >= least]
+
+
 def main(argv):
     touched = set(common.changed(common.base()))
     if not touched:
@@ -46,22 +62,24 @@ def main(argv):
             return 127 if ran.returncode == 127 else 2
         with open(report, encoding="utf-8") as f:
             pairs = json.load(f).get("duplicates") or []
-    failed, start, new = 0, common.base(), {}
+    failed, start, hunks, least = 0, common.base(), {}, int(option(argv, "--min-lines", MIN_LINES))
     for pair in pairs:
         sides = [pair["firstFile"], pair["secondFile"]]
         for mine, other in (sides, sides[::-1]):
             path = os.path.normpath(mine["name"])
             if path not in touched:
                 continue
-            # A copy is new when most of its lines are: a line edited inside one of two old copies adds no copy.
-            if path not in new:
-                new[path] = common.added(start, path)
-            lines = range(mine["start"], mine["end"] + 1)
-            if new[path] is not None and 2 * sum(n in new[path] for n in lines) <= len(lines):
-                continue
-            print(f"{path}:{mine['start']}-{mine['end']}: these {pair.get('lines') or mine['end'] - mine['start'] + 1}"
-                  f" lines are also at {os.path.normpath(other['name'])}:{other['start']}-{other['end']}")
-            failed += 1
+            if path not in hunks:
+                hunks[path] = common.hunks(start, path)
+            whole = f"{pair.get('lines') or mine['end'] - mine['start'] + 1} lines"
+            where = f"{os.path.normpath(other['name'])}:{other['start']}-{other['end']}"
+            for first, last in new_copies(hunks[path], mine["start"], mine["end"], least):
+                if (first, last) == (mine["start"], mine["end"]):
+                    print(f"{path}:{first}-{last}: these {whole} are also at {where}")
+                else:
+                    print(f"{path}:{first}-{last}: these {last - first + 1} lines are part of {whole}"
+                          f" ({path}:{mine['start']}-{mine['end']}) that are also at {where}")
+                failed += 1
     return 1 if failed else 0
 
 

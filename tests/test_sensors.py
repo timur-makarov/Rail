@@ -81,6 +81,50 @@ PRICING = '''def total(items, rate, limit):
 '''
 
 
+# A new function short enough that, pasted after an old copy in two files, it is less than half of the pair jscpd
+# makes of the old code and the new.
+REFUND = '''
+
+def refund(items, limit):
+    """Give back what the returned items cost."""
+    back = 0
+    for item in items:
+        if item.kind == "returned" and item.price > limit:
+            back += item.price
+        elif item.kind == "damaged":
+            back += item.price / 2
+    if back < 0:
+        raise ValueError(f"a refund of {len(items)} items is below zero: {back}")
+    return round(back, 2)
+'''
+# An old function whose lines 2 to 13 all name `amount`: renaming it rewrites twelve lines in one block.
+LEDGER = '''def ledger(entries, rate, cap):
+    amount = sum(entry.price for entry in entries)
+    if amount > cap:
+        amount = cap
+    amount = amount * rate
+    if amount < 0:
+        amount = 0
+    amount = round(amount, 2)
+    print(f"the ledger holds {amount}")
+    amount = amount + len(entries)
+    amount = amount - 1
+    amount = max(amount, 1)
+    amount = min(amount, cap * 2)
+    for entry in entries:
+        if entry.kind == "gift":
+            entry.price = 0
+        elif entry.kind == "returned":
+            entry.price = -entry.price
+        else:
+            entry.price = entry.price * rate
+    for entry in entries:
+        if entry.price > cap:
+            raise ValueError(f"an entry of {entry.price} is over the cap of {cap}")
+    return entries
+'''
+
+
 def branchy(name, branches):
     return "\n".join([f"def {name}(a, b, c):", *(f"    if a == {n} and b:\n        c += {n}" for n in range(branches)),
                       "    return c", ""])
@@ -111,6 +155,27 @@ class RailsOwn(RailTest):
                 base=p.worktree("1"))
         shipped = p.rail("advance", "1")
         self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_new_code_pasted_next_to_old_copied_code_fails_on_its_own_lines(self):
+        # jscpd joins the old copies and the new function after each into one pair that is mostly old lines.
+        p = self.claimed(**{"src/old_copy.py": PRICING.replace("def total", "def old_total")})
+        work = p.worktree("1")
+        p.write("src/pricing.py", PRICING + REFUND, base=work)
+        p.write("src/old_copy.py", PRICING.replace("def total", "def old_total") + REFUND, base=work)
+        brief = p.rail("sensors", "1", expect=3)["action"]["brief"]
+        self.assertRegex(brief, r"src/pricing\.py:24-36: these 13 lines are part of 3\d lines \(src/pricing\.py:1-36\)"
+                                r" that are also at src/old_copy\.py:1-36")
+        self.assertIn("src/old_copy.py:24-36: these 13 lines are part of", brief)
+        self.assertNotRegex(brief, r"(^|\n)src/pricing\.py:1-")  # the old lines of the pair are not named as new
+
+    def test_lines_edited_inside_old_copies_add_no_copy(self):
+        p = self.claimed(**{"src/ledger.py": LEDGER, "src/old_ledger.py": LEDGER.replace("def ledger", "def old")})
+        work = p.worktree("1")
+        # One line edited inside one of the two copies, and a block of twelve rewritten the same way in both.
+        p.write("src/pricing.py", PRICING.replace("result * 0.9", "result * 0.8"), base=work)
+        p.write("src/ledger.py", LEDGER.replace("amount", "due"), base=work)
+        p.write("src/old_ledger.py", LEDGER.replace("def ledger", "def old").replace("amount", "due"), base=work)
+        self.assertEqual(step(p.rail("sensors", "1"), "sensors")["result"], "pass")
 
     def test_a_function_the_change_takes_over_the_cap_fails_and_one_that_was_over_it_only_when_it_gets_much_worse(self):
         p = self.claimed(**{"src/legacy.py": branchy("legacy", 30), "src/near.py": branchy("near", 12)})
