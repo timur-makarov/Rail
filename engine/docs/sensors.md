@@ -510,10 +510,12 @@ after them read the base once. With `compare = "tool"` the tool made the compari
 new. A `SENSOR(NN)` comment answers a finding of such a sensor as it answers any other.
 
 **Exit codes.** An exit in `ok_exit` passes. An exit in `violations_exit` has its output read; when no line of it has the form `path:line: message`, nothing was checked and the step could not run, since many tools exit 1 for a setting they do not know as they do for findings. Any other exit
-is `could_not_run`: nothing was checked, and it counts as an attempt. The brief then tells two cases apart.
-For exit 127 or 126 the tool is missing, and the brief says to install it. For any other exit the tool
-crashed, or its command or config is wrong, and the brief says so: a change that broke what the tool reads is
-the agent's to fix, and the sensor itself is a person's. `rail doctor` lists each sensor whose tool is not on
+is `could_not_run`: nothing was checked, and it counts as an attempt. The brief then tells three cases apart.
+For exit 127 or 126 the tool is missing, and the brief says to install it. Exit 125 is the sensor's word that
+it cannot check anything here, with why in its output (`rail docs retries`): Rail's own sensors end so when
+`$RAIL_BASE` and HEAD share no commit in the clone, since every file of the change is found from the base and
+none would be found. For any other exit the tool crashed, or its command or config is wrong, and the brief
+says so: a change that broke what the tool reads is the agent's to fix, and the sensor itself is a person's. `rail doctor` lists each sensor whose tool is not on
 the machine, before a ship finds out.
 
 **Choosing a sensor.** A good one is fast, reads source text without a build, and reports a kind of mistake

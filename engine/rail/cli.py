@@ -899,7 +899,7 @@ def ask_coverage(project, facts):
                   " changes no file of the project's: its ship asks what each folder holds, records the answers, and"
                   " files a ticket for each folder that needs checks.", "",
         "## Done Contract",
-        "- Check: `test -z \"$(git diff --name-only \"$RAIL_BASE\"...HEAD -- . ':(exclude).rail')\"`", ""])
+        "- Check: `git diff --quiet \"$RAIL_BASE\"...HEAD -- . ':(exclude).rail'`", ""])
     nn, _, _ = create_ticket(project, text, via="coverage", channel="engine", key=f"coverage#{base[:12]}")
     return nn
 
@@ -2580,6 +2580,9 @@ def cmd_ci(project, args):
     nn = m.group(1) if m else None
     text = gitx.read_blobs([f"{head}:{ticket_path(nn)}"], project.root).get(f"{head}:{ticket_path(nn)}") if nn else None
     run = steps.Run(project, type("T", (), {"id": nn or ""})())
+    if not steps.reach_base(project, run, head):
+        return answer(nn, code="CI_FAIL", steps_=run.steps,
+                      action={"kind": "rest", "brief": f"Could not run '{run.failure[0]}':\n{run.failure[1]}"})
     changed = project.changed_files(head)
     from . import toolbox
     wanted = project.config["commands"]["provision"] and not provisioned(project)

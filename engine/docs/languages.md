@@ -274,7 +274,11 @@ files reach, each as `verify:NAME`, after `setup:NAME` for any of them this chec
 a split by project.
 
 `rail ci` works the same set out from the pull request's diff against the base, so the check GitHub requires
-stays the one check `rail`. No workflow uses a path filter: a required check that a path filter skips never
+stays the one check `rail`. It needs the base and the history that joins it to the head: a shallow clone, as
+actions/checkout makes with any `fetch-depth` but the 0 that `.github/workflows/rail.yml` sets, has neither.
+`rail ci` then fetches the base branch from the remote, with `--unshallow` when the clone is shallow, before any
+check, and its receipts show a step `base`. When it can't, `base` could not run and no check runs: compared
+with nothing, a change touches no file and a secret scan reads no commit. No workflow uses a path filter: a required check that a path filter skips never
 reports, and the pull request then waits for good.
 
 `uses` decides which checks run, and nothing more. Whether a frontend still works against a changed backend is
@@ -319,8 +323,13 @@ sweep's line has not been tested with a model run.
 ## What `rail init` writes
 
 - Into a new `.rail/config.toml`, when the repository holds a project: the secret scan as `[commands] verify`,
-  `gitleaks git --no-banner --redact -v --log-opts="$RAIL_BASE..HEAD"`. `-v` makes a finding name its file and
-  line, and `--redact` keeps the secret itself out of the output. An existing config is never touched.
+  `gitleaks git --no-banner --redact -v --log-opts="$RAIL_BASE..HEAD"`, after a guard. `-v` makes a finding name
+  its file and line, and `--redact` keeps the secret itself out of the output. The guard,
+  `git merge-base "$RAIL_BASE" HEAD`, asks that the base and the branch share a commit in this clone, and
+  without one the command ends with 125, a check that checked nothing (`rail docs retries`). gitleaks 8.30.1,
+  the version Rail installs, handed a range it cannot read scans no commit and exits 0: an unknown base, or a
+  shallow clone without the base's commit, passed a change that adds a secret (8.24.2 exited 1). An existing
+  config is never touched.
 - Into `.gitattributes`: the generated files of the projects found, marked `linguist-generated`.
 - Into `.claude/settings.json`, whether the config is new or not: each found profile's package registry in
   `sandbox.network.allowedDomains`, so the agent's own installs reach it with the sandbox on. Python:

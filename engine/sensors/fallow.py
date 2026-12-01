@@ -14,7 +14,8 @@ package.json above the file is its own), so the root and a member never report t
 named from the workspace's root (the sensor's `relative_to`).
 
 One violation a line, `path:line: message`, for each finding fallow marks as introduced; one it inherits from the
-base is not printed. Exit 0 for none, 1 for some, 2 when fallow failed, 127 when it is not on PATH.
+base is not printed. Exit 0 for none, 1 for some, 2 when fallow failed, 125 when the base shares no commit with
+HEAD in this clone, 127 when fallow is not on PATH.
 
 usage: fallow.py
 """
@@ -24,6 +25,9 @@ import json
 import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common  # noqa: E402
 
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fallow.json")
 WORDS = {
@@ -118,6 +122,7 @@ def lines(report, root):
 
 def main():
     base = os.environ.get("RAIL_BASE") or "HEAD"
+    common.base()  # fallow stops with exit 2 on such a base; this says what it lacks, with the exit that says so
     root, here = workspace(), os.path.realpath(".")
     env = dict(os.environ, FALLOW_CACHE_DIR=cache(root))
     try:

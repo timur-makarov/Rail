@@ -124,9 +124,14 @@ def shell_ended():
         forget()
 
 
-# The exit codes a shell gives a command it could not start: 127 when it isn't found, 126 when it is found but
-# can't be run (not executable, a directory). A check that ends this way checked nothing.
-COULD_NOT_RUN = {126: "found but could not be run", 127: "command not found"}
+# The exit codes of a check that checked nothing. 127 and 126 are the shell's, for a command it could not start: not
+# found, or found but not executable (a directory). 125 is the check's own, as in `git bisect run`: it started, found
+# it cannot check anything on this machine, and printed why, as the secret scan does in a clone that lacks the base
+# branch's commit. A check that has nothing to say about the change ends with 125, never 0. Not 2: pytest ends a run
+# whose collection failed with 2 and tsc a run with type errors, which are the change's failures.
+CANNOT_CHECK = 125
+COULD_NOT_RUN = {CANNOT_CHECK: "the check says it cannot run here", 126: "found but could not be run",
+                 127: "command not found"}
 
 
 def family(step):
@@ -151,13 +156,25 @@ MISSING_HELP = ("Nothing was checked: the shell couldn't start the command or a 
                 " (or setup) installs it on every machine.")
 
 
+# What to do about a check that said it cannot run here (exit 125), for the agent's brief.
+UNCHECKED_HELP = ("Nothing was checked: the check started and said it cannot run on this machine, and its output says"
+                  " why, such as a clone that lacks the base branch's commits. The change can't mend that: mend the"
+                  " machine or the clone (git fetch --unshallow, for a shallow one), then ship again.")
+
+
+def not_run_help(detail):
+    """What the brief says after a step that could not run, whose detail is `detail`."""
+    return UNCHECKED_HELP if f"(exit {CANNOT_CHECK}:" in (detail or "") else MISSING_HELP
+
+
 # After a ship step that could not run: the machine's lack is no attempt at the work.
 NOT_COUNTED = ("Nothing was checked, so no attempt was counted. The same thing a second time in a row waits for a"
                " person.")
 
 
 def could_not_run(code):
-    """The words for a command the shell could not start, or None when it ran (or timed out)."""
+    """The words for a command that checked nothing (the shell could not start it, or it ended with 125), or None
+    when it ran (or timed out)."""
     return f"could not run (exit {code}: {COULD_NOT_RUN[code]})" if code in COULD_NOT_RUN else None
 
 
