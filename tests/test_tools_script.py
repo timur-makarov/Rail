@@ -15,7 +15,8 @@ FRAMEWORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(FRAMEWORK, "tests", "tools.sh")
 
 # An installer's stand-in: it records its call and, unless told to fail, puts a program named after what it was
-# asked for into its own folder, which is on PATH. curl always fails, so no download happens. rustup leaves a note
+# asked for into its own folder, which is on PATH. The program answers --version with the version it was asked
+# for, and the stand-in for go answers `go version -m` with it. curl always fails, so no download happens. rustup leaves a note
 # of the component it added, and `cargo fmt` and `cargo clippy`, the list's probes for the two, read it. For
 # llvm-tools it puts llvm-cov where the stand-in rustc says the toolchain is, which is what that probe looks for.
 INSTALLER = """#!/bin/sh
@@ -24,6 +25,7 @@ if [ "$me" = cargo ] && [ "$1" = fmt ]; then [ -e "$here/rustfmt.component" ]; e
 if [ "$me" = cargo ] && [ "$1" = clippy ]; then [ -e "$here/clippy.component" ]; exit $?; fi
 if [ "$me" = rustc ] && [ "$1" = --print ]; then echo "$here/sysroot"; exit 0; fi
 if [ "$me" = rustc ]; then echo "host: stand-in"; exit 0; fi
+if [ "$me" = go ] && [ "$1" = version ]; then cat "$3"; exit 0; fi  # go version -m: the program names its version
 echo "$me $*" >> "$here/calls.log"
 case " $FAIL " in *" $me "*) echo "$me: no network"; exit 1 ;; esac
 [ "$me" = curl ] && { echo "curl: no network" >&2; exit 22; }
@@ -36,7 +38,9 @@ if [ "$me" = rustup ] && [ "$name" = llvm-tools ]; then
   printf '#!/bin/sh\n' > "$here/sysroot/lib/rustlib/stand-in/bin/llvm-cov" && chmod +x "$here/sysroot/lib/rustlib/stand-in/bin/llvm-cov"
 fi
 [ "$me" = rustup ] && { : > "$here/$name.component"; exit 0; }
-printf '#!/bin/sh\n' > "$here/$name" && chmod +x "$here/$name"
+version=${last##*==}; version=${version##*@}; version=${version#v}
+printf '#!/bin/sh\n# %s v%s\n[ "$1" = --version ] && echo "%s %s"\nexit 0\n' "$name" "$version" "$name" "$version" > "$here/$name"
+chmod +x "$here/$name"
 """
 
 # What a profile's command uses and neither this file nor Rail's list installs: the toolchains and their package

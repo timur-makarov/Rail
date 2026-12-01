@@ -75,7 +75,7 @@ def pinned(name, path):
     program Go built, `go version -m` names its module's version. A package manager the list marks `any_version`
     is the project's to choose, so any version counts. A program that answered is not asked again until it
     changes on disk: the answer is kept beside the tools."""
-    entry = catalog()[name]
+    entry = catalog().get(name) or {}
     version = entry.get("version")
     if not version or entry.get("any_version"):
         return True

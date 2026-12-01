@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import textwrap
+import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import FAKE, RailTest, engine
@@ -55,6 +56,8 @@ SHOP = {
 # spaces out of the files it is given, and its calls are written down apart, in $SHOP_LOG.fix. oxfmt's check is not
 # written down. The linters whose safe fixes the fix step runs first (ruff, oxlint) change nothing here and are
 # not written down: the real ones would mend what these tests plant for the formatter.
+with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine", "tools.toml"), "rb") as _f:
+    PINNED = {name: entry.get("version", "") for name, entry in tomllib.load(_f).items()}
 TOOL = """\
 #!/bin/sh
 top=$(git rev-parse --show-toplevel)
@@ -115,7 +118,9 @@ class ShopTest(RailTest):
         os.makedirs(tools)
         for name in ("uv", "pnpm", "pip-audit", "oxfmt", "ruff", "oxlint"):
             with open(os.path.join(tools, name), "w") as f:
-                f.write(TOOL)
+                # A stand-in reports the version Rail's list pins, as the real program of that version would.
+                f.write(TOOL.replace("#!/bin/sh\n", f'#!/bin/sh\n[ "$1" = --version ] && echo "{name} {PINNED[name]}"'
+                                                    f" && exit 0\n", 1))
             os.chmod(os.path.join(tools, name), stat.S_IRWXU)
         self.log = os.path.join(self.tmp, "shop.log")
         self.env = {"PATH": tools + os.pathsep + os.environ["PATH"], "SHOP_LOG": self.log}
