@@ -11,7 +11,7 @@ They are on with no line in the config, and Rail installs their tools (`rail doc
 
 | Sensor | Runs in | Fails a change that adds |
 |---|---|---|
-| `duplication` | the worktree | code that stands somewhere else in the tree too: 50 tokens and 10 lines or more, found by jscpd in source files of the languages it reads. A copy counts when more than half of its lines are new, and otherwise each run of added lines inside it that adds 10 lines or more beyond the old lines it replaced counts alone, named by its own lines: jscpd joins a function pasted next to old copies of its neighbours into one copy that is mostly old. Two old copies fail nothing, nor does a line edited inside one, nor a block rewritten in place inside both |
+| `duplication` | the worktree | code that stands somewhere else in the tree too: 50 tokens and 10 lines or more, found by jscpd in source files of the languages it reads. A copy counts when more than half of its lines are new, and otherwise each run of 10 or more added lines inside it that replaced fewer than half as many old lines counts alone, named by its own lines: jscpd joins a function pasted next to old copies of its neighbours into one copy that is mostly old. Two old copies fail nothing, nor does a line edited inside one, nor a block rewritten in place inside both |
 | `complexity` | the worktree | a function the change takes over a cyclomatic complexity of 25: a new one, or one that was at or under 25 before. One that was over it already fails only when the change adds 5 or more. lizard counts |
 | `python-lint` | each Python project's folder | what ruff reports with Rail's settings (`sensors/ruff-report.toml`) and none of the project's: every rule but those of layout, naming, docstrings and taste, for the lowest Python version the project declares. A `# noqa` hides nothing. Test files are read too, without the security rules |
 | `python-types` | each Python project's folder | what basedpyright reports in its `all` mode less the rules `sensors/basedpyright.json` turns off: a type that is unknown or `Any`, a missing annotation, an override not marked. Imports are resolved from the project's environment, which its `setup` made, and the project's own settings loosen nothing. A `# type: ignore` hides nothing, and a `# pyright:` comment that turns a rule down is a finding of its own. Test files are read too |
@@ -308,6 +308,14 @@ hours on one machine.
   (`go.lang.security.injection.open-redirect`, on chi) and "Any sensor" falls from 234 to 207; the commits
   were not run again with the cut set.
 - **Dead code.** `python-dead` failed none of 260, `go-dead` 6 of 400, `typescript-deps` 11 of 270.
+- **Duplication.** jscpd joins a function pasted between old copies of its neighbours into one copy that is
+  mostly old lines, which the first rule (more than half new) passed: a commit of agent-slop-lint pasted 40 lines
+  into `npath.py`, and jscpd found 102 lines also in `halstead.py`, 37 of them new. A run of 10 or more added
+  lines inside such a copy now counts when it replaced fewer than half as many old lines; a block rewritten in
+  place inside both old copies does not (httpx changed the annotations of eleven lines in each of its client and
+  async client methods). On 2026-12-01 the eight projects above, 200 commits each, failed `duplication` on the
+  same 22 commits with either rule. Of agent-slop-lint's 54 commits, the same 11 failed, two of them now also for
+  a pasted block that the first rule passed.
 
 Six small tickets on the Python sample were each given twice to a worker (Sonnet) through `rail work` with
 every sensor on, and graded with tests the worker did not see. All twelve merged; eleven passed the unseen

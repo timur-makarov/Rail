@@ -4,8 +4,8 @@ violation a line, `path:start-end: message`, and exit 1 with any.
 
 jscpd compares every source file of the tree, so a copy of code that was there before is found. Each pair it finds
 is printed for each side that the change wrote: the whole side when more than half of its lines are lines the
-change adds, and otherwise each run of added lines inside it that adds as many lines as a copy holds (--min-lines)
-beyond those it replaced, alone. jscpd joins a pasted function to the old copies around it into one pair, which is
+change adds, and otherwise each run of added lines inside it that is as long as a copy (--min-lines) and replaced
+fewer than half as many old lines, alone. jscpd joins a pasted function to the old copies around it into one pair, which is
 mostly old lines; the run still names it. Two old copies fail nothing, nor does a line edited inside one of them,
 nor lines rewritten in place inside both, and the engine drops code that was only moved.
 
@@ -42,9 +42,9 @@ def added_runs(start, path):
 
 def written(mine, runs, least, lines):
     """What the change wrote of one side of a pair, as (first, last, words). The whole side when every line is new
-    or more than half are; else each run of added lines inside it that adds `least` lines or more beyond the old
-    lines it replaced: a copy jscpd joined to old code around it. A line edited inside one of two old copies, or a
-    block rewritten in place inside both, adds none."""
+    or more than half are; else each run of added lines inside it of `least` lines or more that replaced fewer than
+    half as many old lines: a copy jscpd joined to old code around it. A line edited inside one of two old copies is
+    too short a run, and a block rewritten in place inside both replaced as many lines as it adds."""
     first, last = mine["start"], mine["end"]
     size = last - first + 1
     if runs is None:
@@ -53,7 +53,7 @@ def written(mine, runs, least, lines):
     if 2 * sum(b - a + 1 for a, b, _ in inside) > size:
         return [(first, last, f"these {lines or size} lines are also")]
     return [(a, b, f"these {b - a + 1} added lines are part of {size} lines at {first}-{last}, also")
-            for a, b, replaced in inside if b - a + 1 - replaced >= least]
+            for a, b, replaced in inside if b - a + 1 >= max(least, 2 * replaced + 1)]
 
 
 def main(argv):
