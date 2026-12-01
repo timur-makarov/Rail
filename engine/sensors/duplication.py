@@ -3,9 +3,11 @@
 violation a line, `path:start-end: message`, and exit 1 with any.
 
 jscpd compares every source file of the tree, so a copy of code that was there before is found. Each pair it finds
-is printed once for each side that the change wrote: more than half of the side's lines are lines the change
-adds. Two old copies fail nothing, nor does a line edited inside one of them, and the engine drops code that was
-only moved.
+is printed for each side that the change wrote: the whole side when more than half of its lines are lines the
+change adds, and otherwise each run of added lines inside it that is as long as a copy (--min-lines), alone.
+jscpd joins a pasted function to the old copies around it into one pair, which is mostly old lines; the run still
+names it. Two old copies fail nothing, nor does a line edited inside one of them, and the engine drops code that
+was only moved.
 
 usage: duplication.py [--min-tokens N] [--min-lines N]
 """
@@ -29,6 +31,29 @@ def option(argv, name, default):
     return argv[argv.index(name) + 1] if name in argv else str(default)
 
 
+def added_runs(start, path):
+    """The runs of lines the change adds to a file, each (first, last); None when every line is new."""
+    found = common.hunks(start, path)
+    if found is None:
+        return None
+    return [(first, first + count - 1) for _, _, first, count in found if count]
+
+
+def written(mine, runs, least, lines):
+    """What the change wrote of one side of a pair, as (first, last, words). The whole side when every line is new
+    or more than half are; else each run of added lines inside it of `least` lines or more: a copy jscpd joined to
+    old code around it. A line edited inside one of two old copies is a short run and adds no copy."""
+    first, last = mine["start"], mine["end"]
+    size = last - first + 1
+    if runs is None:
+        return [(first, last, f"these {lines or size} lines are also")]
+    inside = [(max(a, first), min(b, last)) for a, b in runs if a <= last and b >= first]
+    if 2 * sum(b - a + 1 for a, b in inside) > size:
+        return [(first, last, f"these {lines or size} lines are also")]
+    return [(a, b, f"these {b - a + 1} added lines are part of {size} lines at {first}-{last}, also")
+            for a, b in inside if b - a + 1 >= least]
+
+
 def main(argv):
     touched = set(common.changed(common.base()))
     if not touched:
@@ -46,22 +71,23 @@ def main(argv):
             return 127 if ran.returncode == 127 else 2
         with open(report, encoding="utf-8") as f:
             pairs = json.load(f).get("duplicates") or []
-    failed, start, new = 0, common.base(), {}
+    failed, start, runs, seen = 0, common.base(), {}, set()
+    least = int(option(argv, "--min-lines", MIN_LINES))
     for pair in pairs:
         sides = [pair["firstFile"], pair["secondFile"]]
         for mine, other in (sides, sides[::-1]):
             path = os.path.normpath(mine["name"])
             if path not in touched:
                 continue
-            # A copy is new when most of its lines are: a line edited inside one of two old copies adds no copy.
-            if path not in new:
-                new[path] = common.added(start, path)
-            lines = range(mine["start"], mine["end"] + 1)
-            if new[path] is not None and 2 * sum(n in new[path] for n in lines) <= len(lines):
-                continue
-            print(f"{path}:{mine['start']}-{mine['end']}: these {pair.get('lines') or mine['end'] - mine['start'] + 1}"
-                  f" lines are also at {os.path.normpath(other['name'])}:{other['start']}-{other['end']}")
-            failed += 1
+            if path not in runs:
+                runs[path] = added_runs(start, path)
+            for first, last, words in written(mine, runs[path], least, pair.get("lines")):
+                if (path, first, last) in seen:
+                    continue
+                seen.add((path, first, last))
+                print(f"{path}:{first}-{last}: {words} at {os.path.normpath(other['name'])}:{other['start']}-"
+                      f"{other['end']}")
+                failed += 1
     return 1 if failed else 0
 
 
