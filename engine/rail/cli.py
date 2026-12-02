@@ -1797,6 +1797,7 @@ def cmd_advance(project, args):
                 tickets, facts = load(project)
                 f = facts[nn]
                 steps.ship(project, f, run)
+            steps.stamp(run)  # a change outside scope fails this ship before its checks run
         elif code == "TRIAGE" and mine:
             stage = "triage"
             from . import triage

@@ -238,7 +238,8 @@ class Step(ProductTest):
         github.ci(branch[quiet], evidence=556)  # a run that drove nothing: its ticket's ship drove no surface
         a.rail("next")
         body = github.pr(pulls[branch[driven]])["body"]
-        self.assertIn(f"|\n\nWhat the driving checks saw in CI, screenshots and traces among it: [rail-evidence]({link})"
+        self.assertIn("8 steps ran in the last ship; the one with more to say than a pass is below.", body)
+        self.assertIn(f"</details>\n\nWhat the driving checks saw in CI, screenshots and traces among it: [rail-evidence]({link})"
                       "\n\n## Risk", body)
         self.assertNotIn("rail-evidence", github.pr(pulls[branch[quiet]])["body"])
         merged = a.rail("advance", driven)

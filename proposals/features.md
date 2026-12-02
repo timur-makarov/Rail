@@ -436,8 +436,7 @@ work found and left, each small and each its own change.
   them up. What could be built: `rail doctor` names a settings file of a known tool in a folder above the
   repository's top.
 - Seen on GitHub's runners on 2026-11-30 and left: nothing in a run names the coverage provider Rail lent to
-  vitest; a pull request's description does not say what a triage run answered, and counts a lockfile it
-  lists under "Read these" among the other changed lines.
+  vitest; a pull request's description does not say what a triage run answered.
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
 - Candidate rule sets, checked 2026-11-25 on their repositories and not built. Each would enter a profile only
