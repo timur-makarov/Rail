@@ -58,7 +58,7 @@ class OneAct(RailTest):
         a.write("api/handlers.py", "def handle():\n    return 201\n", base=a.worktree("1"))
         a.queue_reviews(clean(), clean())
         a.rail("advance", "1")
-        self.assertIn("- The ticket: the Done Contract changed after it was accepted, with no person: the check matched"
+        self.assertIn("- [ ] The ticket: the Done Contract changed after it was accepted, with no person: the check matched"
                       " a comment (an amend)", github.pr(1)["body"])
 
     def test_a_kind_the_project_names_waits_before_the_build_and_another_kind_does_not(self):
