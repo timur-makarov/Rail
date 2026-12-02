@@ -6,7 +6,6 @@ import platform
 import shutil
 import subprocess
 
-from . import gitx
 from .util import cloud
 
 # The cloud environment's setup script: it runs as root before each new machine's first session, from the folder

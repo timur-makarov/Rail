@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
-from .project import PRODUCT_SPEC, event, events_path, ticket_path
+from .project import PRODUCT_SPEC, event, ticket_path
 from .state import raised_tier
 from .ticket import Ticket, lint, rank
 from .util import (MISSING_HELP, NOT_COUNTED, could_not_run, family, match_any, minutes_since, run_shell, tail,
