@@ -40,7 +40,7 @@ def bin_dir():
 
 
 def machine():
-    """The kind of machine, as a release archive is named for: linux-x86_64, darwin-arm64."""
+    """The kind of machine, as a release archive is named for: linux-x86_64 or linux-aarch64."""
     return f"{sys.platform}-{platform.machine()}"
 
 

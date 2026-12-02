@@ -1,4 +1,4 @@
-"""tests/tools.sh: the tools Rail's own tests use, installed on a machine made for the work and only there.
+"""tests/tools.sh: the tools Rail's own tests use, installed on the machine that runs them.
 Stand-ins play uv, go, cargo, npm, rustup and curl, so nothing is installed by these tests."""
 
 import glob
@@ -73,11 +73,11 @@ class Tools(RailTest):
             os.chmod(path, 0o755)
         os.symlink(sys.executable, os.path.join(self.bin, "python3"))
 
-    def run_script(self, cloud, fail=""):
+    def run_script(self, fail=""):
         # The stand-ins come first on PATH, and none of the machine's own tool folders is on it: /usr/bin and /bin
         # are there for bash's helpers only. Rail's own folder for tools is a scratch one.
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": os.path.join(self.tmp, "home"), "RAIL_TOOLS_PATH": self.bin,
-               "RAIL_TOOLS_DIR": os.path.join(self.tmp, "tools"), "RAIL_CLOUD": "1" if cloud else "0", "FAIL": fail}
+               "RAIL_TOOLS_DIR": os.path.join(self.tmp, "tools"), "FAIL": fail}
         done = subprocess.run(["bash", SCRIPT], env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         state = {}
@@ -91,18 +91,9 @@ class Tools(RailTest):
         path = os.path.join(self.bin, "calls.log")
         return open(path).read().splitlines() if os.path.exists(path) else []
 
-    def test_on_a_persons_own_machine_it_installs_nothing_and_says_what_it_would_run(self):
+    def test_it_installs_what_is_missing_once(self):
         self.machine()
-        state, output = self.run_script(cloud=False)
-        self.assertEqual(set(state.values()), {"missing"})
-        self.assertEqual(sorted(state), sorted(set(listed()) - {"uv"}))
-        self.assertIn("uv tool install --force pip-audit==", output)   # a tool of Rail's list, at the list's version
-        self.assertIn("this file would run: uv tool install mutmut", output)
-        self.assertEqual(self.calls(), [])
-
-    def test_on_a_machine_made_for_the_work_it_installs_what_is_missing_once(self):
-        self.machine()
-        state, output = self.run_script(cloud=True)
+        state, output = self.run_script()
         # The downloads fail here, which stops nothing: each line says why, and the rest is installed.
         self.assertEqual({name for name, what in state.items() if what == "skipped"}, DOWNLOADED)
         self.assertIn("skipped: gitleaks (Rail's list): curl: no network", output)
@@ -113,14 +104,14 @@ class Tools(RailTest):
             self.assertIn(line, calls)
         first = len(self.calls())
 
-        state, _ = self.run_script(cloud=True)  # a second run finds them on PATH and installs none again
+        state, _ = self.run_script()  # a second run finds them on PATH and installs none again
         self.assertEqual({name for name, what in state.items() if what == "skipped"}, DOWNLOADED)
         self.assertEqual({what for name, what in state.items() if name not in DOWNLOADED}, {"present"})
         self.assertEqual(len(self.calls()) - first, len(DOWNLOADED))  # only the downloads were tried again
 
     def test_an_install_that_fails_is_skipped_and_the_others_go_on(self):
         self.machine()
-        state, _ = self.run_script(cloud=True, fail="cargo")
+        state, _ = self.run_script(fail="cargo")
         self.assertEqual({name for name, what in state.items() if what == "skipped"}, DOWNLOADED | {"cargo-mutants"})
         self.assertEqual(state["pip-audit"], "installed")
         self.assertEqual(state["oxlint"], "installed")

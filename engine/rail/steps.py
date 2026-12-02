@@ -13,7 +13,6 @@ from pathlib import Path
 from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
 from .project import PRODUCT_SPEC, event, events_path, ticket_path
 from .state import raised_tier
-from .util import cloud
 from .ticket import Ticket, lint, rank
 from .util import (MISSING_HELP, NOT_COUNTED, could_not_run, family, match_any, minutes_since, run_shell, tail,
                    tried_help)
@@ -1114,12 +1113,6 @@ def remove_ticket(project, t):
             t.branch = None
         else:
             leftovers.append({"kind": "branch", "ref": t.branch, "reason": "git refused to delete it"})
-    if t.remote_branch and project.remote and not cloud():
-        # Not from a cloud session: its git access can't delete a branch, and GitHub's "automatically delete head
-        # branches" does it there (rail doctor checks that setting).
-        result = gitx.push(project.root, project.remote, f":refs/heads/{t.remote_branch}") if project.online else "unavailable"
-        if result == "ok":
-            t.remote_branch = None
-        else:
-            leftovers.append({"kind": "remote branch", "ref": t.remote_branch, "reason": "deletion refused here"})
+    # A remote branch stays: a cloud session's git access can't delete one, and GitHub's "automatically delete head
+    # branches" does it (rail doctor checks that setting).
     return leftovers

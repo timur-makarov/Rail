@@ -143,7 +143,7 @@ class Init(RailTest):
         self.assertIn("a [[projects]] entry with a derived project's `name` puts the repository's own `setup` or `verify`"
                       " in the\n     default's place.", brief)
         self.assertIn("Rail finds these projects from the tracked manifests: root (python, uv), web (typescript, pnpm).",
-                      p.rail("next", cloud=True)["action"]["brief"])
+                      p.rail("next", vm=True)["action"]["brief"])
 
         domains = json.loads(read(p.path(".claude/settings.json")))["sandbox"]["network"]["allowedDomains"]
         self.assertEqual(domains, ["example.com", "api.anthropic.com", "pypi.org", "files.pythonhosted.org",

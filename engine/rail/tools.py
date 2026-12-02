@@ -13,7 +13,7 @@ import os
 import re
 import urllib.parse
 
-from .util import RailError, cloud, could_not_run, run_shell, tail
+from .util import RailError, cloud, could_not_run, machine, run_shell, tail
 
 KEYS = {"use": str, "env": list, "probe": str, "review": bool, "ci": bool}
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -75,24 +75,14 @@ def missing(project):
     return found
 
 
-def machine():
-    """The kind of machine this runs on, for where a person sets a name: `cloud` (a Claude Code cloud session), `ci`
-    (a GitHub Actions job) or `own` (a person's own)."""
-    return "cloud" if cloud() else "ci" if os.environ.get("GITHUB_ACTIONS") == "true" else "own"
-
-
 def where(kind=None):
-    """Where a person sets a name, on a machine of `kind`: this one's when none is given."""
-    kind = kind or machine()
-    if kind == "cloud":
-        return ("Set it in this cloud environment's settings, as an environment variable; a session started after"
-                " that has it. A key the environment's network proxy adds to requests never shows up as a variable:"
-                " a tool reached that way declares no env and relies on its probe.")
-    if kind == "ci":
+    """Where a person sets a name, on a machine of `kind` (`cloud` or `ci`): this one's when none is given."""
+    if (kind or machine()) == "ci":
         return ("Set it as an Actions secret and pass it by name in the env of the job that runs Rail. A run that a"
                 " pull request starts is given only the keys of tools declared ci = true.")
-    return ("Set it in the shell that starts the agent, or in the project's .env (which .worktreeinclude copies into"
-            " each ticket's worktree).")
+    return ("Set it in this cloud environment's settings, as an environment variable; a session started after"
+            " that has it. A key the environment's network proxy adds to requests never shows up as a variable:"
+            " a tool reached that way declares no env and relies on its probe.")
 
 
 def declared(project, review=False):

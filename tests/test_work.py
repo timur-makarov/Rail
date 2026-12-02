@@ -133,7 +133,7 @@ class Work(RailTest):
         before = events(p)
         hook = subprocess.run([p.path(".rail", "bin", "rail"), "hook", "stop"], cwd=p.worktree("1"), text=True,
                               input=json.dumps({"session_id": "worker-session", "cwd": p.worktree("1")}),
-                              capture_output=True, env=dict(os.environ, RAIL_WORKER="1", RAIL_CLOUD="0",
+                              capture_output=True, env=dict(os.environ, RAIL_WORKER="1", CLAUDE_CODE_REMOTE="true",
                                                             CLAUDE_CODE_SESSION_ID="session-a"))
         self.assertEqual((hook.returncode, hook.stdout), (0, ""))
         self.assertEqual(events(p), before)
@@ -189,7 +189,7 @@ class Work(RailTest):
             f"project = Project({p.root!r})",
             'project.config["worker"]["timeout_minutes"] = 0.03',
             'print(json.dumps(cli.cmd_work(project, argparse.Namespace(ticket="1"))))'])
-        env = dict(os.environ, CLAUDE_CODE_SESSION_ID="session-a", RAIL_CLOUD="0", RAIL_FAKE_WORKER=p.root + ".worker.json",
+        env = dict(os.environ, CLAUDE_CODE_SESSION_ID="session-a", CLAUDE_CODE_REMOTE="true", RAIL_FAKE_WORKER=p.root + ".worker.json",
                    RAIL_FAKE_WORKER_LOG=p.root + ".worker.log")
         env.pop("RAIL_TICKET", None)
         began = time.monotonic()
@@ -455,7 +455,8 @@ class AfterDropped(RailTest):
         p = self.chain(self.remote_pair(config=WORK)[0])
         p.queue_work({"run": [rail_in_worker("drop", "2", "--reason", shlex.quote("it only made sense with the status code"))]})
         self.assertEqual(p.rail("work", "2")["reason"]["code"], "WORKED")
-        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*", "refs/remotes/origin/2-*"), "")
+        # The remote branch stays: a cloud session's git access can't delete one, and GitHub deletes it.
+        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*"), "")
         p.git("fetch", "--quiet", "origin", "+refs/heads/rail/ids:refs/remotes/origin/rail/ids")
         log = p.git("log", "--format=%s%x1f%b%x1e", "origin/rail/ids").split("\x1e")
         newest = next(body for subject, _, body in (e.strip().partition("\x1f") for e in log) if subject == "rail drop 2")

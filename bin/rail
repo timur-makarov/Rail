@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 if sys.version_info < (3, 11):
-    sys.stderr.write("rail needs Python 3.11 or newer (found %d.%d). On macOS: brew install python\n" % sys.version_info[:2])
+    sys.stderr.write("rail needs Python 3.11 or newer (found %d.%d)\n" % sys.version_info[:2])
     sys.exit(2)
 
 # Compiled engine files go to the home folder (or where RAIL_PYCACHE says), never into a project: no __pycache__ to

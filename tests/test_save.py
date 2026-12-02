@@ -29,7 +29,7 @@ def hook(fx, name, session="session-a", command=None, env_extra=None, project_di
     """Run a hook as Claude Code does: its settings command, with the event's JSON on stdin."""
     where = project_dir or fx.root
     payload = {"hook_event_name": name, "session_id": session, "cwd": where}
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=where, CLAUDE_CODE_SESSION_ID=session, RAIL_CLOUD="0", **(env_extra or {}))
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=where, CLAUDE_CODE_SESSION_ID=session, CLAUDE_CODE_REMOTE="true", **(env_extra or {}))
     env["HOME"] = home(fx)
     env.setdefault("GIT_CONFIG_GLOBAL", os.path.join(os.path.expanduser("~"), ".gitconfig"))
     env.pop("CLAUDE_CODE_REMOTE_SESSION_ID", None)
@@ -353,14 +353,14 @@ class Save(RailTest):
         self.assertEqual(a.git("rev-parse", "1-fix-add"), a.git("rev-parse", "origin/1-fix-add"))
         self.assertNotIn("scratch.py", a.git("ls-tree", "-r", "--name-only", "origin/1-fix-add"))
 
-    def test_next_works_from_a_plain_terminal_after_a_claude_session(self):
+    def test_next_works_from_a_shell_with_no_session_id_after_a_claude_session(self):
         # No session id, and the folder the session-start hook made: next once tried to read that folder as a file.
         p = self.fixture()
         p.add(ticket())
         hook(p, "session-start", command='"$CLAUDE_PROJECT_DIR"/.rail/bin/rail hook session-start')
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "RAIL_TICKET")}
         result = subprocess.run([p.path(".rail", "bin", "rail"), "next", "--json"], capture_output=True, text=True,
-                                cwd=p.root, env=dict(env, RAIL_CLOUD="0"))
+                                cwd=p.root, env=dict(env, CLAUDE_CODE_REMOTE="true"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["reason"]["code"], "IMPLEMENT")
 

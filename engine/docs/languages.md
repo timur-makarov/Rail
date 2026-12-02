@@ -195,9 +195,6 @@ tests ran and one way to install it with no root:
   project's to choose: any version of them counts. The answer's `tools` receipt says what was installed.
 - **Where.** `~/.local/bin`, or the `bin` folder of the folder `RAIL_TOOLS_DIR` names. Every command the engine
   runs has that folder first on its `PATH`. Your own shell has it only if your `PATH` does.
-- **On your own machine too.** These installs touch nothing outside that folder and need no root, so Rail makes
-  them on a person's machine as it does in a cloud session. `[commands] provision`, which runs as root, never
-  runs there.
 - **What Rail does not install.** A language's own toolchain: Python, Node, Rust (with rustup), Go. Nor the other
   package managers (`poetry`, `yarn`, `bun`), nor curl. `rail doctor` names each one a project's commands need
   and the machine lacks. Tools a project runs from its own dependencies come with its `setup`: `pytest`,

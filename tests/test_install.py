@@ -35,10 +35,9 @@ class Init(RailTest):
 
         task = p.rail("next")
         self.assertEqual((task["reason"]["code"], task["owner"], task["action"]["kind"]), ("INIT_TASK", "agent", "agent_task"))
-        self.assertIn("## Areas", task["action"]["brief"])
-        self.assertIn("propose each of these to the person", task["action"]["brief"])
-        # In a cloud session the agent sets everything up, and the person confirms once, by merging.
-        cloud = p.rail("next", cloud=True)["action"]["brief"]
+        # The agent sets everything up, and the person confirms once, by merging.
+        cloud = task["action"]["brief"]
+        self.assertIn("## Areas", cloud)
         self.assertIn("Set the project up yourself", cloud)
         for text in ("`provision`", "import .rail/ruleset.json", "Automatically delete head branches",
                      "environment's setup script"):
@@ -176,16 +175,6 @@ class Launcher(RailTest):
         p.add(ticket())
         p.rail("next")
         self.assertEqual(p.git("status", "--porcelain", "--ignored", "--", ".rail"), "")
-
-    def test_install_links_rail_into_local_bin(self):
-        home = os.path.join(self.tmp, "home2")
-        os.makedirs(home)
-        result = subprocess.run([os.path.join(FRAMEWORK, "install")], capture_output=True, text=True,
-                                env={**os.environ, "HOME": home, "PATH": "/usr/bin:/bin"})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        link = os.path.join(home, ".local", "bin", "rail")
-        self.assertEqual(os.path.realpath(link), os.path.realpath(RAIL))
-        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', result.stdout)
 
 
 class Hooks(RailTest):

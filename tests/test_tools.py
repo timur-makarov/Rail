@@ -62,7 +62,7 @@ class Missing(RailTest):
         brief = waiting["action"]["brief"]
         self.assertIn("Ticket 1 can't be claimed on this machine: a tool the project declares has no credential here"
                       " (payments needs RAIL_TEST_PAY_KEY).", brief)
-        self.assertIn("Set it in the shell that starts the agent, or in the project's .env", brief)
+        self.assertIn("Set it in this cloud environment's settings, as an environment variable", brief)
         self.assertIn("no attempt is counted", brief)
         self.assertFalse(os.path.exists(p.worktree("1")))
         # A name the project's .env gives a value counts as set: the value is never read out.
@@ -78,12 +78,12 @@ class Missing(RailTest):
         a, b, github = self.github_pair(config=CONFIG + TOOLS)
         a.add(ticket())
         a.add(ticket(title="Other", scope=("api/**",), check="grep 201 api/handlers.py"))
-        waiting = a.rail("next", cloud=True)
+        waiting = a.rail("next", vm=True)
         self.assertEqual(waiting["reason"]["code"], "TOOL_MISSING")
         self.assertIn("Tickets 1, 2 can't be claimed on this machine: a tool the project declares has no credential"
                       " here (payments needs RAIL_TEST_PAY_KEY; errors needs RAIL_TEST_ERRORS_TOKEN). Set it in this"
                       " cloud environment's settings, as an environment variable", waiting["action"]["brief"])
-        a.rail("next", cloud=True)
+        a.rail("next", vm=True)
         issues = [i for i in github.read().get("issues", []) if i["state"] == "open"]
         self.assertEqual(sorted(i["title"] for i in issues),  # one a tool, however many tickets wait and runs pass
                          ["Rail needs RAIL_TEST_ERRORS_TOKEN for the tool errors",
@@ -92,15 +92,9 @@ class Missing(RailTest):
         self.assertIn("No ticket is claimed there until it is.", issues[0]["body"])
         # No pull request of a waiting ticket is labelled for it: the tool's issue is the person's one item.
         self.assertEqual([x for p in github.read().get("pulls", []) for x in p["labels"]], [])
-        claimed = a.rail("next", cloud=True, env_extra=SET)
+        claimed = a.rail("next", vm=True, env_extra=SET)
         self.assertEqual(claimed["state"], "implementing")
         self.assertEqual([i["state"] for i in github.read().get("issues", [])], ["closed", "closed"])
-
-    def test_on_a_persons_own_machine_no_issue_is_opened(self):
-        a, b, github = self.github_pair(config=CONFIG + TOOLS)
-        a.add(ticket())
-        self.assertEqual(a.rail("next")["reason"]["code"], "TOOL_MISSING")
-        self.assertEqual(github.read().get("issues", []), [])
 
 
 class Doctor(RailTest):
@@ -111,7 +105,7 @@ class Doctor(RailTest):
         self.assertIn("RAIL_TEST_PAY_KEY set; its probe failed (exit 1)", found["tool payments"]["detail"])
         self.assertNotIn("wrong", found["tool payments"]["detail"])
         self.assertEqual(found["tool errors"]["result"], "fail")
-        self.assertIn("RAIL_TEST_ERRORS_TOKEN not set here, so its probe was not run. Set it in the shell",
+        self.assertIn("RAIL_TEST_ERRORS_TOKEN not set here, so its probe was not run. Set it in this cloud environment",
                       found["tool errors"]["detail"])
         found = {s["step"]: s for s in p.rail("doctor", expect=None, env_extra=SET)["steps"]}
         self.assertEqual((found["tool payments"]["result"], found["tool payments"]["detail"]),

@@ -326,7 +326,7 @@ class IgnoredSecret(RailTest):
         self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
         self.assertEqual(p.rail("advance", "1")["state"], "merged")
 
-    def test_on_github_the_old_branch_and_its_pull_request_are_closed_and_the_ticket_gets_a_new_one(self):
+    def test_on_github_the_old_pull_request_is_closed_and_the_ticket_gets_a_new_branch(self):
         p, b, github = self.claimed(pair=True)
         self.github_bin = github.bin
         p.queue_reviews(said("secret", "A live token."))
@@ -337,7 +337,8 @@ class IgnoredSecret(RailTest):
         again = p.rail("next", "1")
         self.assertEqual((again["state"], again["reason"]["code"]), ("implementing", "IMPLEMENT"))
         self.assertEqual(github.pr(1)["state"], "closed")
-        self.assertEqual(on_remote(github), ["1-fix-add--2"])
+        # The old branch stays on the remote: a cloud session's git access can't delete one.
+        self.assertEqual(on_remote(github), ["1-fix-add", "1-fix-add--2"])
         self.assertEqual((github.pr(2)["state"], github.pr(2)["head"]), ("open", "1-fix-add--2"))
         # Another clone reads the new branch.
         (row,) = b.rail("status")["tickets"]
@@ -347,9 +348,9 @@ class IgnoredSecret(RailTest):
         p, b, github = self.claimed(pair=True)
         self.github_bin = github.bin
         p.queue_reviews(said("secret", "A live token."))
-        p.rail("advance", "1", expect=3, env_extra=self.scan(), cloud=True)
-        p.rail("accept", "1", cloud=True)
-        again = p.rail("next", "1", cloud=True)
+        p.rail("advance", "1", expect=3, env_extra=self.scan(), vm=True)
+        p.rail("accept", "1", vm=True)
+        again = p.rail("next", "1", vm=True)
         self.assertEqual(again["reason"]["code"], "IMPLEMENT")
         self.assertEqual(on_remote(github), ["1-fix-add", "1-fix-add--2"])  # a cloud session's git deletes no branch
         there = b.rail("next", "1", session="session-b")
@@ -361,15 +362,15 @@ class IgnoredSecret(RailTest):
         self.github_bin = github.bin
         github.update(lambda s: s.__setitem__("delete_branch_on_merge", True))
         p.queue_reviews(said("secret", "A live token."))
-        p.rail("advance", "1", expect=3, env_extra=self.scan(), cloud=True)
-        p.rail("accept", "1", cloud=True)
-        p.rail("next", "1", cloud=True)
+        p.rail("advance", "1", expect=3, env_extra=self.scan(), vm=True)
+        p.rail("accept", "1", vm=True)
+        p.rail("next", "1", vm=True)
         p.fix_calc("1")
         p.queue_reviews(clean())
-        self.assertEqual(p.rail("advance", "1", cloud=True)["state"], "in-ci")
+        self.assertEqual(p.rail("advance", "1", vm=True)["state"], "in-ci")
         github.ci("1-fix-add--2")
-        p.rail("next", cloud=True)
-        self.assertEqual(p.rail("advance", "1", cloud=True)["state"], "merged")
+        p.rail("next", vm=True)
+        self.assertEqual(p.rail("advance", "1", vm=True)["state"], "merged")
         # GitHub deleted the merged branch. The one the ticket gave up is all the remote has of it, with no review.
         self.assertEqual(on_remote(github), ["1-fix-add"])
         stats = b.rail("stats", session="session-b")["stats"]

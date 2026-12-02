@@ -19,7 +19,7 @@ import os
 import sys
 
 if sys.version_info < (3, 11):
-    sys.stderr.write("rail needs Python 3.11 or newer (found %d.%d). On macOS: brew install python\\n" % sys.version_info[:2])
+    sys.stderr.write("rail needs Python 3.11 or newer (found %d.%d)\\n" % sys.version_info[:2])
     sys.exit(2)
 
 # Compiled engine files go to the home folder (or where RAIL_PYCACHE says): no __pycache__ under .rail/engine to
@@ -33,66 +33,12 @@ from rail.cli import main  # noqa: E402
 sys.exit(main())
 '''
 
-# Not tested with a model run: the clause "so a person merges it" in step 3 of both tasks below, which said before
-# that a person also approves the contract; and step 1 of both, which said before that rail init wrote each
-# language's commands into [commands]. Not tested with a model run: the step on the product, in both.
+# Not tested with a model run: the clause "so a person merges it" in step 3 below, which said before that a person
+# also approves the contract; and step 1, which said before that rail init wrote each language's commands into
+# [commands]. Not tested with a model run: the step on the product.
+# Rail runs only on a machine nobody owns, and the person is usually away: the agent sets everything up and the person
+# confirms it once, by merging the pull request.
 INIT_TASK = """Rail is installed, and this project isn't set up for it yet: .rail/config.toml isn't on {base}.
-{projects}Read the repository to learn its stack, then propose each of these to the person and make the changes they confirm:
-1. The checks. Rail works the repository's projects out from its tracked manifests each time it needs them, and for
-   the projects a change reaches it runs each one's `setup` and `verify` in the project's folder: `rail doctor`
-   prints the projects with their commands. Nothing is written for them. Change .rail/config.toml only where that
-   is not right:
-   - a [[projects]] entry with a derived project's `name` puts the repository's own `setup` or `verify` in the
-     default's place. Do that where a Makefile target, a package.json script or a CI step already runs a part
-     (tests, lint, types, format), because it holds what the project knows;
-   - an entry with a new `name` declares a part of the repository that no manifest marks: its `paths`, and the
-     `setup` and `verify` that check it. `uses` names the projects it depends on where no import shows that, such
-     as a frontend that calls a backend's API: a change in a used project runs the user's checks too;
-   - [commands] `setup` and `verify` hold only what belongs to the whole repository, and run after the projects'
-     own: a secret scan over the branch's commits ($RAIL_BASE..HEAD; RAIL_BASE is set for every command). When no
-     scanner is installed, ask the person which to install, or leave it out and say so.
-   Every tool a command names has to be on the machine that runs it. `provision` in [commands] is the command that
-   installs those tools, as root, on a cloud session's machine and on a CI runner. It never runs on the person's
-   own computer, where installing is theirs.
-2. ARCHITECTURE.md with a `## Areas` table: | Area | Paths | Holds |, one row per area. Paths are globs, separated
-   by commas; Holds says what lives there in a bug reporter's words. Cover every directory at depth {depth}; hidden
-   directories such as .rail and .claude need no row, and neither do files at the root. At most 150 lines.
-3. [kinds] in .rail/config.toml: a person is asked only about changes a revert doesn't undo. Keep the defaults,
-   and for each kind id list the paths that hold it in this project: schemas (data-shape), auth (access),
-   infrastructure code (infrastructure), payment code (money), code that emails or pays real people
-   (external-effect), and the files that set an agent's permissions, tools or spend (controls). A ticket that touches
-   one is PERSON, so a person merges it. Every other ticket is AUTO and gets the reviewer
-   before the engine merges it. [review] skip_paths lists paths whose changes need no reviewer, such as docs; leave
-   it empty when unsure.
-4. The [[rules]] in .rail/config.toml: keep, drop or add structure rules for this project.
-5. .worktreeinclude at the root: one glob per line for local files a ticket worktree needs that git doesn't
-   track, such as .env. Leave it out when there are none.
-6. [tools.NAME] in .rail/config.toml: one table for each thing the work reaches outside the repository (a service
-   with a key, a CLI that signs in, an MCP server): `use`, one line the agents read; `env`, the names of the
-   variables it needs, never a value; `probe`, a fast command that changes nothing and fails when the tool is out
-   of reach; `ci = true` only for a test or dev key that a pull request's run may be given, with its line in
-   .github/workflows/rail.yml.{tools} Leave it out when the work reaches nothing.
-7. The product. When users reach what this repository holds, say in .rail/config.toml how: [product] `start`
-   (starts the product in the checkout and returns), `ready` (exits 0 once it answers), `seed` (loads test data
-   and a test identity from files in the repository) and `stop`; and one [[surfaces]] entry for each way users
-   reach it, with its `name`, its `kind` (web, api, cli, agent, data or integration), the `projects`
-   whose change reaches it, and `check`, the path of a script that uses the surface as a user would, writes what
-   it saw into $RAIL_EVIDENCE and exits 0 only when the surface works. Ask what the product has that is built for
-   agents (a command line, an API, an MCP server, markdown docs): when it has one, that is a surface of kind
-   `agent` with its own check. A ship then starts the product, drives each surface the change reaches and stops
-   it. Write what is quick to write now. `rail doctor` lists what is still missing, each line marked `ticket` or
-   `grant`: file one ticket for each `ticket` line with rail add, giving it the external_id `bar#` and the line's name\n   with hyphens for spaces, and tell the person each `grant` line, which is theirs to do once.
-If the project already has its own agent workflow, hooks, guards, CI gates or repo map, list them and ask the
-person whether to keep, merge or retire each one; until they decide, both run, and a hook of theirs may block a
-step below. Then ask the person to make that commit.
-Then commit what rail init added together with these changes to {base}. With a remote, push a branch and open a
-pull request with `gh api` (gh pr doesn't work in cloud sessions); the person merges it.
-Finally run `rail doctor` and make the one-time settings it lists."""
-
-
-# In a cloud session the machine is nobody's own, and the person is usually away: the agent sets everything up and
-# the person confirms it once, by merging the pull request.
-INIT_TASK_CLOUD = """Rail is installed, and this project isn't set up for it yet: .rail/config.toml isn't on {base}.
 This is a cloud session: the machine is yours to change. Set the project up yourself; the person confirms it all at
 once by reading and merging one pull request. {projects}Read the repository to learn its stack, then:
 1. The checks. Rail works the repository's projects out from its tracked manifests each time it needs them, and for

@@ -29,8 +29,6 @@ member = "uv-{asset}/uv"
 [uv.assets]
 linux-x86_64 = ["x86_64-unknown-linux-gnu", "aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967"]
 linux-aarch64 = ["aarch64-unknown-linux-gnu", "4d4fa08d95b06642e5800df6a22bd71455f23f988269e18da2847971d8c0bf31"]
-darwin-arm64 = ["aarch64-apple-darwin", "ed336d0ba49db8ef89b2b41fffa372ce63bd032f22a56f001c265891aec32829"]
-darwin-x86_64 = ["x86_64-apple-darwin", "77f5ca26c0de20e992a3677a174fe1121ee25c36f9b1434a863f75bf077a05eb"]
 
 [gitleaks]
 version = "8.30.1"
@@ -39,8 +37,6 @@ member = "gitleaks"
 [gitleaks.assets]
 linux-x86_64 = ["linux_x64", "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"]
 linux-aarch64 = ["linux_arm64", "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"]
-darwin-arm64 = ["darwin_arm64", "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"]
-darwin-x86_64 = ["darwin_x64", "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709"]
 
 [ruff]
 version = "0.17.6"
@@ -99,7 +95,6 @@ member = "cargo-deny-{version}-{asset}/cargo-deny"
 [cargo-deny.assets]
 linux-x86_64 = ["x86_64-unknown-linux-musl", "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"]
 linux-aarch64 = ["aarch64-unknown-linux-musl", "0bac0838a1653ce693e4602b8634d15ca179edd2198e438af9c35ab1c551d509"]
-darwin-arm64 = ["aarch64-apple-darwin", "2afa2d672d2b2ee012835528d0c2acb73693ee973a8dc377db0e09d7d8dee9a2"]
 
 [golangci-lint]
 version = "2.15.0"
@@ -108,8 +103,6 @@ member = "golangci-lint-{version}-{asset}/golangci-lint"
 [golangci-lint.assets]
 linux-x86_64 = ["linux-amd64", "9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea"]
 linux-aarch64 = ["linux-arm64", "b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998"]
-darwin-arm64 = ["darwin-arm64", "d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5"]
-darwin-x86_64 = ["darwin-amd64", "767b899a28285e88ded2823d5dcc4bc5ef681173eb2d80f029a7b17ee4ece3b8"]
 
 [govulncheck]
 version = "1.10.0"

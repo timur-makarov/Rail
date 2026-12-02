@@ -531,7 +531,10 @@ class Remote(RailTest):
     def test_a_dropped_ticket_whose_branch_was_deleted_keeps_its_id_and_its_text(self):
         a, b = self.remote_pair()
         a.add(ticket())
-        a.rail("drop", "1", "--reason", "not needed")  # with a plain git remote the engine deletes the branch too
+        a.rail("drop", "1", "--reason", "not needed")
+        # Rail leaves the remote branch (a cloud session's git access can't delete one): delete it as GitHub would.
+        for line in a.git("ls-remote", "origin", "refs/heads/1-*").splitlines():
+            a.git("push", "--quiet", "origin", ":" + line.split("\t")[1])
         self.assertEqual(a.git("ls-remote", "origin", "refs/heads/1-*"), "")
         row = b.rail("status")["tickets"][0]
         self.assertEqual((row["ticket"], row["state"], row["title"]), ("1", "dropped", "Fix add"))

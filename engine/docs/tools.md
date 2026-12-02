@@ -39,7 +39,7 @@ set on the machine: in the environment, or with a value in the `.env` at the pro
 that file's names, never its values). While one is missing, `rail next` answers `TOOL_MISSING`, a person's
 wait: nothing was tried, so no attempt is counted. It is one wait however many tickets it holds. A ticket
 already under way goes on. The brief says where the name is set on that kind of machine: the cloud
-environment's variables, the repository's Actions secrets, or the shell and `.env` on a person's own machine.
+environment's variables or the repository's Actions secrets.
 
 In a cloud session nobody reads the answer, so the engine opens one issue per tool, labelled
 `rail:needs-you`, and closes it when a session finds the name set. No ticket's pull request is labelled for it.

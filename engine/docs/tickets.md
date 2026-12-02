@@ -151,7 +151,7 @@ mark is any of:
 The mark orders new work. A session still goes on with the ticket it holds first, and a shipped ticket still
 moves before new work is claimed (`rail docs loop`). A marked ticket waits like any other for a ticket named
 in its `after` and for a ticket that is changing the same paths. `rail status` shows `goes first` on the
-ticket's row. On a person's own machine, `rail next --ticket NN` takes one ticket at once, with no mark.
+ticket's row. `rail next --ticket NN` takes one ticket at once, with no mark.
 
 ## A ticket is its branch
 

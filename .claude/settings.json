@@ -20,7 +20,6 @@
       "Bash(apt-get update *)",
       "Bash(apt-get install *)",
       "Bash(python3 tests/run.py *)",
-      "Bash(./install *)",
       "Bash(bin/rail *)"
     ]
   }

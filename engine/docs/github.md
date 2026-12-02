@@ -1,7 +1,7 @@
 # GitHub
 
-Rail talks to GitHub only through `gh api` REST calls, so the same engine runs on a laptop and in a Claude
-Code cloud session, where `gh pr` and `gh issue` (GraphQL) don't work.
+Rail talks to GitHub only through `gh api` REST calls, so the same engine runs on a GitHub Actions runner and
+in a Claude Code cloud session, where `gh pr` and `gh issue` (GraphQL) don't work.
 
 ## One-time setup
 

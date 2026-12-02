@@ -47,18 +47,15 @@ pushes and merges itself, inside `rail next` and `rail advance`.
 start of a command:
 
 - deny a force push, a push to the base branch, `--no-verify`, a merge outside the engine (`gh pr merge`,
-  the merge endpoints through `gh api`, `git merge` on the base branch), a download run as code (`curl` or
-  `wget` piped into a shell, python, perl, ruby or node that reads its program from stdin, or a shell running
-  `"$(curl ...)"` or `<(curl ...)`), a disk wipe, any Bash use of a `.env` file, and a Bash write into
-  `.rail/journal/`;
-- ask before `rail answer --owner` in any position;
-- on your own machine only: ask before `sudo` anywhere in a command, `git reset --hard`, `git clean -f`, and
-  `rm -r` outside the worktree.
+  the merge endpoints through `gh api`, `git merge` on the base branch), a disk wipe, any Bash use of a
+  `.env` file, and a Bash write into `.rail/journal/`;
+- ask before `rail answer --owner` in any position.
 
-**The guard knows where it runs.** In a Claude Code cloud session the machine is disposable and nobody's own,
-and an ask would stop an unattended run, so the rules that protect a machine step aside: the asks above, and
-the deny of a download run as code. The rules that protect the rail stay. Ask rules prompt in every mode,
-auto mode included, which is why `sudo` and the like are asked by the hook and not by a permission rule.
+**The guard protects the rail, not the machine.** Rail runs only on a machine made for the run, nobody's own
+(`rail docs cloud`), and an ask would stop an unattended run, so a command that touches only the machine
+(`sudo`, `git reset --hard`, `git clean -f`, `rm -r` anywhere, a download piped into a shell) is neither
+asked nor denied. Outside such a machine the guard hook does nothing, so a person's own session is left as
+it is.
 
 **It protects this project's branches, not every repository.** After `cd DIR &&`, or with `git -C DIR`, a
 command in another repository is left alone. Whatever the guard can't follow (`cd -`, `popd`, a subshell, a
