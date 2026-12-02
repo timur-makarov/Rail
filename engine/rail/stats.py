@@ -17,7 +17,7 @@ from .state import SHIP_STEPS
 from .ticket import TIERS, highest
 from .util import RailError, family, globs_overlap, parse_iso
 
-REVIEW_STEPS = ("review", "security", "refuter", "sweep")
+REVIEW_STEPS = ("review", "refuter", "sweep")
 STEP_ORDER = ("setup", "rebase", "ticket-lint", "assumptions", "scope", "change", "rules", "migration", "size", "doc-lint",
               "verify", "checks", "sensors", "product", "triage", *REVIEW_STEPS, "merge")
 NO_MODEL = "(not reported)"
@@ -544,7 +544,7 @@ def collect(project, tickets, since=None, states=None, now=None):
                 first_run.setdefault(finding.get("id"), run)
         for fid, finding in ledger.findings.items():
             severity = finding.get("severity")
-            if finding.get("role") not in ("review", "security"):
+            if finding.get("role") != "review":
                 continue  # a sweep's findings become tickets, not ledger entries
             if severity == "parked":
                 parked += 1

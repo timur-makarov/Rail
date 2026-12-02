@@ -44,8 +44,6 @@ REVIEW_LOOK_FOR = """- a Done Contract item the diff doesn't meet;
   API that doesn't exist; state that is set but never cleared, or cleared on only one path; debug output or temporary
   code left in;"""
 
-SECURITY_LOOK_FOR = ("Only security: trust boundaries, input handling, auth, secrets and data exposure, including unchanged "
-                     "code the diff now reaches. Read THREAT_MODEL.md if it exists.")
 
 SEVERITIES = ("blocking", "advisory", "parked")
 EVIDENCE_LIMIT = 2000
@@ -106,23 +104,10 @@ class Ledger:
     def upheld_before(self, fid):
         return any(e.get("by") == "refuter" and e.get("outcome") == "open" for _, e in self.findings[fid]["history"])
 
-    def refuted(self, fid):
-        return any(e.get("by") == "refuter" for _, e in self.findings[fid]["history"])
-
     def disputed(self):
-        """Blocking findings a fresh refuter decides: those the author disputes, and each new one from the PERSON
-        tier's security seat."""
-        found = []
-        for fid, f in self.findings.items():
-            if self.outcome(fid) != "open":
-                continue
-            last = self.last(fid)
-            if last.get("disputed") and not self.upheld_before(fid):
-                found.append(fid)
-            elif (f.get("role") == "security" and f.get("severity") == "blocking" and last.get("by") == "reviewer"
-                  and not self.refuted(fid)):
-                found.append(fid)
-        return found
+        """Blocking findings a fresh refuter decides: those the author disputes."""
+        return [fid for fid in self.findings if self.outcome(fid) == "open" and self.last(fid).get("disputed")
+                and not self.upheld_before(fid)]
 
     def next_id(self):
         numbers = [int(fid[1:]) for fid in self.findings if fid[1:].isdigit()]
@@ -136,25 +121,23 @@ class Ledger:
         return any(e.get("event") == "step" and e.get("step") == role and e.get("status") == "ran" and i > index
                    and e.get("counted", True) for i, e in enumerate(self.events))
 
-    def needed_run(self, patch_id, tier):
+    def needed_run(self, patch_id):
         """The role whose run the patch still needs, or None."""
-        roles = ["review"] + (["security"] if tier == "PERSON" else [])
-        for role in roles:
-            if not self.runs(role, patch_id):
-                return role
-            for fid, f in self.findings.items():
-                if f.get("role") != role or f.get("severity") != "blocking" or self.outcome(fid) != "fixed":
-                    continue
-                fixed_at = self.findings[fid]["history"][-1][0]
-                if not self.run_after(role, fixed_at):
-                    return role
+        if not self.runs("review", patch_id):
+            return "review"
+        for fid, f in self.findings.items():
+            if f.get("role") != "review" or f.get("severity") != "blocking" or self.outcome(fid) != "fixed":
+                continue
+            fixed_at = self.findings[fid]["history"][-1][0]
+            if not self.run_after("review", fixed_at):
+                return "review"
         return None
 
-    def complete(self, patch_id, tier):
-        return not self.unanswered() and not self.disputed() and self.needed_run(patch_id, tier) is None
+    def complete(self, patch_id):
+        return not self.unanswered() and not self.disputed() and self.needed_run(patch_id) is None
 
     def asked_for_person(self):
-        """What review and security runs found that a revert doesn't undo, each item once, as "kind: file:line: why"."""
+        """What the review runs found that a revert doesn't undo, each item once, as "kind: file:line: why"."""
         found = []
         for r in self.doc["runs"]:
             found += [kind_line(k) for k in r.get("kinds") or [] if isinstance(k, dict)]
@@ -309,12 +292,9 @@ def brief(project, f, role, ledger, disputed=None):
     found = areas.context(project, ref, f.ticket.scope)
     rows = "\n".join(f"| {a['area']} | {', '.join(a['paths'])} | {a['holds']} |" for a in found["areas"]) or "(none match)"
     if role == "review":
-        look_for = REVIEW_LOOK_FOR + ("\n- " + SECURITY if f.tier == "AUTO" else
-                                      "\n(Security is the security seat's job on this PERSON ticket.)")
+        look_for = (REVIEW_LOOK_FOR + "\n- security: trust boundaries, input handling, auth, secrets and data exposure,"
+                    " including unchanged code the diff now reaches.\n" + SECURITY)
         job = "Review this change."
-    elif role == "security":
-        look_for = SECURITY_LOOK_FOR + "\n" + SECURITY
-        job = "Review this change for security only. You are the security seat."
     else:
         look_for = (f"Only whether this one finding holds. If it does, return it with `repeats` set to {disputed} and its "
                     "severity; when the problem is real but this change didn't cause it, the severity is parked. If it "
@@ -343,24 +323,24 @@ def brief(project, f, role, ledger, disputed=None):
         *(["## Sensor markers this change adds",
            "Each line below tells a sensor that its violation there is wrong or accepted. Judge the reason: a marker"
            " with no reason that holds is a finding.", *[f"- {line}" for line in marked], ""]
-          if marked and role in ("review", "security") else []),
+          if marked and role == "review" else []),
         # Not tested with a model run: the wording of this section.
         *(["## Changes to what checks this change",
            "The change edits these itself. A test that was weakened until it passed, or guidance that was loosened, is"
            " a finding unless the contract asks for the new behaviour.", *checked, ""]
-          if checked and role in ("review", "security") else []),
+          if checked and role == "review" else []),
         # Not tested with a model run: the wording of this section.
         *(["## Files of this change that no check read",
            "These files are inside no project of the repository, so no command checked them at ship. What they do is"
            " yours to read. When a file is of a kind a revert does not undo, such as infrastructure code or a schema,"
            " list it in `kinds`.", *[f"- {path}" for path in loose], ""]
-          if loose and role in ("review", "security") else []),
+          if loose and role == "review" else []),
         # Not tested with a model run: the wording of this section.
         *(["## What the product did",
            "The product was started with this change in it, and the driving check of each surface the change reaches"
            " ran against it and passed. Below is what each check wrote down. Hold what the change says it does against"
            " it: a behaviour the ticket asks for that no line below shows was not driven.", *driven, ""]
-          if driven and role in ("review", "security") else []),
+          if driven and role == "review" else []),
         *(["## Tools", *reviewer_tools, ""] if reviewer_tools else []),
         "## The diff", "```diff", diff, "```", "",
         "## Areas this change touches", "| Area | Paths | Holds |", "|---|---|---|", rows, "",
@@ -552,7 +532,7 @@ def _read(project, f, role, receipt, disputed, head, doc, ledger, code, output, 
                        output=f"The {role} run's output was invalid:\n- " + "\n- ".join(errors) + f"\n\n{tail(output, 30)}")
         return None
 
-    entry = {"run": len(doc["runs"]) + 1, "role": role, "patch_id": f.patch_id, "head": head[:12], "tier": f.tier,
+    entry = {"run": len(doc["runs"]) + 1, "role": role, "patch_id": f.patch_id, "head": head[:12],
              "at": now_iso(), **{k: v for k, v in meta.items() if v is not None},
              "summary": data["summary"], "findings": []}
     if role == "refuter":
@@ -584,7 +564,7 @@ def _read(project, f, role, receipt, disputed, head, doc, ledger, code, output, 
         entry["findings"].append(finding)
     if role == "sweep":
         events = []  # the sweep's findings become tickets, not ledger entries
-    found = (data.get("kinds") or []) if role in ("review", "security") else []
+    found = (data.get("kinds") or []) if role == "review" else []
     if found:
         # Something a revert doesn't undo: recorded on every ticket, and an AUTO ticket becomes PERSON, never back.
         entry["kinds"] = found
@@ -599,21 +579,12 @@ def _read(project, f, role, receipt, disputed, head, doc, ledger, code, output, 
                          if role == "refuter" and x.get("repeats") and x.get("severity") == "parked"]
     blocking = [x for x in entry["findings"] if (ledger.findings.get(x.get("repeats"), x).get("severity") == "blocking")
                 and x.get("repeats") not in parked_by_refuter]
-    to_refuter = 0
-    if role == "security":
-        # The seat's new blocking findings each go to a refuter at once; the refuter's
-        # verdict is what fails. A repeat of one the refuter already upheld stays open.
-        to_refuter = len([x for x in blocking if not x.get("repeats")])
-        blocking = [x for x in blocking if x.get("repeats")]
     if role == "sweep":
         blocking = []  # a sweep never blocks a merge
     passed = not blocking
     detail = (f"run {entry['run']}: parked {disputed}" if role == "refuter" and parked_by_refuter else
               f"run {entry['run']}: dismissed {disputed}" if role == "refuter" and passed else
               f"run {entry['run']}: upheld {disputed}" if role == "refuter" else
-              f"run {entry['run']}: {len(blocking)} blocking, {to_refuter} more blocking to the refuter,"
-              f" {len(entry['findings'])} findings"
-              if role == "security" and to_refuter else
               f"run {entry['run']}: {len(blocking)} blocking, {len(entry['findings'])} findings")
     receipt.record(step, passed, f.patch_id, detail, ms, cost_usd=meta.get("cost_usd"),
                    output=f"{role}: {data['summary']}\n" + "\n".join(

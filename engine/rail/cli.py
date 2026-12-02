@@ -1797,7 +1797,7 @@ def review_stage(project, f, run):
     disputed = f.ledger.disputed()
     if disputed:
         return review.run(project, f, "refuter", run, disputed=disputed[0])
-    role = f.ledger.needed_run(f.patch_id, f.tier)
+    role = f.ledger.needed_run(f.patch_id)
     return review.run(project, f, role, run) if role else None
 
 
@@ -2717,7 +2717,7 @@ def cmd_ci(project, args):
     if run.ok and needs_review(project, tier, changed):
         from .project import review_path
         doc = load_doc(gitx.read_blobs([f"{head}:{review_path(nn)}"], project.root).get(f"{head}:{review_path(nn)}"), nn)
-        complete = Ledger(events, doc).complete(patch_id, tier)
+        complete = Ledger(events, doc).complete(patch_id)
         run.record("review", complete, patch_id, None if complete else "no complete review for this patch",
                    output="A review bound to this patch, with every finding answered, is missing.")
     code = "CI_PASS" if run.ok else "CI_FAIL"

@@ -72,7 +72,7 @@ names each flake on the patch it reviews; the sweep opens a ticket for a command
 merged tickets (`rail docs sweep`); `rail stats` has a FLAKES table.
 
 **Spending has two caps of its own.** They are sums of what the runs reported (`cost_usd` on the `worked`
-events of `rail work` and on the review, security, refuter and sweep steps): the CLI's own estimate, not the
+events of `rail work` and on the review, refuter and sweep steps): the CLI's own estimate, not the
 bill. Consult records no cost, and neither does a session a person drives.
 
 - `[worker] ticket_usd` (40 by default; 0 switches it off) bounds one ticket. When its runs since a person

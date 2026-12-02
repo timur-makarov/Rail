@@ -27,7 +27,7 @@ build guide tells the worker to write such a fact into the ticket as a `VERIFIED
   so `WebFetch` is left to the session's permission mode: auto mode's classifier judges each one, and a
   person's own session is asked. To let a documentation host through with no question, add
   `"WebFetch(domain:docs.example.com)"` to `permissions.allow` in `.claude/settings.json`.
-- **The reviewer, the refuter, the security seat and consult have no web tools.** `[review] command` and
+- **The reviewer, the refuter and consult have no web tools.** `[review] command` and
   `[consult] command` list their tools, and neither search nor fetch is among them. Their word decides a
   merge, a web page is text nobody here wrote, and a review should come out the same from the same
   repository. What they need to know of the outside is in the ticket's `VERIFIED:` rows.

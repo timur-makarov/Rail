@@ -51,7 +51,7 @@ commands that make the clone fetch every branch; after them, `rail next --ticket
   before it and at which steps they failed, such as `sensors (once)`. Below it are the review's rows and any step
   with more to say than a pass, and then every step of the last ship in a folded table. A ship's events share a
   `ship` id (`rail docs journal`), so the table holds the last ship's steps only. The trailers are
-  `Ticket:`, `Tier:` and `Review:` (`reviewer`, `reviewer, security seat`, or `none` when the change needed no
+  `Ticket:`, `Tier:` and `Review:` (`reviewer`, or `none` when the change needed no
   review), and one `Assisted-by: AGENT:MODEL` line, the Linux kernel's form, for each model that wrote the change
   in a `rail work` run: AGENT is the program `[worker] command` runs, MODEL each model the run's stream says
   answered (the model the engine asked for, when the stream names none), once each in the order they first worked.

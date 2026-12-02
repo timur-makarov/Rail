@@ -101,7 +101,7 @@ reason. Ticket lint refuses a `VERIFIED: decided, not checked:` row with nothing
 | `product` | Ship, CI, last, when the change reaches a surface | `start`, `ready` or `seed` fails, and `detail` names which, as `ready: not ready after 120s`; or `stop` fails after everything else passed. When the product does not start on the base branch either, `detail` is `red base` and the event has `counted: false` (`rail docs product`) |
 | `product:NAME` | Ship, CI, after `product`, for each surface the change reaches | The surface's driving check fails. `detail` says what it left as evidence, as `2 evidence files, 1 more left on the machine` |
 | `triage` | `advance`, once for each open question, before any review; ship, with no run, when an answer that stopped this same patch still stands; CI | The answer stops the change or holds it for a person; `detail` is the question, its type and the answer, as `Q1 old-test: lost`, and the event has `question` and `type`. A run past `timeout_secs`, one whose output is invalid and one whose evidence fails the engine's check fail with `counted: false`. In CI: a question about the patch is open, or its answer stops the change |
-| `review`, `security` | `advance` | The run leaves a blocking finding open. A run past `timeout_secs` fails with `detail: "timeout"`, and a run whose output is invalid with `detail: "invalid output: ..."`, both with `counted: false`. No run and no step when the change needs no review |
+| `review` | `advance` | The run leaves a blocking finding open. A run past `timeout_secs` fails with `detail: "timeout"`, and a run whose output is invalid with `detail: "invalid output: ..."`, both with `counted: false`. No run and no step when the change needs no review |
 | `refuter` | `advance`; `rail answer` | The refuter upholds the finding. A pass means it dismissed it. On an AUTO ticket, `rail answer` writes a failed `refuter` step, with no run, when the author disputes a finding a refuter already upheld: the verdict stands, and the dispute counts toward the retry cap |
 | `sweep` | `rail sweep` | Never |
 | `harvest` | `rail sweep`, when no review pass ran (nothing merged without a review, and no area to read), and after a pass when the sweep found nothing | Never. `detail: "nothing to file"` when the sweep found nothing, and its ticket then merges with no task |
@@ -118,7 +118,7 @@ ticket is stuck. A stuck AUTO ticket is dropped with a record; a stuck PERSON ti
 
 **The signature** is `STEP:HASH`. The hash is the first 12 hex characters of the SHA-256 of the tail of the
 failure's output, lower-cased, with absolute paths, temp-folder names, hex strings and runs of digits
-replaced by placeholders and whitespace collapsed. Every failed run of `review`, `security` or `refuter` gets
+replaced by placeholders and whitespace collapsed. Every failed run of `review` or `refuter` gets
 the same signature for its step, so the budget there is a plain count.
 
 ## Review runs: `NN-review.json`
@@ -158,19 +158,17 @@ One file per ticket. The engine appends one entry per run.
 
 | Field | Values | Read by |
 |---|---|---|
-| `role` | `review`, `security`, `refuter`, `sweep` | State derivation and CI |
+| `role` | `review`, `refuter`, `sweep` | State derivation and CI |
 | `patch_id` | `git patch-id --stable` of the branch's product diff against the base, with no context lines | Binds the run to the patch: a change to the product files needs a new run, and a clean rebase doesn't |
 | `head` | The commit the reviewer saw | The person, and the reset after the run |
-| `tier` | The tier at the time | CI: was a `security` run needed |
 | `disputes` | A refuter run only: the finding's id | `advance`: which finding the refuter judged |
-| `kinds` | A `review` or `security` run that listed any: its `kinds` items | The pull request's Risk section and the wait for a person |
+| `kinds` | A `review` run that listed any: its `kinds` items | The pull request's Risk section and the wait for a person |
 | `model`, `cost_usd` | From the command's JSON, when it gives them. `model` is the one that did the work | The Evidence table |
 
 **A review is complete for a patch** when all three hold. The `reviewing` state and CI use the same test:
 
-1. A `review` run exists with this `patch_id`. On a PERSON ticket, a `security` run exists too. An AUTO
-   ticket whose every changed product file is in `[review] skip_paths`, or that changes no product file,
-   needs no run.
+1. A `review` run exists with this `patch_id`. An AUTO ticket whose every changed product file is in
+   `[review] skip_paths`, or that changes no product file, needs no run.
 2. No blocking finding is open: the last `finding` event for every blocking id has another outcome. An
    advisory finding may stay open.
 3. A blocking finding marked `fixed` counts only once a later run of the same role didn't repeat it. Marking
@@ -178,8 +176,7 @@ One file per ticket. The engine appends one entry per run.
 
 ## What a reviewer returns: `review/v1`
 
-Every run of `[review] command` returns this shape: the review, the security seat, the refuter and the
-sweep. The schema is `.rail/engine/review-v1.json`; the default command passes the base branch's copy of
+Every run of `[review] command` returns this shape: the review, the refuter and the sweep. The schema is `.rail/engine/review-v1.json`; the default command passes the base branch's copy of
 its text (`RAIL_REVIEW_SCHEMA`, `rail docs review`) to `claude -p --json-schema`.
 
 | Field | Holds | Read by |
@@ -194,7 +191,7 @@ its text (`RAIL_REVIEW_SCHEMA`, `rail docs review`) to `claude -p --json-schema`
 | `findings[].evidence.reproduced` | Added by the engine: true when every non-empty line of `output`, normalised as failure signatures are (numbers, hashes, paths and spacing left out), is in the re-run's output. Nothing is decided from it | `rail stats` |
 | `findings[].evidence.scripts` | Added by the engine: `{path: text}` of each untracked file the command names (at most 3, each cut at 8,000 characters), which the clean-up removes | The author's brief, with the finding |
 | `findings[].repeats` | On a re-review: the id of the earlier finding this one repeats | The engine: the finding keeps its id and is open again |
-| `kinds` | Optional: each thing in the change a revert doesn't undo, as `kind` (an id from `rail docs kinds`; an unknown one makes the output invalid), `file`, `line` and `why` | `advance`: from a `review` or `security` run, an AUTO ticket becomes PERSON; on a PERSON ticket they are only recorded. A refuter's or a sweep's are ignored |
+| `kinds` | Optional: each thing in the change a revert doesn't undo, as `kind` (an id from `rail docs kinds`; an unknown one makes the output invalid), `file`, `line` and `why` | `advance`: from a `review` run, an AUTO ticket becomes PERSON; on a PERSON ticket they are only recorded. A refuter's or a sweep's are ignored |
 
 After the schema, the engine checks what only it can: `file` is a tracked path at the reviewed commit and
 `line` is inside it (within two lines, because reviewers are sometimes off by one or two); `repeats` names

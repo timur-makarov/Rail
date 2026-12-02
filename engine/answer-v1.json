@@ -1884,7 +1884,6 @@
             "type": "string",
             "enum": [
               "review",
-              "security",
               "refuter",
               "triage"
             ],

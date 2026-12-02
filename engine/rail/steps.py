@@ -19,7 +19,7 @@ from .util import (MISSING_HELP, NOT_COUNTED, could_not_run, family, match_any, 
 # A step's status: it ran and passed or failed, or the shell could not start its command (could_not_run, a failure
 # that checked nothing). A ship step that could not run counts as no attempt: twice in a row it waits for a person.
 TRIED = ("ran", "could_not_run")
-REVIEW_STEPS = ("review", "security", "refuter")  # every failed run at one of these is the same failure: plain count
+REVIEW_STEPS = ("review", "refuter")  # every failed run at one of these is the same failure: plain count
 
 
 def signature(step, output):
@@ -1014,15 +1014,14 @@ def describe(project, t, ticket, tier, evidence=None):
         # The table says what didn't run, and why: a reader must not take a missing row for a review.
         why = "every changed file is in [review] skip_paths" if changed else "no product file changed"
         review_rows.append(f"| review | not needed: {why} |")
-    for role in ("review", "security"):
-        if ledger.runs(role):
-            own = [fid for fid, x in ledger.findings.items() if x.get("role") == role]
-            open_ = [fid for fid in own if ledger.outcome(fid) == "open"]
-            said = (readthese.plural(len(own), "finding") + ", " + ("all answered" if not open_ else f"{len(open_)} open")) \
-                if own else "no findings"
-            models = sorted({r["model"] for r in ledger.runs(role) if r.get("model")})
-            by = f" by {', '.join(models)}" if models else ""
-            review_rows.append(f"| {role} | ran, {readthese.plural(len(ledger.runs(role)), 'run')}{by}, {said} |")
+    if ledger.runs("review"):
+        own = [fid for fid, x in ledger.findings.items() if x.get("role") == "review"]
+        open_ = [fid for fid in own if ledger.outcome(fid) == "open"]
+        said = (readthese.plural(len(own), "finding") + ", " + ("all answered" if not open_ else f"{len(open_)} open")) \
+            if own else "no findings"
+        models = sorted({r["model"] for r in ledger.runs("review") if r.get("model")})
+        by = f" by {', '.join(models)}" if models else ""
+        review_rows.append(f"| review | ran, {readthese.plural(len(ledger.runs('review')), 'run')}{by}, {said} |")
     lockfiles = [p for p in changed if os.path.basename(p) in rules.LOCKFILES]
     looked = next((e.get("dependencies") or [] for e in reversed(run_events)
                    if e.get("event") == "step" and e.get("step") == "dependencies" and e.get("result") == "pass"), [])
@@ -1054,7 +1053,7 @@ def describe(project, t, ticket, tier, evidence=None):
         "## Risk", risk, "",
         # Trailers. The sweep reads Review: to find what merged with no reviewer.
         f"Ticket: {t.id}", f"Tier: {tier}",
-        "Review: " + (("reviewer, security seat" if tier == "PERSON" else "reviewer") if reviewed else "none"),
+        "Review: " + ("reviewer" if reviewed else "none"),
         *[f"Assisted-by: {who}" for who in assisted_by(t.events)],
     ]
     from . import revert

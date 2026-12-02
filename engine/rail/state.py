@@ -316,7 +316,7 @@ class Facts:
         self.consult_due = next((s for s, n in same.items() if n >= budget and s not in consulted and can_consult
                                  and s not in self.capped_why), None)
         runs = [e for e in events[since:] if e.get("event") == "step"
-                and e.get("step") in ("review", "security", "refuter", "triage")]
+                and e.get("step") in ("review", "refuter", "triage")]
         # Two review or triage runs in a row with no verdict, timed out or with invalid output: neither counts
         # against the author. `stuck_run` names the step of the last one.
         self.stuck_review = len(runs) >= 2 and all(e.get("counted") is False for e in runs[-2:])
@@ -472,7 +472,7 @@ class Facts:
         self.open_questions = open_questions(t.events, self.patch_id)
         if self.open_questions:
             return "reviewing"
-        if self.needs_review and not self.ledger.complete(self.patch_id, self.tier):
+        if self.needs_review and not self.ledger.complete(self.patch_id):
             return "reviewing"
         if project.remote and (self.behind or not (self.pr_open and self.pushed and self.ci == "green")):
             return "in-ci"  # also green and behind its base: GitHub refuses that merge, so it is rebased first

@@ -172,10 +172,10 @@ class Ship(RailTest):
         p.fix_calc("1")
         p.write("src/report.sql", "select 1;\n", base=p.worktree("1"))
         shipped = p.rail("advance", "1")
-        # The engine accepted the contract as AUTO. The change it shipped is a person's to merge, with both reviews.
+        # The engine accepted the contract as AUTO. The change it shipped is a person's to merge.
         self.assertEqual((shipped["state"], shipped["tier"], shipped["reason"]["code"]),
                          ("merge-ready", "PERSON", "MERGE_BY_PERSON"))
-        self.assertEqual([s["step"] for s in shipped["steps"]][-2:], ["review", "security"])
+        self.assertEqual([s["step"] for s in shipped["steps"]][-1], "review")
         raised = [e for e in journal(p) if e["event"] == "tier_raised"]
         self.assertEqual((raised[0]["from"], raised[0]["to"], raised[0]["reason"], raised[0]["detail"]),
                          ("AUTO", "PERSON", "person_paths", "src/report.sql"))
@@ -220,7 +220,7 @@ class Ship(RailTest):
         p.write(".rail/tickets/1.md", text, base=p.worktree("1"))
         ready = p.rail("advance", "1")
         self.assertEqual((ready["state"], ready["owner"], ready["reason"]["code"]), ("merge-ready", "person", "MERGE_BY_PERSON"))
-        self.assertEqual([s["step"] for s in ready["steps"]][-2:], ["review", "security"])
+        self.assertEqual([s["step"] for s in ready["steps"]][-1], "review")
 
     def test_base_moved_rebases_and_ships_again_before_merge(self):
         p = self.fixture()

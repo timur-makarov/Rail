@@ -55,7 +55,8 @@ class Review(RailTest):
         self.assertNotIn("rail next --json", brief)  # the ## Rail section stays out of the brief
         self.assertIn("This run's job: Review this change.", brief)
         self.assertNotIn("## The contract as first accepted", brief)  # no amend: the contract is the accepted one
-        self.assertIn("Security. This list is a checklist", brief)  # AUTO: the security section is in the one review
+        self.assertIn("Security. This list is a checklist", brief)
+        self.assertIn("including unchanged code the diff now reaches", brief)
 
         p.write("src/calc.py", "def add(a, b):\n    return b + a\n", base=p.worktree("1"))
         p.rail("answer", "1", "F1", "fixed", "Order no longer matters.")
@@ -195,38 +196,37 @@ class Review(RailTest):
         last = events(p, "1-fix-add", "finding")[-1]
         self.assertEqual((last["by"], last["outcome"]), ("owner", "declined"))
 
-    def test_a_person_ticket_runs_the_security_seat_with_a_refuter_and_a_person_approves_the_merge(self):
+    def test_a_person_ticket_gets_the_one_reviewer_with_the_security_checklist_and_a_person_approves_the_merge(self):
+        p = self.fixture()
+        p.add(ticket(tier="PERSON"))
+        p.rail("accept", "1")
+        p.rail("next")
+        p.fix_calc("1")
+        p.queue_reviews(clean())
+        ready = p.rail("advance", "1")
+        self.assertEqual([s["step"] for s in ready["steps"]][-1], "review")
+        self.assertNotIn("security", [s["step"] for s in ready["steps"]])
+        self.assertEqual((ready["state"], ready["owner"], ready["reason"]["code"]), ("merge-ready", "person", "MERGE_BY_PERSON"))
+        briefs = [b["brief"] for b in p.briefs()]
+        self.assertEqual(len(briefs), 1)
+        self.assertIn("This run's job: Review this change.", briefs[0])
+        self.assertIn("Security. This list is a checklist", briefs[0])
+        self.assertNotIn("THREAT_MODEL", briefs[0])
+        approved = p.rail("accept", "1")
+        self.assertEqual(approved["reason"]["code"], "MERGE")
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+
+    def test_a_blocking_security_finding_on_a_person_ticket_waits_for_the_author_as_any_other(self):
         p = self.fixture()
         p.add(ticket(tier="PERSON"))
         p.rail("accept", "1")
         p.rail("next")
         p.fix_calc("1")
         leak = {"severity": "blocking", "file": "src/calc.py", "claim": "The result is logged with the user's token."}
-        p.queue_reviews(clean(), found(leak), clean("Nothing is logged at all."))
-        ready = p.rail("advance", "1")
-        self.assertEqual([s["step"] for s in ready["steps"]][-3:], ["review", "security", "refuter"])
-        self.assertEqual((ready["state"], ready["owner"], ready["reason"]["code"]), ("merge-ready", "person", "MERGE_BY_PERSON"))
-        briefs = [b["brief"] for b in p.briefs()]
-        self.assertIn("Security is the security seat's job", briefs[0])
-        self.assertIn("You are the security seat.", briefs[1])
-        approved = p.rail("accept", "1")
-        self.assertEqual(approved["reason"]["code"], "MERGE")
-        self.assertEqual(p.rail("advance", "1")["state"], "merged")
-
-    def test_the_security_step_says_how_many_blocking_findings_it_sent_to_the_refuter(self):
-        leak = {"severity": "blocking", "file": "src/calc.py", "claim": "The result is logged with the user's token."}
-        for name, seat, detail in (("leak", found(leak), "run 2: 0 blocking, 1 more blocking to the refuter, 1 findings"),
-                                   ("quiet", clean(), "run 2: 0 blocking, 0 findings")):
-            with self.subTest(seat=name):
-                p = self.fixture(name=name)
-                p.add(ticket(tier="PERSON"))
-                p.rail("accept", "1")
-                p.rail("next")
-                p.fix_calc("1")
-                p.queue_reviews(clean(), seat, clean("Nothing is logged at all."))
-                ready = p.rail("advance", "1")
-                security = [s for s in ready["steps"] if s["step"] == "security"][-1]
-                self.assertEqual((security["result"], security["detail"]), ("pass", detail))
+        p.queue_reviews(found(leak))
+        failed = p.rail("advance", "1", expect=None)
+        self.assertEqual((failed["state"], failed["reason"]["code"]), ("reviewing", "ANSWER_FINDINGS"))
+        self.assertEqual(failed["steps"][-1]["detail"], "run 1: 1 blocking, 1 findings")
 
     def test_invalid_output_twice_waits_for_a_person_and_counts_against_no_one(self):
         p = self.fixture()
@@ -725,10 +725,10 @@ class Guidance(RailTest):
         p.rail("accept", "1")
         p.rail("next")
         p.fix_calc("1")
-        p.queue_reviews(clean(), clean())
+        p.queue_reviews(clean())
         p.rail("advance", "1")
         briefs = [b["brief"] for b in p.briefs()]
-        self.assertEqual(len(briefs), 2)  # the review and the security seat
+        self.assertEqual(len(briefs), 1)
         for brief in briefs:
             self.assertIn("## The project's review guidance (from REVIEW.md)", brief)
             root = brief.index("For the whole repository (REVIEW.md):\nAlways flag a float used for money.")
@@ -821,11 +821,11 @@ class ReviewerKinds(RailTest):
     def test_a_kind_from_the_reviewer_makes_an_auto_ticket_person(self):
         p = self.fixture()
         Review.medium(self, p)
-        p.queue_reviews(clean() | {"kinds": [self.SHAPE]}, clean(), clean())
+        p.queue_reviews(clean() | {"kinds": [self.SHAPE]})
         ready = p.rail("advance", "1")
-        # From the raise on, it is a PERSON ticket: the security seat runs, and a person merges.
+        # From the raise on, it is a PERSON ticket: a person merges.
         self.assertEqual((ready["state"], ready["tier"], ready["reason"]["code"]), ("merge-ready", "PERSON", "MERGE_BY_PERSON"))
-        self.assertEqual([s["step"] for s in ready["steps"]][-2:], ["review", "security"])
+        self.assertEqual([s["step"] for s in ready["steps"]][-1], "review")
         self.assertIn("The reviewer found what a revert doesn't undo: " + self.SAID, ready["action"]["brief"])
         raised = events(p, "1-fix-add", "tier_raised")
         self.assertEqual([(e["from"], e["to"], e["reason"], e["kind"], e["kinds"], e["detail"]) for e in raised],
@@ -859,12 +859,12 @@ class ReviewerKinds(RailTest):
         p.rail("accept", "1")
         p.rail("next")
         p.fix_calc("1")
-        p.queue_reviews(clean() | {"kinds": [self.SHAPE]}, clean() | {"kinds": []})
+        p.queue_reviews(clean() | {"kinds": [self.SHAPE]})
         ready = p.rail("advance", "1")
         self.assertEqual((ready["state"], ready["tier"], ready["reason"]["code"]), ("merge-ready", "PERSON", "MERGE_BY_PERSON"))
         self.assertEqual(events(p, "1-fix-add", "tier_raised"), [])
         doc = json.loads(p.git("show", "1-fix-add:.rail/journal/1-review.json"))
-        self.assertEqual([r.get("kinds") for r in doc["runs"]], [[self.SHAPE], None])
+        self.assertEqual([r.get("kinds") for r in doc["runs"]], [[self.SHAPE]])
         self.assertIn("The reviewer found what a revert doesn't undo: " + self.SAID, ready["action"]["brief"])
 
     def test_an_empty_list_changes_nothing(self):

@@ -199,7 +199,7 @@ class Adopted(RailTest):
         self.assertEqual(p.rail("accept", "1")["reason"]["code"], "IMPLEMENT")
         shipped = p.rail("advance", "1")
         self.assertEqual((shipped["state"], shipped["reason"]["code"]), ("merge-ready", "MERGE_BY_PERSON"))
-        self.assertEqual([s["step"] for s in shipped["steps"]][-2:], ["review", "security"])
+        self.assertEqual([s["step"] for s in shipped["steps"]][-1], "review")
         p.rail("accept", "1")
         self.assertEqual(p.rail("advance", "1")["state"], "merged")
 

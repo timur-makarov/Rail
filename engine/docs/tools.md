@@ -31,7 +31,7 @@ person sets. `rail-grill` names it when a request needs a tool the project has n
 ## What the engine does with a declaration
 
 **Briefs list the tools.** The implement brief lists every tool with its `use` line and the names it reads.
-The briefs of the review, the security seat, the refuter and consult list only the tools with `review = true`,
+The briefs of the review, the refuter and consult list only the tools with `review = true`,
 and say they are for reading. A value is never in a brief.
 
 **A missing name stops before the claim.** Before a ticket is claimed, each `env` name of every tool must be

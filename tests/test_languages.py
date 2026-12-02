@@ -1178,7 +1178,7 @@ class Projects(RailTest):
                                         "test -f .github/workflows/push.yml", "Nothing runs on a push to main."),
                                 tier="PERSON")
         edit(work, ".github/workflows/push.yml", "", PUSH)
-        p.queue_reviews(CLEAN, CLEAN)  # the reviewer, and the security seat a PERSON ticket still gets
+        p.queue_reviews(CLEAN)
         ready = p.rail("advance", nn)
         self.assertEqual((ready["owner"], ready["reason"]["code"]), ("person", "MERGE_BY_PERSON"), ready)
         self.assertEqual(ready["action"]["facts"]["wait"], {"kind": "approval", "accept": f"rail accept {nn}"})

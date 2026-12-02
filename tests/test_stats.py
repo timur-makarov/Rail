@@ -44,12 +44,14 @@ class Stats(RailTest):
         p.write("docs/guide.md", "# Guide\nsum\n", base=p.worktree("2"))
         p.rail("advance", "2")
         self.assertEqual(p.rail("advance", "2")["state"], "merged")
-        # 3: a PERSON ticket. The security seat's blocking finding goes to the refuter, who dismisses it.
+        # 3: a PERSON ticket. The reviewer's blocking finding is disputed, and the refuter dismisses it.
         p.add(ticket(title="Add a status code", scope=("api/**",), check="grep -q 201 api/handlers.py"))
         p.rail("accept", "3")
         p.rail("next")
         p.write("api/handlers.py", "def handle():\n    return 201\n", base=p.worktree("3"))
-        p.queue_reviews(clean(), {"summary": "One leak.", "findings": [LEAK]}, {"summary": "No leak.", "findings": []})
+        p.queue_reviews({"summary": "One leak.", "findings": [LEAK]}, {"summary": "No leak.", "findings": []})
+        self.assertEqual(p.rail("advance", "3", expect=None)["reason"]["code"], "ANSWER_FINDINGS")
+        p.rail("answer", "3", "F1", "declined", "Nothing is logged.")
         self.assertEqual(p.rail("advance", "3")["reason"]["code"], "MERGE_BY_PERSON")
         p.rail("accept", "3")
         self.assertEqual(p.rail("advance", "3")["state"], "merged")
@@ -67,12 +69,12 @@ class Stats(RailTest):
         self.assertEqual((person["merged"], person["reviewed"], person["no_person"], person["first_try"]), (1, 1, 0, 1))
         self.assertIsNotNone(auto["median_minutes"])
         self.assertEqual(stats["steps"]["checks"], {"runs": 5, "failed": 1, "could_not_run": 0})
-        self.assertEqual(stats["steps"]["review"], {"runs": 3, "failed": 1, "could_not_run": 0})
+        self.assertEqual(stats["steps"]["review"], {"runs": 3, "failed": 2, "could_not_run": 0})
         review = stats["review"]
         self.assertEqual({role: row["runs"] for role, row in review["roles"].items()},
-                         {"review": 3, "security": 1, "refuter": 1})
-        self.assertEqual(review["cost_usd"], 0.05)
-        self.assertEqual(review["models"], {"fake-model": {"runs": 5, "cost_usd": 0.05, "blocking": 2, "fixed": 1}})
+                         {"review": 3, "refuter": 1})
+        self.assertEqual(review["cost_usd"], 0.04)
+        self.assertEqual(review["models"], {"fake-model": {"runs": 4, "cost_usd": 0.04, "blocking": 2, "fixed": 1}})
         self.assertEqual(review["blocking"], {"total": 2, "fixed": 1, "dismissed": 1})
         self.assertEqual(review["advisory"], {"total": 1, "declined": 1})
         self.assertEqual(review["disputes"], {"dismissed": 1})
@@ -87,9 +89,9 @@ class Stats(RailTest):
                      "TICKETS                   AUTO  PERSON",
                      "merged with no review        1       0",
                      "checks                5       1              0",
-                     "total        5  $0.05",
-                     "$0.03 for each ticket the reviewer read.",
-                     "fake-model     5  $0.05         2      1",
+                     "total       4  $0.04",
+                     "$0.02 for each ticket the reviewer read.",
+                     "fake-model     4  $0.04         2      1",
                      "Blocking findings: 2. Fixed 1, dismissed by the refuter 1.",
                      "Hit rate: 50% of the decided ones ended in a fix.",
                      "Advisory findings: 1. Declined 1.",
@@ -115,7 +117,7 @@ class Stats(RailTest):
         p.rail("next")
         p.fix_calc("1")
         p.write("src/report.sql", "select 1;\n", base=p.worktree("1"))
-        p.queue_reviews(clean(), clean())
+        p.queue_reviews(clean())
         self.assertEqual(p.rail("advance", "1")["reason"]["code"], "MERGE_BY_PERSON")
         p.rail("accept", "1")
         self.assertEqual(p.rail("advance", "1")["state"], "merged")

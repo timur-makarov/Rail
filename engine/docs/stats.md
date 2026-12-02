@@ -113,7 +113,7 @@ PERSON tickets where the person changed nothing, by why they were PERSON: access
 | `first ship to merge` | From the first `shipped` event to the squash commit: review, CI, rebases behind other merges and a person's merge. Key `shipped_to_merged`. `Rebases after the first ship` counts the `rebase` steps in that time, for each merged ticket |
 | `waiting for a person, CODE` | From the event before a person's act to the act (`accepted` by a person, `continued`), by the code of the wait the act answered, which the act records in `wait`. A step the engine ran in the middle of the wait, such as a rebase, starts the count again, so read it as a lower bound. For an act an older engine wrote with no `wait`: `APPROVE_CONTRACT` for a ticket's first approval, `APPROVE_AMEND` for a later one, `(not recorded)` for a continue. Key `person:CODE` |
 | `REVIEW` | Runs, cost and time by role. Cost is what the review command reported; a command that reports none counts as $0 |
-| `BY MODEL` | Runs and cost by the model that answered, the blocking findings its review and security runs first reported, and how many of those were fixed |
+| `BY MODEL` | Runs and cost by the model that answered, the blocking findings its review runs first reported, and how many of those were fixed |
 | `Blocking findings` | How each ended: fixed, dismissed by the refuter, declined by a person, parked, or still open |
 | `Hit rate` | Blocking findings fixed, divided by the blocking findings that were decided |
 | `Advisory findings` | How each ended: fixed, declined, parked, or still open (an open one holds nothing; the sweep gathers it) |

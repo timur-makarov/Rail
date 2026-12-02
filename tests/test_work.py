@@ -506,15 +506,15 @@ class Budget(RailTest):
         self.assertEqual((after["state"], after["reason"]["code"]), ("new", "TICKET_LINT"))  # it approved no contract
 
     def test_going_on_past_the_budget_is_no_approval_of_the_merge(self):
-        p = self.fixture(config=budget(ticket_usd=0.015))
+        p = self.fixture(config=budget(ticket_usd=0.005))
         p.add(ticket(tier="PERSON"))
         p.rail("accept", "1")
         p.rail("next")
         p.fix_calc("1")
-        p.queue_reviews({"summary": "Clean.", "findings": []}, {"summary": "Clean.", "findings": []})
-        stopped = p.rail("advance", "1", expect=None)  # the review and the security seat: $0.02
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        stopped = p.rail("advance", "1", expect=None)  # the review: $0.01
         self.assertEqual(stopped["reason"]["code"], "BUDGET")
-        self.assertIn("review $0.01, security $0.01", stopped["action"]["brief"])
+        self.assertIn("review $0.01", stopped["action"]["brief"])
         self.assertEqual(p.rail("accept", "1", expect=None)["reason"]["code"], "MERGE_BY_PERSON")
         p.rail("accept", "1")
         self.assertEqual(p.rail("advance", "1")["state"], "merged")

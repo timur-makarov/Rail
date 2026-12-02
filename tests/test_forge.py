@@ -186,7 +186,7 @@ class Approvals(RailTest):
         self.assertEqual([t["state"] for t in a.rail("status")["tickets"]], ["merged", "merged", "merged"])
         log = bare_log(github, count=3)
         for trailers in ("Ticket: 1\nTier: AUTO\nReview: none", "Ticket: 2\nTier: AUTO\nReview: reviewer\n",
-                         "Ticket: 3\nTier: PERSON\nReview: reviewer, security seat"):
+                         "Ticket: 3\nTier: PERSON\nReview: reviewer\n"):
             self.assertIn(trailers, log)
 
     def test_a_person_holds_a_ticket_with_a_label_and_continues_it_with_rail_go(self):

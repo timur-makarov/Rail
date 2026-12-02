@@ -68,7 +68,7 @@ author's argument. The only changes that skip the reviewer are those to paths yo
 | | AUTO | PERSON |
 |---|---|---|
 | Accepts the contract | The engine, once the ticket is well formed | The engine; a person, for a kind the project names in `approve_contract` |
-| Review | The reviewer, with a security checklist | The reviewer and a security seat |
+| Review | The reviewer, with a security checklist | The same reviewer |
 | Merges | The engine, once CI is green | A person |
 
 In a project with no remote there is no CI and no pull request: the engine merges both tiers, and a PERSON
