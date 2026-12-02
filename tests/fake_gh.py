@@ -190,6 +190,14 @@ def handle(state, method, path, body):
                              "created_at": "2026-11-11T12:00:00Z"})  # the engine writes with the person's token
             return respond(201, comments[-1])
         return respond(200, comments)
+    if len(rest) == 4 and rest[0] == "issues" and rest[2:] == ["dependencies", "blocked_by"] and method == "GET":
+        # GitHub's issue links: an issue lists, in `blocked_by`, the numbers of the issues that block it.
+        issue = next((i for i in issues if i["number"] == int(rest[1])), None)
+        if not issue:
+            return respond(404, {"message": "Not Found"})
+        found = [dict(i, labels=[{"name": n} for n in i["labels"]]) for i in issues
+                 if i["number"] in issue.get("blocked_by", [])]
+        return paged(state, url, query, found)
     if len(rest) == 2 and rest[0] == "issues" and method == "GET":
         issue = next((i for i in issues if i["number"] == int(rest[1])), None)
         if not issue:

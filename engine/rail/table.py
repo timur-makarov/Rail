@@ -13,12 +13,14 @@ import os
 
 from . import flakes, gitx, history, tools
 from .project import advice_path, ticket_path
+from .state import ISSUE, after_name
 from .review import describe_finding
 from .ticket import Ticket
 from .util import MISSING_HELP, NOT_COUNTED, tried_help
 
 TRANSITIONS = {"ACCEPT_AUTO", "CLAIM", "RESUME", "CONSULT", "GO", "REBASE_BEHIND", "CONTRACT_MERGED", "STUCK",
-               "RESTART", "DIAGNOSE"}
+               "RESTART", "DIAGNOSE", "REBASE_AFTER"}
+OPEN_TICKETS = 30  # the other open tickets a contract writer's brief lists, lowest ids first
 MERGE_PATIENCE = 600  # seconds a requested merge may take before a person looks
 OPEN = ("implementing", "reviewing", "in-ci", "merge-ready")
 
@@ -174,7 +176,12 @@ def _facts_budget(f):
 
 
 def _facts_lint(f):
-    return {**_shared(f), "lint_errors": f.lint_errors, "not_taken": _not_taken(f)}
+    others = sorted(f.open_tickets, key=lambda o: int(o.id) if o.id.isdigit() else 0)
+    return {**_shared(f), "lint_errors": f.lint_errors, "not_taken": _not_taken(f),
+            "open_tickets": [{"ticket": o.id, "title": o.ticket.title, "state": o.state,
+                              "scope_paths": list(o.ticket.scope), "after": o.ticket.after}
+                             for o in others[:OPEN_TICKETS]],
+            "open_more": max(0, len(others) - OPEN_TICKETS)}
 
 
 def _facts_approve_contract(f):
@@ -338,6 +345,16 @@ def _join(items):
     return ", ".join(items)
 
 
+def _waits_after(f):
+    """What a ticket waits for: its tickets to merge, and each issue to close or have its tickets merged."""
+    tickets = [a for a in f.after_open if not ISSUE.fullmatch(a)]
+    issues = [after_name(a) for a in f.after_open if ISSUE.fullmatch(a)]
+    said = [f"ticket {_join(tickets)} to merge"] if tickets else []
+    if issues:
+        said.append(f"{_join(issues)} to close or {'its' if len(issues) == 1 else 'their'} tickets to merge")
+    return f"Ticket {f.id} waits for {' and for '.join(said)}."
+
+
 def _pr(x):
     return f"PR #{x['pr']['number']} ({x['pr']['url']})" if x.get("pr") else "its pull request"
 
@@ -447,7 +464,23 @@ def _render_lint(x):
                  " contract from it, keeping what it says.") if x.get("not_taken") else ""
     return (f"Ticket {x['ticket']} isn't complete: {'; '.join(x['lint_errors'])}. Read it ({x['ticket_file']} on branch"
             f" {x['branch']}), write the whole ticket to a file with its Done Contract, tier and scope_paths, and run:"
-            f" rail amend {x['ticket']} --file FILE" + not_taken)
+            f" rail amend {x['ticket']} --file FILE" + not_taken + _open_list(x))
+
+
+# Not tested with a model run: whether a contract writer orders tickets from this list.
+def _open_list(x):
+    """The other open tickets, so the contract writer can give this one an order."""
+    rows = x.get("open_tickets") or []
+    if not rows:
+        return ""
+    lines = [f"- {o['ticket']} ({o['state']}): {o['title']}; paths {', '.join(o['scope_paths']) or '(none yet)'}"
+             + (f"; after {', '.join(o['after'])}" if o["after"] else "") for o in rows]
+    more = [f"- and {x['open_more']} more: rail status lists them"] if x.get("open_more") else []
+    return ("\n\nThe other tickets not merged or dropped. Name in `after` each one whose change this ticket needs"
+            " merged before its work can start, such as a function or a table it uses; name none for the rest. Two"
+            " tickets on the same paths need no `after`: the engine never works them at once. A request's issue that"
+            " GitHub links as blocked by another issue has that issue in `after` already, as github#N.\n"
+            + "\n".join(lines + more))
 
 
 def _render_approve_contract(x):
@@ -459,11 +492,12 @@ def _render_approve_contract(x):
 
 
 def _render_after_dropped(x):
-    nn, gone = x["ticket"], _join(x["after_dropped"])
+    nn, gone = x["ticket"], _join([after_name(a) for a in x["after_dropped"]])
     # No person is asked: whether the ticket stands without the dropped one is the contract writer's call, and
     # either answer is recorded and can be undone.
-    return (f"Ticket {nn} comes after ticket {gone}, which was dropped. Read both tickets and"
-            f" decide whether ticket {nn} still stands without it. If it does, remove {gone}"
+    entries = _join(x["after_dropped"])
+    return (f"Ticket {nn} comes after {gone}, which was dropped. Read both and"
+            f" decide whether ticket {nn} still stands without it. If it does, remove {entries}"
             f" from `after`: write the whole ticket to a file and run rail amend {nn} \"why it stands without"
             f" it\" --file FILE. If it doesn't, drop it: rail drop {nn} --reason \"why\".")
 
@@ -899,7 +933,7 @@ ROWS = [
     ("AFTER_DROPPED",      "agent", "agent_task",  lambda f: f.state == "accepted" and f.after_dropped,
      _facts_after_dropped),
     ("WAITING_AFTER",      "none",  "rest",        lambda f: f.state == "accepted" and f.after_open,
-     lambda f: f"Ticket {f.id} waits for ticket {_join(f.after_open)} to merge."),
+     _waits_after),
     ("SCOPE_OVERLAP",      "none",  "rest",        lambda f: f.state == "accepted" and f.overlaps,
      lambda f: f"Ticket {f.id} can't be claimed while ticket {_join(f.overlaps)} changes the same paths."),
     ("TOOL_MISSING",       "person", "person_wait",  lambda f: f.state == "accepted" and f.tools_missing,
@@ -929,7 +963,16 @@ ROWS = [
      _held),
     # The branch starts again from the base, under a new name: the person has rotated the secret, or the diagnosis
     # of a stuck ticket judged that its attempts share a mistake.
+    # A ticket in flight whose `after` names a ticket that has not merged: an amend or a diagnosis added it. The
+    # work waits as it would have before its claim, and the branch starts again or moves onto the base afterwards.
+    ("AFTER_DROPPED",      "agent", "agent_task",  lambda f: f.state in OPEN and f.after_dropped,
+     _facts_after_dropped),
+    ("WAITING_AFTER",      "none",  "rest",        lambda f: f.state in OPEN and f.after_open,
+     _waits_after),
     ("RESTART",            "agent", "script",      lambda f: f.state in OPEN and f.restart_due,
+     lambda f: f"rail next --ticket {f.id}"),
+    # A ticket it comes after merged once its branch had left the base: the branch moves onto the base first.
+    ("REBASE_AFTER",       "agent", "script",      lambda f: f.state in OPEN and f.after_unbased,
      lambda f: f"rail next --ticket {f.id}"),
     # An AUTO ticket at the retry cap: nothing merged, so nothing needs undoing, and the engine drops it with a
     # record instead of asking a person. A PERSON ticket waits (RETRY_CAP). Both come after the ticket's one

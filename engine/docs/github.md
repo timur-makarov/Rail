@@ -73,6 +73,13 @@ turns one on adds the `merge_group` trigger to `.github/workflows/rail.yml` and 
   those is asked for by its branch, one call for each such ticket, and only when the ticket should have one:
   it is claimed, or it is a PERSON ticket with a contract a person approves.
 - Issues labelled `rail` are read to the last page, so intake misses none.
+- **GitHub's issue links order the tickets.** When an issue is taken in, the engine reads the issues GitHub
+  links as blocking it (`issues/N/dependencies/blocked_by`) and writes `github#B` into the ticket's `after` for
+  each blocker B whose work is not in yet: B is open, or a ticket made from it has neither merged nor been
+  dropped. It reads them once more at the ticket's claim, so a link made after intake still counts: the
+  ticket then gets the new entries (an `amended` event by the engine) and waits instead of being claimed. That is
+  one call for each issue taken in and one for each claim of a ticket from an issue, and one call per command
+  for the state of each issue an `after` names that has no ticket.
 - When GitHub refuses a call because a rate limit is used up (a `403` or `429` with `retry-after`, or with
   nothing left until `x-ratelimit-reset`), the command stops there and answers `GITHUB_LIMIT`. Under five
   minutes the answer is the script `sleep N; rail next`; a longer wait is a `rest` that names the time to come

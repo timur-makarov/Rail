@@ -1222,6 +1222,15 @@
         "rest"
       ]
     },
+    "REBASE_AFTER": {
+      "says": "A ticket this one comes after merged while this one was in flight: next moves its branch onto the base, so the work goes on on top of it.",
+      "owners": [
+        "agent"
+      ],
+      "kinds": [
+        "script"
+      ]
+    },
     "REBASE_BEHIND": {
       "says": "A shipped pull request is behind its base: next rebases it.",
       "owners": [
@@ -2027,6 +2036,48 @@
               }
             ],
             "description": "Why an issue that held a whole ticket was taken as a request only."
+          },
+          "open_tickets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ticket",
+                "title",
+                "state",
+                "scope_paths",
+                "after"
+              ],
+              "properties": {
+                "ticket": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "scope_paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "after": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "description": "The other tickets not merged or dropped, lowest ids first and at most 30, so the contract writer can give this ticket an order with `after`."
+          },
+          "open_more": {
+            "type": "integer",
+            "description": "How many more open tickets there are than open_tickets lists."
           }
         }
       }
@@ -2161,7 +2212,7 @@
       }
     },
     "WAITING_AFTER": {
-      "says": "The ticket waits for a ticket in `after` to merge.",
+      "says": "The ticket waits for what its `after` names: a ticket to merge, or a GitHub issue (github#N) to close or have its tickets merged. Before its claim, or in flight once an amend or a diagnosis added one that has not merged.",
       "owners": [
         "none"
       ],
@@ -2475,6 +2526,7 @@
               "enum": [
                 "contract",
                 "too-large",
+                "waits-for",
                 "approach",
                 "machine",
                 "cannot-tell"
