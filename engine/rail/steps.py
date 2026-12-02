@@ -7,7 +7,6 @@ import re
 import shutil
 import tempfile
 import time
-import uuid
 from pathlib import Path
 
 from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
@@ -726,7 +725,12 @@ def base_fails_verify(project, step="verify"):
 def stamp(run, start=0):
     """Mark the events from `start` on as one ship's, with the same `ship` id: the pull request's evidence is the
     steps of the last ship, and a failed ship followed by a passing one writes nothing else between them."""
-    mark = next((e["ship"] for e in run.events[start:] if e.get("ship")), None) or uuid.uuid4().hex[:8]
+    mark = next((e["ship"] for e in run.events[start:] if e.get("ship")), None)
+    if mark is None:
+        # The ticket's ships are numbered 1, 2, ... in its journal, so a ticket run again from the same events writes
+        # the same journal.
+        earlier = {e["ship"] for e in [*run.t.events, *run.events[:start]] if e.get("ship")}
+        mark = str(len(earlier) + 1)
     for e in run.events[start:]:
         e.setdefault("ship", mark)
 
