@@ -44,7 +44,13 @@ commands that make the clone fetch every branch; after them, `rail next --ticket
 - Every other ticket, AUTO or PERSON, opens its pull request at claim.
 - No pull request is a draft. The `rail` check stays red with `not shipped yet` until the ticket ships, so
   nothing merges early by mistake.
-- At ship the engine writes the title and description: Read these (below), Why, Look at, Evidence, Risk, and the trailers
+- At ship the engine writes the title and description. A PERSON ticket's opens with a warning box: a person merges
+  it, and the kinds of what a revert doesn't undo that its `person_reason` names, its changed paths reach and the
+  reviewer found. Then Read these (below); Why; Look at, when the worker wrote one; Evidence; Risk; and the trailers.
+  Evidence opens with one line: how many steps the last ship ran and whether all passed, and how many ships ran
+  before it and at which steps they failed, such as `sensors (once)`. Below it are the review's rows and any step
+  with more to say than a pass, and then every step of the last ship in a folded table. A ship's events share a
+  `ship` id (`rail docs journal`), so the table holds the last ship's steps only. The trailers are
   `Ticket:`, `Tier:` and `Review:` (`reviewer`, `reviewer, security seat`, or `none` when the change needed no
   review), and one `Assisted-by: AGENT:MODEL` line, the Linux kernel's form, for each model that wrote the change
   in a `rail work` run: AGENT is the program `[worker] command` runs, MODEL each model the run's stream says
@@ -97,22 +103,31 @@ frames a change as its author sees it, and this list has no author.
 | An item is | Its lines | Named as |
 |---|---|---|
 | What the reviewer found that a revert doesn't undo | Where the reviewer saw it | the reviewer |
-| A changed file on the paths of a kind (`[kinds]`, `person_paths`, `migration_paths`) | The lines the change adds there | the tier |
+| A changed file on the paths of a kind (`[kinds]`, `person_paths`, `migration_paths`) | The lines the change adds there; in an item of its own, the lines it removes there; the file, when the change deletes it | the tier |
 | A PERSON ticket whose `person_reason` names no changed path | The ticket | the tier |
 | An advisory finding the author declined, or a blocking finding the refuter dismissed | The finding's place | the review |
 | A Done Contract amended after the ticket was accepted, which no person approved: any amend, but that of a ticket whose kind `approve_contract` names | The ticket, with the amend's reason | an amend |
 | An added `SHORTCUT(NN)`, `SENSOR(NN)`, `TODO(NN)` or `FIXME(NN)` | Its line | a marker |
 | An added line that matches a flag rule (`rail docs rules`) | Its line | a flag rule |
 | A changed manifest, lockfile or `.gitattributes` | The file | the change |
+| A test file that matches `[tests] paths` and the change deletes | The file | the change |
+| A removed line that defines a test (`def test…`, `func Test…`, `#[test]`, `it(` or `test(` with a name), unless the change adds the same line elsewhere, which is a test that moved | Its line in the base's file | the change |
 
-The section ends with a count of the rest: "12 other changed lines: checked by verify, 2 checks and the
-reviewer." With no item it says "Nothing needs a person's eye." It is rebuilt whenever the description is: at
-ship, and after the review.
+An item on lines the change removes says `(removed)` after its lines, and one on a deleted file `(deleted)`: their
+numbers are those of the base's file. On GitHub each item's place is a link to its lines: the new file's at the
+ticket branch's head, a removed line's at the merge base. On a PERSON ticket each item is a box a person ticks
+as they read.
+
+The section ends with what it leaves out and what looked at that: "Not listed: 12 added and 3 removed lines.
+Verify and 2 checks ran on the whole change and the reviewer read it; none of that shows that a test covers these
+lines." An item on a whole file counts as listing every line the change adds there, or removes from a deleted
+file. With no item it says "Nothing needs a person's eye." It is rebuilt whenever the description is: at ship,
+and after the review.
 
 - **Each item is also a comment on its line.** When a PERSON ticket reaches its person's merge, and when an AUTO
-  ticket is about to merge, the engine posts one review that comments on each item's first line, where that
-  line is one the change adds. Each comment carries the engine's mark, so it is posted once per patch and is
-  never read as a person's word.
+  ticket is about to merge, the engine posts one review that comments on each item's first line: on the new
+  file's side for a line the change adds, on the base's side for a line it removes. Each comment carries the
+  engine's mark, so it is posted once per patch and is never read as a person's word.
 - **A person's answer on a line is heard.** A comment a person leaves on a line of the diff reaches the agent
   as the person's note, like a comment on the conversation, with the same filter: only someone who can push
   to the repository speaks for it.

@@ -517,7 +517,7 @@ class Resume(RailTest):
         a.rail("advance", "1")
         self.assertEqual(a.briefs()[-1]["model"], "claude-haiku-5-5")  # the reviewer command ran on the model named
         body = github.pr(1)["body"]
-        self.assertIn("| review | ran, 1 runs by claude-haiku-5-5, no findings |", body)
+        self.assertIn("| review | ran, 1 run by claude-haiku-5-5, no findings |", body)
         self.assertTrue(body.endswith("Tier: AUTO\nReview: reviewer\nClaude-Session: https://claude.ai/code/session_01abc"), body)
 
 

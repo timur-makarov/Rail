@@ -121,7 +121,8 @@ def handle(state, method, path, body):
     if len(rest) == 3 and rest[0] == "pulls" and rest[2] == "reviews" and method == "POST":
         kept = state.setdefault("line_comments", {}).setdefault(rest[1], [])
         for c in body.get("comments", []):
-            kept.append({"path": c["path"], "line": c["line"], "body": c["body"], "user": {"login": "owner"},
+            kept.append({"path": c["path"], "line": c["line"], "side": c.get("side", "RIGHT"), "body": c["body"],
+                         "user": {"login": "owner"},
                          "author_association": "OWNER", "created_at": "2026-11-11T12:00:00Z",
                          "commit_id": body.get("commit_id")})
         return respond(200, {"id": len(kept), "state": "COMMENTED"})

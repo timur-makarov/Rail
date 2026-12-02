@@ -1,10 +1,11 @@
 """Read these: a pull request opens with the lines that need a person's eye, built from facts, not by the author."""
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from railtest import CONFIG, RailTest, ticket
+from railtest import ARCHITECTURE, CHECK_ADD, CONFIG, RailTest, ticket
 
 CLEAN = {"summary": "Clean.", "findings": []}
 BLOCKING = {"severity": "blocking", "file": "src/calc.py", "line": 2, "claim": "add(-1, 1) returns the wrong sign.",
@@ -18,6 +19,8 @@ forbid = ["os.environ"]
 flag = true
 why = "new configuration the deploy must set"
 '''
+LOOKED = ("Verify and 1 check ran on the whole change and the reviewer read it; none of that shows that a test covers"
+          " these lines.")
 
 
 def message(p):
@@ -44,8 +47,10 @@ class Body(RailTest):
         body = self.merged(p)
         self.assertTrue(body.split("\n", 2)[2].startswith("## Read these\n"), body)  # before the author's own words
         self.assertEqual(read_these(body), ["Nothing needs a person's eye.",
-                                            "1 other changed line: checked by verify, 1 check and the reviewer."])
-        self.assertLess(body.index("## Read these"), body.index("## Look at"))
+                                            "Not listed: 1 added and 1 removed lines. " + LOOKED])
+        # The worker wrote no Look at, so there is no section; the subject and the trailer name the ticket.
+        self.assertNotIn("## Look at", body)
+        self.assertIn("## Why\nadd subtracts instead of adding.\n\n", body)
 
     def test_markers_flag_rules_manifests_and_gitattributes_are_listed_with_their_lines(self):
         # The manifest marks a project at the root; this test is about the body, so the project runs no command.
@@ -66,7 +71,7 @@ class Body(RailTest):
             "- .gitattributes: it can mark files as generated, which hides them from the diff and from the size count"
             " (the change)",
             "- pyproject.toml: a manifest changed: what the project depends on or runs (the change)",
-            "8 other changed lines: checked by verify, 1 check and the reviewer."])
+            "Not listed: 6 added and 1 removed lines. " + LOOKED])
 
     def test_a_flag_rule_never_fails_the_ship(self):
         p = self.fixture(config=CONFIG + FLAG)
@@ -94,6 +99,44 @@ class Body(RailTest):
             " (the review)",
             "- src/calc.py:1: F2, an advisory finding the author declined: add has no docstring. (the review)"])
 
+    def test_a_removed_test_and_a_deleted_test_file_are_listed_and_a_moved_test_is_not(self):
+        p = self.fixture(config=CONFIG + '\n[tests]\npaths = ["tests/**"]\n',
+                         files={"tests/test_calc.py": "from calc import add\n\n\ndef test_adds():\n    assert add(2, 3) == 5\n"
+                                                      "\n\ndef test_negative():\n    assert add(-1, 1) == 0\n",
+                                "tests/test_old.py": "def test_old():\n    pass\n",
+                                "ARCHITECTURE.md": ARCHITECTURE + "| tests | tests/** | the tests |\n"})
+        p.add(ticket(scope=("src/**", "tests/**")))
+        p.rail("next")
+        work = p.worktree("1")
+        p.fix_calc("1")
+        p.write("tests/test_calc.py", "from calc import add\n", base=work)  # both tests go from here...
+        p.write("tests/test_moved.py", "from calc import add\n\n\ndef test_adds():\n    assert add(2, 3) == 5\n",
+                base=work)  # ...and one of them comes back here
+        os.remove(os.path.join(work, "tests/test_old.py"))
+        p.queue_reviews(CLEAN)
+        self.assertEqual(read_these(self.merged(p)), [
+            "- tests/test_old.py (deleted): a test file is deleted: what it checked, nothing checks from now on"
+            " (the change)",
+            "- tests/test_calc.py:8 (removed): a test is removed: what it checked, nothing checks from now on (the change)",
+            # calc.py 1 and 1; test_moved.py 5 added; test_calc.py 8 removed, 1 listed; test_old.py listed whole.
+            "Not listed: 6 added and 8 removed lines. " + LOOKED])
+
+    def test_a_file_deleted_on_a_kinds_path_is_listed_as_deleted(self):
+        p = self.fixture(config=CONFIG + '[kinds]\naccess = ["src/auth/**"]\n',
+                         files={"src/auth/tokens.py": "def check(token):\n    return token == 'x'\n"})
+        p.add(ticket(tier="PERSON", front=('person_reason = "access: src/auth/tokens.py"',)))
+        p.rail("next")
+        p.fix_calc("1")
+        os.remove(os.path.join(p.worktree("1"), "src/auth/tokens.py"))
+        p.queue_reviews(CLEAN, CLEAN)
+        self.assertEqual(p.rail("advance", "1")["reason"]["code"], "MERGE_BY_PERSON")
+        p.rail("accept", "1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        self.assertEqual(read_these(message(p)), [
+            "- [ ] src/auth/tokens.py (deleted): access: this file is on [kinds] access, and the change deletes it; a"
+            " revert doesn't undo a change of that kind (the tier)",
+            "Not listed: 1 added and 1 removed lines. " + LOOKED])
+
     def test_an_amended_done_contract_on_an_auto_ticket_is_on_the_list(self):
         p = self.fixture()
         p.add(ticket())
@@ -110,6 +153,39 @@ class Body(RailTest):
                                     " first check passed for a wrong reason (an amend)")
 
 
+class Evidence(RailTest):
+    def test_only_the_last_ship_is_shown_folded_and_the_earlier_failure_is_said(self):
+        p = self.fixture()
+        p.add(ticket())
+        p.rail("next")
+        p.rail("advance", "1", expect=3)  # add still subtracts: the check fails, and the ship stops there
+        p.fix_calc("1")
+        p.queue_reviews(CLEAN)
+        p.rail("advance", "1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        evidence = message(p).split("## Evidence\n", 1)[1].split("\n## ", 1)[0]
+        self.assertTrue(evidence.startswith(
+            "All 7 steps of the last ship passed. Before it, 1 ship ran, failing at check: " + CHECK_ADD + ": exit 1 (once).\n\n"
+            "| Step | Status |\n|---|---|\n| review | ran, 1 run by fake-model, no findings |\n\n"
+            "<details><summary>Every step of the last ship</summary>\n\n| Step | Status |\n|---|---|\n"
+            "| ticket-lint | ran, pass |\n"), evidence)
+        # Each step once: the failed ship's rows are not glued onto the passing one's.
+        self.assertEqual(evidence.count("| ticket-lint |"), 1, evidence)
+        self.assertEqual(evidence.count(f"| check: {CHECK_ADD} | ran, pass |"), 1, evidence)
+        self.assertNotIn("fail", evidence.split("<details>", 1)[1])
+        self.assertTrue(evidence.rstrip().endswith("</details>"), evidence)
+
+    def test_the_first_ship_says_so(self):
+        p = self.fixture()
+        p.add(ticket())
+        p.rail("next")
+        p.fix_calc("1")
+        p.queue_reviews(CLEAN)
+        p.rail("advance", "1")
+        p.rail("advance", "1")
+        self.assertIn("## Evidence\nAll 7 steps of the last ship passed. It was the ticket's first ship.\n", message(p))
+
+
 class OnGitHub(RailTest):
     def shipped(self, a, github, code, **kw):
         a.add(ticket(**kw))
@@ -122,15 +198,47 @@ class OnGitHub(RailTest):
     def test_an_auto_ticket_with_a_list_merges_with_its_items_on_their_lines_and_no_label_for_a_person(self):
         a, b, github = self.github_pair()
         self.shipped(a, github, "def add(a, b):\n    # SHORTCUT(1): ints only; use Decimal for money\n    return a + b\n")
-        self.assertIn("## Read these\n- src/calc.py:2: # SHORTCUT(1): ints only; use Decimal for money (a marker)\n"
-                      "1 other changed line: checked by verify, 1 check and the reviewer.\n\n## Why", github.pr(1)["body"])
+        body = github.pr(1)["body"]
+        found = re.search(r"## Read these\n- \[src/calc\.py:2\]\(https://github\.com/acme/app/blob/([0-9a-f]{40})/src/calc\.py"
+                          r"#L2\): # SHORTCUT\(1\): ints only; use Decimal for money \(a marker\)\n"
+                          r"Not listed: 1 added and 1 removed lines\. " + re.escape(LOOKED) + r"\n\n## Why", body)
+        self.assertTrue(found, body)
+        # The link is to a commit GitHub has, whose line 2 is the item's line.
+        shown = git_bare(github, "show", f"{found.group(1)}:src/calc.py").splitlines()
+        self.assertEqual(shown[1], "    # SHORTCUT(1): ints only; use Decimal for money")
         self.assertEqual(a.rail("advance", "1")["state"], "merged")
         # Nothing asks a person to read a merged AUTO ticket: the list is in the description and the squash message.
         self.assertEqual([name for name in github.pr(1)["labels"] if name not in ("rail",)], [])
         comments = github.read()["line_comments"]["1"]
         self.assertEqual([(c["path"], c["line"]) for c in comments], [("src/calc.py", 2)])
         self.assertEqual(comments[0]["body"], "# SHORTCUT(1): ints only; use Decimal for money (a marker)\n\n<!-- rail -->")
-        self.assertIn("## Read these\n- src/calc.py:2:", bare_message(github))
+        self.assertIn("## Read these\n- [src/calc.py:2](https://github.com/acme/app/blob/", bare_message(github))
+
+    def test_lines_a_person_ticket_removes_on_a_kinds_path_are_listed_and_commented_on_the_bases_side(self):
+        auth = "def allowed(user):\n    if user is None:\n        return False\n    return user.get('admin', False)\n"
+        a, b, github = self.github_pair(config=CONFIG + '[kinds]\naccess = ["src/auth/**"]\n',
+                                        files={"src/auth/check.py": auth})
+        allowed = "python3 -c \"import sys; sys.path.insert(0, 'src/auth'); import check; assert check.allowed({'admin': 1})\""
+        a.add(ticket(tier="PERSON", check=allowed, front=('person_reason = "access: src/auth/check.py"',)))
+        a.rail("next")
+        a.write("src/auth/check.py", "def allowed(user):\n    return user.get('admin', False)\n", base=a.worktree("1"))
+        a.queue_reviews(CLEAN, CLEAN)
+        a.rail("advance", "1")
+        github.ci("1-fix-add", "success")
+        self.assertEqual(a.rail("next")["waits"][0]["needs"], "MERGE_BY_PERSON")
+        body = github.pr(1)["body"]
+        found = re.search(r"- \[ \] \[src/auth/check\.py:2-3 \(removed\)\]\(https://github\.com/acme/app/blob/([0-9a-f]{40})"
+                          r"/src/auth/check\.py#L2-L3\): access: lines removed from this file on \[kinds\] access, and a"
+                          r" revert doesn't undo a change of that kind \(the tier\)\n", body)
+        self.assertTrue(found, body)
+        # The removed lines link to the base's file, where they still are.
+        self.assertEqual(git_bare(github, "show", f"{found.group(1)}:src/auth/check.py").splitlines()[1:3],
+                         ["    if user is None:", "        return False"])
+        self.assertIn("Not listed: no other line.", body)  # the change only removes those two lines
+        comments = github.read()["line_comments"]["1"]
+        self.assertEqual([(c["path"], c["line"], c["side"]) for c in comments], [("src/auth/check.py", 2, "LEFT")])
+        a.rail("next")
+        self.assertEqual(len(github.read()["line_comments"]["1"]), 1)  # once per patch, on either side
 
     def test_an_auto_ticket_with_nothing_to_read_gets_no_label_and_no_comment(self):
         a, b, github = self.github_pair()
@@ -149,8 +257,13 @@ class OnGitHub(RailTest):
         waiting = a.rail("next")
         self.assertEqual(waiting["waits"][0]["needs"], "MERGE_BY_PERSON")
         body = github.pr(1)["body"]
-        self.assertIn("- The ticket: the ticket is PERSON as it was written: money: src/calc.py (the tier)", body)
-        self.assertIn("- src/calc.py:2: return a + b # TODO(7): floats (a marker)", body)
+        # It opens with the box that says a person merges, and why; each item is a box the person ticks.
+        self.assertTrue(body.startswith("> [!WARNING]\n> A person merges this change. It does what a revert doesn't"
+                                        " undo: `money`. Tick each item under Read these as you read it.\n\n"
+                                        "## Read these\n"), body)
+        self.assertIn("- [ ] The ticket: the ticket is PERSON as it was written: money: src/calc.py (the tier)", body)
+        self.assertRegex(body, r"- \[ \] \[src/calc\.py:2\]\(https://github\.com/acme/app/blob/[0-9a-f]{40}/src/calc\.py"
+                               r"#L2\): return a \+ b # TODO\(7\): floats \(a marker\)")
         self.assertEqual(len(github.read()["line_comments"]["1"]), 1)
         a.rail("next")
         self.assertEqual(len(github.read()["line_comments"]["1"]), 1)  # once per patch, however many runs pass
@@ -182,10 +295,13 @@ class Init(RailTest):
         self.assertFalse(os.path.exists(p.path(".gitattributes")))
 
 
-def bare_message(github):
+def git_bare(github, *args):
     import subprocess
-    return subprocess.run(["git", "--git-dir", github.read()["bare"], "log", "-1", "--format=%B", "main"],
-                          capture_output=True, text=True).stdout
+    return subprocess.run(["git", "--git-dir", github.read()["bare"], *args], capture_output=True, text=True).stdout
+
+
+def bare_message(github):
+    return git_bare(github, "log", "-1", "--format=%B", "main")
 
 
 def cli_note(p):
