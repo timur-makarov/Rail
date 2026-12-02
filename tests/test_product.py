@@ -405,18 +405,17 @@ class Bar(ProductTest):
         self.assertIn("cli: calc.py add 2 3 printed '6', wanted '5'", found["product:cli"][1])
 
     def test_the_init_task_asks_for_the_product_its_surfaces_and_what_is_built_for_agents(self):
-        for cloud in (False, True):
-            p = self.fixture("cloud" if cloud else "local", init=False, tree=PRODUCT)
-            p.git("add", "-A")
-            p.git("commit", "--quiet", "-m", "start")
-            p.rail("init")
-            brief = p.rail("next", cloud=cloud)["action"]["brief"]
-            self.assertIn("The product. When users reach what this repository holds, say in .rail/config.toml how", brief)
-            self.assertIn("one [[surfaces]] entry for each way users", brief)
-            self.assertIn("Ask what the product has that is built for\n   agents", brief)
-            self.assertIn("that is a surface of kind\n   `agent` with its own check", brief)
-            self.assertIn("file one ticket for each `ticket` line with rail add", brief)
-            self.assertIn("list each `grant` line in the pull request" if cloud else "tell the person each `grant` line", brief)
+        p = self.fixture(init=False, tree=PRODUCT)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        p.rail("init")
+        brief = p.rail("next")["action"]["brief"]
+        self.assertIn("The product. When users reach what this repository holds, say in .rail/config.toml how", brief)
+        self.assertIn("one [[surfaces]] entry for each way users", brief)
+        self.assertIn("Ask what the product has that is built for\n   agents", brief)
+        self.assertIn("that is a surface of kind\n   `agent` with its own check", brief)
+        self.assertIn("file one ticket for each `ticket` line with rail add", brief)
+        self.assertIn("list each `grant` line in the pull request", brief)
 
     def test_the_sweep_lists_a_missing_piece_for_a_ticket_once(self):
         p = self.product(config=BASE + SURFACES + "\n[sweep]\nevery = 0\n")

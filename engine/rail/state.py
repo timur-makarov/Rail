@@ -376,8 +376,8 @@ class Facts:
     @property
     def held(self):
         """Another session's work in flight. Its claim holds while the ticket keeps moving: after
-        claim.stale_minutes with no event, the session is taken to have ended (a cloud VM is reclaimed, a laptop
-        closes), and the next session to look resumes the ticket."""
+        claim.stale_minutes with no event, the session is taken to have ended (a cloud VM is reclaimed, a runner
+        stops), and the next session to look resumes the ticket."""
         if not (self.claimed_elsewhere and self.in_flight):
             return False
         quiet = self.quiet_minutes

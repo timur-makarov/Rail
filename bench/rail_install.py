@@ -35,10 +35,11 @@ def seeded(root, base):
 
 
 def rail_env(base, home=None):
-    """What a rail command needs: no cloud flows, nothing of the forge."""
+    """What a rail command needs: a cloud session's machine, the only kind besides a runner that Rail runs on, and
+    nothing of the forge."""
     env = dict(base)
-    env["RAIL_CLOUD"] = "0"
-    for key in ("GITHUB_ACTIONS", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_REMOTE", "RAIL_TICKET", "RAIL_WORKER"):
+    env["CLAUDE_CODE_REMOTE"] = "true"
+    for key in ("GITHUB_ACTIONS", "CLAUDE_CODE_REMOTE_SESSION_ID", "RAIL_TICKET", "RAIL_WORKER"):
         env.pop(key, None)
     if home:
         env["HOME"] = home

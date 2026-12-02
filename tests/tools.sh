@@ -11,9 +11,8 @@
 # In a cloud environment for work on Rail, the setup script is one line, run from the folder that holds the
 # repositories:
 #
-#   [ -f Rail/tests/tools.sh ] && RAIL_CLOUD=1 bash Rail/tests/tools.sh || true
+#   [ -f Rail/tests/tools.sh ] && bash Rail/tests/tools.sh || true
 #
-# On a person's own machine it installs nothing: it lists what is missing and how this file would install it.
 # A tool that is on PATH already is left alone, and an install that fails prints "skipped: NAME" and goes on, so
 # the script never stops a session from starting. It always exits 0.
 #
@@ -31,15 +30,9 @@ gremlins|go mutation|GOBIN=/usr/local/bin go install github.com/go-gremlins/grem
 cargo-mutants|rust mutation|cargo install --locked cargo-mutants
 '
 
-made_for_the_work() {
-  case "${RAIL_CLOUD:-}" in 1 | true) return 0 ;; 0 | false) return 1 ;; esac
-  [ "${CLAUDE_CODE_REMOTE:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]
-}
-
 # Rail's own list first: uv is on it, and the tools installed with uv come after it.
 ENGINE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../engine" && pwd)"
-if made_for_the_work; then INSTALL=1; else INSTALL=0; fi
-python3 - "$ENGINE" "$INSTALL" <<'PY'
+python3 - "$ENGINE" <<'PY'
 import sys
 
 sys.path.insert(0, sys.argv[1])
@@ -48,9 +41,6 @@ from rail import toolbox
 for name in toolbox.catalog():
     if toolbox.present(name):
         print(f"present: {name}")
-    elif sys.argv[2] != "1":
-        print(f"missing: {name} (Rail's list). This is your own machine, so nothing is installed; "
-              f"this file would run: {toolbox.line(name)}")
     else:
         ok, output = toolbox.install(name, 900)
         print(f"installed: {name}" if ok else f"skipped: {name} (Rail's list): {output.strip().splitlines()[-1]}")
@@ -60,8 +50,6 @@ echo "$TOOLS" | while IFS='|' read -r name use command; do
   [ -n "$name" ] || continue
   if command -v "$name" >/dev/null 2>&1; then
     echo "present: $name"
-  elif ! made_for_the_work; then
-    echo "missing: $name ($use). This is your own machine, so nothing is installed; this file would run: $command"
   elif output=$(eval "$command" 2>&1) && command -v "$name" >/dev/null 2>&1; then
     echo "installed: $name"
   else

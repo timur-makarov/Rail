@@ -86,7 +86,6 @@ One name, spelled the same, in each place that applies.
 | `.worktreeinclude` | the line `.env`, when the project keeps keys there and the line is missing | yours |
 | `.mcp.json` | for an MCP server: the server under the same name, reading the key from the variable | yours |
 | `.github/workflows/rail.yml` | for `ci = true` only: one line for the name (section 6) | yours |
-| A person's own machine | the value, in the shell that starts the agent or in the project's `.env` | a person's |
 | The cloud environment | the value, as an environment variable in the environment's settings | a person's |
 | The repository's Actions secrets | for `ci = true` only: the value | a person's |
 

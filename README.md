@@ -2,7 +2,8 @@
 
 Rail keeps coding agents on a railroad: it says what is legal next, what counts as done, and when a person
 must act. The agent writes the code; the engine owns ticket state. It is built for git, GitHub and Claude
-Code, first of all for Claude Code cloud sessions, and for macOS and Linux, with Python 3.11 or newer.
+Code, and it runs only in Claude Code cloud sessions and on GitHub Actions runners, machines made for the run,
+on Linux with Python 3.11 or newer. On any other machine it refuses in one line (`rail docs cloud`).
 It serves projects in Python, TypeScript, Rust and Go first, and one repository may hold several of them: Rail
 finds the projects from the tracked manifests each time, and a ticket sets up and checks only the ones its
 change reaches (`rail docs languages`).
@@ -182,26 +183,6 @@ with the label `rail:stop`: nothing moves until you close it. To take a merged t
 `rail:revert` to its merged pull request: Rail files the revert as a ticket. To have a ticket taken before
 the others, add the label `rail:first` to its pull request or its issue. `rail docs cloud` has the rest.
 
-## Start on your own machine
-
-```bash
-git clone https://github.com/timur-makarov/Rail ~/rail && ~/rail/install
-```
-
-```bash
-cd /path/to/project && rail init
-```
-
-`install` links `rail` into `~/.local/bin`; there is no package. `rail init` copies the engine into `.rail/`,
-adds a `## Rail` section to `AGENTS.md`, merges hooks and guard rules into `.claude/settings.json`, and adds
-the `rail` workflow. It never overwrites a file of yours. Then open Claude Code in the project and ask it to
-run `rail next`: the first answer is the init task, which proposes the project's checks, its map and its
-`[kinds]` for you to confirm. Rail installs the tools its own commands name (linters, type checkers, audit
-tools, the secret scan), pinned and with no root, into `~/.local/bin`, on your machine as in a cloud session. It
-installs no language toolchain: Python, Node, Rust and Go are yours to install, and `rail doctor` names what is
-missing. On your own machine nothing runs as root, and the guard asks before `sudo` and other commands that
-could hurt your machine.
-
 ## The checks Rail brings, and what Semgrep's rules ask of you
 
 A project in Python, TypeScript, Rust or Go gets these with no line in its config (`rail docs sensors`,
@@ -293,12 +274,11 @@ the pages, which are also in [`engine/docs/`](engine/docs):
 optional features; `tests/` holds the end-to-end tests: `python3 tests/run.py` runs them on several workers,
 and `python3 -m unittest discover -s tests` one after another. `python3 tests/run.py --languages` takes a
 small real project in each language from `rail init` through a ticket for each feature, with stand-ins for
-the worker and the reviewer; a check whose tool the machine lacks is left out and printed as "not run". [`tests/tools.sh`](tests/tools.sh) installs those tools on a machine
-made for the work, and on your own machine only lists what is missing. A cloud environment for work on Rail
-itself needs one line as its setup script:
+the worker and the reviewer; a check whose tool the machine lacks is left out and printed as "not run". [`tests/tools.sh`](tests/tools.sh) installs those tools. A cloud
+environment for work on Rail itself needs one line as its setup script:
 
 ```bash
-[ -f Rail/tests/tools.sh ] && RAIL_CLOUD=1 bash Rail/tests/tools.sh || true
+[ -f Rail/tests/tools.sh ] && bash Rail/tests/tools.sh || true
 ```
 
 `CHANGELOG.md` says why each change was made.

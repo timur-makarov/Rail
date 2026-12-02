@@ -18,7 +18,7 @@ from .table import render as render_brief
 from .ticket import TIERS, Ticket, branch_name, highest, lint, rank, with_field, with_id, with_tier
 from .forge import ENGINE_MARK, TRUSTED, ForgeError, RateLimited
 from .hidden import strip_hidden
-from .util import RailError, age, cloud, could_not_run, disposable, match_any, parse_iso, session_url, shell
+from .util import OUTSIDE, RailError, age, cloud, could_not_run, machine, match_any, parse_iso, session_url, shell
 
 VERBS = ("init", "add", "adopt", "accept", "amend", "answer", "next", "advance", "status", "context", "drop", "doctor", "ci",
          "consult", "docs", "intake", "sweep", "source", "provision", "save", "sensors", "stats", "work")
@@ -298,7 +298,7 @@ def restart_branch(project, f, run):
     secret or the mistake is. The old branch and its pull request are closed."""
     t, q = f.t, f.restart_due
     ensure_local(project, t)
-    root, old, old_remote = project.root, t.branch, t.remote_branch
+    root, old = project.root, t.branch
     old_tip, base_tip = gitx.rev(t.ref, root), gitx.rev(project.base_ref, root)
     taken = {line.rsplit("/", 1)[-1] for line in gitx.out(["for-each-ref", "--format=%(refname)"], root).splitlines()}
     name = started_again(old)
@@ -331,10 +331,6 @@ def restart_branch(project, f, run):
         project.forge.comment(f.pr["number"], f"Ticket {t.id} goes on, on the branch `{name}`: {why}, so the work starts"
                                               f" again from `{project.base}`.\n{ENGINE_MARK}")
         project.forge.update_pr(f.pr["number"], state="closed")
-    if old_remote and project.remote and project.online and not cloud():
-        # Not from a cloud session, whose git access can't delete a branch: there the old branch stays on the
-        # remote, closed, and the engine reads the new one.
-        gitx.push(root, project.remote, f":refs/heads/{old_remote}")
     run.steps.append({"step": "restart", "status": "ran", "result": "pass", "detail": f"{old} -> {name}"})
     return True
 
@@ -2108,8 +2104,7 @@ def cmd_init(args):
             except forge.ForgeError as e:
                 receipts.append({"step": "labels", "status": "unavailable", "detail": str(e)})
     brief = ("Rail is installed. Next: rail next, which returns the init task: the project's commands, ## Areas,"
-             " [kinds] and rules. " + ("In this cloud session you set them up and the person confirms by merging one"
-                                          " pull request." if cloud() else "You propose each and the person confirms."))
+             " [kinds] and rules. You set them up and the person confirms by merging one pull request.")
     return answer(code="INITIALISED", owner="agent", action={"kind": "script", "brief": brief, "command": "rail next"},
                   steps_=receipts, root=root)
 
@@ -2119,7 +2114,7 @@ def init_task(project):
     if gitx.read_blobs([f"{project.base_ref}:.rail/config.toml"], project.root).get(f"{project.base_ref}:.rail/config.toml"):
         return None
     from .init import found_line
-    found = {"cloud": cloud(), "base": project.base, "depth": project.config["map"]["depth"],
+    found = {"base": project.base, "depth": project.config["map"]["depth"],
              "tools": tools.found_line(project.root), "projects": found_line(project.layout().projects)}
     action = {"kind": "agent_task", "brief": render_brief("INIT_TASK", found), "facts": found}
     named = guide(project, "INIT_TASK", action)  # no ticket, so no event
@@ -2361,7 +2356,7 @@ def _provision_wanted(project):
     """The hash of what provision does on this kind of machine: the project's command, and in a cloud session
     Rail's own part (the link and the machine's hooks)."""
     import hashlib
-    command = project.config["commands"]["provision"] if disposable() else ""
+    command = project.config["commands"]["provision"]
     machine = MACHINE_SETUP if _sets_up_machine(project) else ""
     if not command and not machine:
         return None  # nothing to do here
@@ -2456,13 +2451,12 @@ def install_machine(project, run):
 
 
 def run_provision(project, run):
-    """What a machine gets: on a cloud machine Rail's own part; on a machine made for the work [commands]
-    provision as root; on every machine each listed tool the repository's commands name and the machine lacks.
-    Notes that it ran. Returns whether it passed."""
+    """What a machine gets: in a cloud session Rail's own part; then [commands] provision as root, and each listed
+    tool the repository's commands name and the machine lacks. Notes that it ran. Returns whether it passed."""
     import shlex
 
     passed = install_machine(project, run) if _sets_up_machine(project) else True
-    command = project.config["commands"]["provision"] if disposable() else ""
+    command = project.config["commands"]["provision"]
     if passed and command:
         as_root = command
         if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
@@ -2490,7 +2484,7 @@ def provision_task(project):
     """In a cloud session, `next` waits for the project's own provision command: the checks need what it installs.
     Rail's own part, the link and the machine's hooks, is the environment's setup script's to do. A session may be
     refused the change to its own settings, and work must not wait for that."""
-    if not cloud() or not project.config["commands"]["provision"] or provisioned(project):
+    if not project.config["commands"]["provision"] or provisioned(project):
         return None
     from . import docs
 
@@ -2502,28 +2496,13 @@ def provision_task(project):
 
 
 def cmd_provision(project, args):
-    """Get a machine ready for the work. On every machine: install each tool Rail lists that the repository's
-    commands name and the machine lacks, with no root, into the tools folder. On a machine made for the work (a
-    cloud session, a CI runner) also: link rail and write the machine's hooks, and run [commands] provision as
-    root, once per machine. On a person's own machine that line never runs."""
+    """Get the machine ready for the work: install each tool Rail lists that the repository's commands name and the
+    machine lacks, with no root, into the tools folder; run [commands] provision as root, once per machine; and in a
+    cloud session link rail and write the machine's hooks."""
     from . import toolbox
 
-    command = project.config["commands"]["provision"]
     run = steps.Run(project, type("T", (), {"id": ""})())
     lacking = toolbox.missing(project)
-    if not disposable():
-        passed = run_provision(project, run)
-        installed = next((s["detail"] for s in run.steps if s["step"] == "tools" and s.get("result") == "pass"), "")
-        if not passed:
-            return answer(owner="agent", code="PROVISION_FAILED", steps_=run.steps, cwd=".",
-                          action={"kind": "agent_task", "brief": f"A tool could not be installed:\n{run.failure[1]}\n\n"
-                                  "rail doctor lists the tools and the toolchains. Rail installs no toolchain."})
-        brief = ((f"Rail {installed}." if installed else
-                  "Every tool Rail lists that this repository's commands name is on this machine.")
-                 + (" This is your own machine, so [commands] provision does not run here. In a cloud session and in"
-                    f" CI it runs:\n  {command}\nInstall what it installs your own way." if command else ""))
-        return answer(owner="person" if command else "none", code="PROVISION_LOCAL", steps_=run.steps,
-                      action={"kind": "person_wait" if command else "rest", "brief": brief})
     if _provision_wanted(project) is None and not lacking:
         other = ("" if not cloud() or _sets_up_machine(project) else
                  " The link and the machine's hooks call the engine in the project's own checkout, and that one isn't"
@@ -2605,7 +2584,7 @@ def cmd_ci(project, args):
     changed = project.changed_files(head)
     from . import toolbox
     wanted = project.config["commands"]["provision"] and not provisioned(project)
-    if disposable() and (wanted or toolbox.missing(project)):
+    if wanted or toolbox.missing(project):
         # The runner is made for this run, like a cloud VM: it gets the same tools before any check needs them.
         if not run_provision(project, run):
             return answer(nn, code="CI_FAIL", action={"kind": "rest", "brief": f"Failed at 'provision':\n{run.failure[1]}"},
@@ -2821,6 +2800,8 @@ def main(argv=None):
             args.ticket = args.ticket_opt
         if args.verb == "hook":
             return hooks.run(args.name, args.machine)
+        if machine() is None and args.verb != "docs":
+            raise RailError(OUTSIDE, code="NOT_CLOUD")
         if os.environ.get("RAIL_WORKER") and args.verb in ("advance", "next", "work", "save"):
             from .work import refusal
             raise RailError(refusal(args.verb), code="WORKER_RUN")

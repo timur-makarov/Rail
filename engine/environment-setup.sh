@@ -8,7 +8,8 @@
 # .rail/config.toml, which installs what its checks need. What a project needs is written there, not here.
 #
 # A repository without Rail is skipped, and a provision that fails does not stop the session from starting:
-# `rail doctor` then says what is missing.
+# `rail doctor` then says what is missing. Rail runs only in a cloud session or on a CI runner; the script names
+# the cloud itself, since a session's variables may not reach it.
 for d in */; do
-  [ -x "$d.rail/bin/rail" ] && (cd "$d" && RAIL_CLOUD=1 .rail/bin/rail provision) || true
+  [ -x "$d.rail/bin/rail" ] && (cd "$d" && CLAUDE_CODE_REMOTE=true .rail/bin/rail provision) || true
 done

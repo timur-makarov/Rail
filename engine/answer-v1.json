@@ -313,6 +313,7 @@
               "NOTHING_TO_AMEND",
               "NOT_ADOPTABLE",
               "NOT_A_PROJECT",
+              "NOT_CLOUD",
               "NO_BRANCH",
               "NO_COMMITS",
               "NO_FINDING",
@@ -1040,17 +1041,12 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "cloud",
           "base",
           "depth",
           "tools",
           "projects"
         ],
         "properties": {
-          "cloud": {
-            "type": "boolean",
-            "description": "A cloud session, where the agent sets up and a person confirms by merging one pull request."
-          },
           "base": {
             "type": "string"
           },
@@ -1209,17 +1205,6 @@
       ],
       "kinds": [
         "agent_task"
-      ]
-    },
-    "PROVISION_LOCAL": {
-      "says": "rail provision on a person's own machine installs nothing.",
-      "owners": [
-        "person",
-        "none"
-      ],
-      "kinds": [
-        "person_wait",
-        "rest"
       ]
     },
     "REBASE_BEHIND": {
@@ -2098,8 +2083,7 @@
             "type": "string",
             "enum": [
               "cloud",
-              "ci",
-              "own"
+              "ci"
             ],
             "description": "The kind of machine, which says where a name is set."
           },

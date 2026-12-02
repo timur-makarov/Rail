@@ -779,9 +779,8 @@ def _render_waiting_person(x):
 
 def _render_init(x):
     """The init task: the project's commands, areas, kinds and rules, set up by the agent and confirmed by a person."""
-    from .init import INIT_TASK, INIT_TASK_CLOUD
-    return (INIT_TASK_CLOUD if x["cloud"] else INIT_TASK).format(base=x["base"], depth=x["depth"], tools=x["tools"],
-                                                                 projects=x["projects"])
+    from .init import INIT_TASK
+    return INIT_TASK.format(base=x["base"], depth=x["depth"], tools=x["tools"], projects=x["projects"])
 
 
 def _next_ticket(x):

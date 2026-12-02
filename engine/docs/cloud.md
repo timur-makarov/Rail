@@ -1,15 +1,17 @@
 # Rail in a Claude Code cloud session
 
-A cloud session is Rail's standard place to work: a machine made for the session, with the repository
-cloned fresh, that nobody owns. Rail treats it differently from your own computer. `rail doctor` says which
-of the two it is on.
+A cloud session is Rail's place to work: a machine made for the session, with the repository cloned fresh,
+that nobody owns. Rail runs there and on a GitHub Actions runner, and nowhere else: on any other machine
+every verb but `rail docs` answers `NOT_CLOUD` in one line and exits 2, and the hooks stay out of the way of
+a person's own Claude Code session. A session's machine says it is one with `CLAUDE_CODE_REMOTE=true`, a
+runner with `GITHUB_ACTIONS=true`.
 
-| | In a cloud session | On your own machine |
-|---|---|---|
-| Tools the checks need | Rail installs the tools it lists, with no root (`rail docs languages`). `[commands] provision` installs the rest: it runs as root, once per machine | Rail installs the tools it lists, with no root. You install the rest; `rail provision` shows the command and never runs it |
-| Setting the project up | The agent does it all and opens one pull request; you confirm by merging it | The agent proposes each choice and you confirm it |
-| Guard | The rules that protect the rail stay: no force push, no push to the base branch, no merge outside the engine, no journal edits, no `.env` | The same, plus asks before `sudo`, `git reset --hard`, `git clean -f` and `rm -r` outside the worktree, and no download piped into a shell |
-| A person's acts | On GitHub: the label `rail:go`, a comment, the merge button | The same, or `rail accept` in the terminal |
+| | What Rail does there |
+|---|---|
+| Tools the checks need | Rail installs the tools it lists, with no root (`rail docs languages`). `[commands] provision` installs the rest: it runs as root, once per machine |
+| Setting the project up | The agent does it all and opens one pull request; you confirm by merging it |
+| Guard | The rules that protect the rail: no force push, no push to the base branch, no merge outside the engine, no journal edits, no `.env` |
+| A person's acts | On GitHub: the label `rail:go`, a comment, the merge button. With no remote, `rail accept` |
 
 ## Set up, once
 
@@ -69,8 +71,8 @@ starts from the last save.
 ## Run with no session open
 
 Unattended work runs in the cloud, and only there: a scheduled task starts a runner session, on a schedule
-or on a GitHub event. A session on your own machine is for work you drive yourself: free work, grilling a
-ticket, `rail next --ticket NN`, `rail adopt`.
+or on a GitHub event. A session you open yourself is for work you drive: free work, grilling a ticket,
+`rail next --ticket NN`, `rail adopt`.
 
 Make one scheduled task for the repository, on the environment from step 4, with this prompt:
 
@@ -140,8 +142,7 @@ The source only files tickets. The runner above picks them up on its own schedul
   any session sees it. GitHub doesn't notify you about pull requests made with your own token, so the search
   is how you find every wait.
 - **Waits are named.** A runner ends its turn by saying which tickets wait for a person, and
-  the Claude app notifies you. In a session on your own machine, the `notify` hook pings the desktop once
-  for each new wait while Claude sits idle.
+  the Claude app notifies you.
 - **Answer from any device.** Every act below is on GitHub, so the GitHub app or a browser is enough.
 - **Approve or continue:** add the label `rail:go` to the pull request. A comment you leave there reaches
   the agent as your note. Don't merge a contract pull request: it holds only the contract. If you do, Rail

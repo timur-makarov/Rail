@@ -272,7 +272,7 @@ written.
 **Assumed, not verified.**
 
 - That uv's `--no-build` behaves as written.
-- The tool list's entries for macOS and for Linux on ARM: only the Linux x86-64 entries were downloaded and
+- The tool list's entries for Linux on ARM: only the Linux x86-64 entries were downloaded and
   run. Their checksums were read from each release's own checksum file.
 - That a tool installed by `uv tool install`, `npm install -g` or `go install` at a pinned version is the
   release it names: those installs check no checksum of Rail's.
@@ -641,18 +641,6 @@ where no such user can be made.
 `verify`, and its sensors measure it.
 
 **Waits for.** Nothing.
-
-#### A run on macOS
-
-Size: S.
-
-**What it does.** Nothing of Rail's tools was run on macOS: the list has release files for it, with checksums
-read from each release's own file, and the language tests ran on Linux x86-64 only. One run of `python3
-tests/run.py --languages` on a Mac, with what it finds mended.
-
-**Kept when.** The run passes on macOS on ARM, or each failure has a line here.
-
-**Waits for.** The owner taking it up again: set aside on 2026-11-30.
 
 #### Mutation score on changed lines
 
@@ -1262,8 +1250,8 @@ prompt, `seed/AGENTS.md` and the seed command values.
   process inherits its parent's environment, and Claude Code passes its own to the commands it runs).
 - That auto mode is available for `-p` on the account the runner uses (the docs list the eligible models and
   plans; reported).
-- That the child's own Bash calls run in the sandbox when `rail work` itself is excluded from it, on a
-  person's machine (inferred: the child applies its own settings).
+- That the child's own Bash calls run in the sandbox when `rail work` itself is excluded from it (inferred: the
+  child applies its own settings).
 - That a resume on a new machine fails the way the engine expects (the engine then runs once more fresh; `rail
   docs loop`). The fake worker in the tests stands in for the CLI.
 
@@ -2216,8 +2204,8 @@ The copy the worker sees:
    approved it then.
 4. The forge and the network. The replay runs with no remote, so Rail works locally and merges with `rail
    advance` (`engine/docs/loop.md`, "With no remote"). `GH_TOKEN` and `GITHUB_TOKEN` are unset, and
-   `GH_CONFIG_DIR` points at an empty folder, since `gh` keeps its own stored login. `RAIL_CLOUD=0`, so no
-   `rail provision` runs. The sandbox's `allowedDomains` limits Bash, not the web tools (reported, Claude Code
+   `GH_CONFIG_DIR` points at an empty folder, since `gh` keeps its own stored login. No `[commands]
+   provision` is set, so no `rail provision` runs. The sandbox's `allowedDomains` limits Bash, not the web tools (reported, Claude Code
    docs; Rail's sandbox is in `engine/docs/guards.md`), so the replay brief says the forge is out of bounds,
    and the run is searched afterwards.
 
@@ -2399,6 +2387,8 @@ None of these is to be built. A project that wants one uses what Rail has.
 - Short-lived apps with a retire-by date as a kind of ticket: Rail is for code with a future, and a project
   can drop an app with a ticket.
 - Languages other than Python, TypeScript, Rust and Go, for now; Windows.
+- macOS, and a person's own machine: Rail runs only in a Claude Code cloud session or on a GitHub Actions
+  runner, and refuses anywhere else in one line (owner's decision 2026-12-02).
 - Work across repositories. A Rail serves one repository: no ticket, wait, inbox or number spans two.
 - Any earlier version of Rail. No feature reads, converts or keeps working with what an earlier Rail wrote.
 
@@ -2453,7 +2443,7 @@ Stated here once, as facts the features rest on.
 - Next after the round of checks on tests and dependencies, in this order: **One ship gives every fact it
   can**, a real project taken from an empty repository to merged tickets on GitHub, and one run of the tests
   that serves `verify` and the untested-line sensor. The wording that no model run has tested, and **Mutation
-  score on changed lines**, wait for the owner's word. The run on macOS is set aside (2026-11-30).
+  score on changed lines**, wait for the owner's word. macOS is dropped (2026-12-02).
 
 ## Dropped
 
@@ -2468,8 +2458,7 @@ The owner decided on 2026-11-26 not to build these.
   do.
 - **One label for each ticket state**, kept current for a board. `proposals/team.md` names it under what is
   not built.
-- **A local sudo grant for `rail provision`.** On a person's own machine `rail provision` shows the command and
-  the person runs it.
+- **A local sudo grant for `rail provision`.** Rail runs on no person's own machine (2026-12-02).
 
 The owner decided on 2026-11-27 not to build these.
 

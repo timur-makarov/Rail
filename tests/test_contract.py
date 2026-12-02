@@ -38,7 +38,7 @@ def events(p, branch="1-fix-add", nn="1"):
 def rail_with_stdin(p, text, *args):
     """`rail ARGS --json` with `text` on stdin, in the environment Fixture.rail gives a command."""
     env = {k: v for k, v in os.environ.items() if k not in ("RAIL_TICKET", "GITHUB_ACTIONS", "CLAUDE_CODE_REMOTE_SESSION_ID")}
-    env.update(RAIL_CLOUD="0", CLAUDE_CODE_SESSION_ID="session-a", RAIL_FAKE_REVIEWS=p.reviews, RAIL_FAKE_LOG=p.review_log)
+    env.update(CLAUDE_CODE_REMOTE="true", CLAUDE_CODE_SESSION_ID="session-a", RAIL_FAKE_REVIEWS=p.reviews, RAIL_FAKE_LOG=p.review_log)
     result = subprocess.run([sys.executable, RAIL, *args, "--json"], cwd=p.root, input=text, capture_output=True,
                             text=True, env=env)
     answer = json.loads(result.stdout)

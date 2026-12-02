@@ -26,7 +26,7 @@ verify = ""                               # reader: ship and CI, after each proj
                                           # worked out from the tracked manifests, each with its language's setup and
                                           # verify: rail doctor prints them (rail docs languages)
 provision = ""                            # reader: rail provision, next in a cloud session, and CI. Installs, as root, what the
-                                          # checks need on a machine made for the work; never run on a person's own computer
+                                          # checks need on the machine
 timeout_secs = 900                        # reader: every command run: setup, verify, each check, each review run
                                           # Every command runs through bash -o pipefail: a failure anywhere in a pipe
                                           # fails it, so `pytest | tail -20` fails with pytest. A tool the shell can't

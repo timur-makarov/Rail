@@ -37,10 +37,9 @@ where this bites).
 **How a tool gets onto a machine.** Rail installs only the tools of its own list. For any other tool:
 
 - On a cloud machine and on a CI runner, `[commands] provision` installs it. It runs as root, once per machine,
-  from `rail provision`. On a person's own computer it never runs; `rail provision` shows it and the person runs
-  the install themselves.
+  from `rail provision`.
 - Every command the engine runs has `~/.local/bin` (or the `bin` folder of `RAIL_TOOLS_DIR`) on its `PATH`, so a
-  binary placed there is found by a sensor even when the person's own shell does not have that folder.
+  binary placed there is found by a sensor even when the session's shell does not have that folder.
 - Pin the version and check the download's sha256. One way that works for every binary below: a script
   `.rail/sensors/install.sh` that takes the folder to install into, and
 
@@ -58,7 +57,7 @@ where this bites).
   rm -rf "$T"
   ```
 
-  On a person's own machine: `bash .rail/sensors/install.sh ~/.local/bin`. The `get` and install lines of every entry
+  The `get` and install lines of every entry
   that has them were run through this script into a scratch folder in place of `/usr/local/bin`, and each binary
   printed its version.
 - Where a sensor's command starts with `python3`, `git` or `uv`, add `tools = ["the-tool"]` to the entry. `rail

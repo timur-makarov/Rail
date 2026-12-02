@@ -44,7 +44,7 @@ class Listed(RailTest):
         self.where = os.path.join(self.tmp, "tools")
         return {"RAIL_TOOLS_FILE": path, "RAIL_TOOLS_DIR": self.where}
 
-    def test_provision_installs_a_listed_tool_on_a_persons_own_machine_and_runs_no_line_of_the_project(self):
+    def test_provision_runs_the_projects_line_and_installs_a_listed_tool(self):
         log = os.path.join(self.tmp, "provisioned.log")
         p = self.fixture(config=VERIFY.replace("[commands]", f'[commands]\nprovision = "echo ran >> {log}"'))
         env = self.listed()
@@ -53,18 +53,18 @@ class Listed(RailTest):
         self.assertIn("not on this machine: faketool 1.2.3", missing["detail"])
         self.assertIn("rail provision does it now", missing["detail"])
 
-        told = p.rail("provision", env_extra=env)
-        self.assertEqual((told["owner"], told["reason"]["code"]), ("person", "PROVISION_LOCAL"))
+        told = p.rail("provision", env_extra=env, vm=True)
+        self.assertEqual((told["owner"], told["reason"]["code"]), ("agent", "PROVISIONED"))
         self.assertEqual(by_step(told)["tools"]["result"], "pass")
-        self.assertIn("installed faketool 1.2.3 into", told["action"]["brief"])
+        self.assertIn("installed faketool 1.2.3 into", by_step(told)["tools"]["detail"])
         self.assertTrue(os.access(os.path.join(self.where, "bin", "faketool"), os.X_OK))
-        self.assertFalse(os.path.exists(log))  # [commands] provision is root's, on a machine made for the work
-        self.assertIn("echo ran", told["action"]["brief"])
+        with open(log) as f:
+            self.assertEqual(f.read(), "ran\n")
 
         self.assertEqual(by_step(p.rail("doctor", env_extra=env, expect=None))["tools"]["result"], "pass")
-        again = p.rail("provision", env_extra=env)
-        self.assertEqual(again["steps"], [])
-        self.assertIn("Every tool Rail lists", again["action"]["brief"])
+        again = p.rail("provision", env_extra=env, vm=True)
+        self.assertEqual((again["reason"]["code"], again["steps"]), ("PROVISIONED", []))
+        self.assertIn("provisioned already", again["action"]["brief"])
 
     def test_doctor_names_a_tool_a_project_runs_from_its_own_dependencies_and_never_declared(self):
         manifest = '[project]\nname = "notes"\nversion = "0.1.0"\ndependencies = []\n'
@@ -84,7 +84,7 @@ class Listed(RailTest):
     def test_an_archive_whose_sha256_is_not_the_lists_installs_nothing(self):
         p = self.fixture(config=VERIFY)
         env = self.listed(sha256="0" * 64)
-        failed = p.rail("provision", env_extra=env, expect=3)
+        failed = p.rail("provision", env_extra=env, expect=3, vm=True)
         self.assertEqual(failed["reason"]["code"], "PROVISION_FAILED")
         self.assertIn("the list expects " + "0" * 64, failed["action"]["brief"])
         self.assertFalse(os.path.exists(os.path.join(self.where, "bin", "faketool")))
