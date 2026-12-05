@@ -52,7 +52,8 @@ DEFAULTS = {
     "dependencies": {"lookup": True, "cooldown_days": 7, "record": "https://api.deps.dev", "private": []},
     # A page whose text the brief carries when its situation applies. The pages come with the seed config only: a
     # project whose config has no [guides] table gets no guide.
-    "guides": {key: "" for key in ("start", "stuck", "findings", "conflict", "contract", "split", "setup")},
+    "guides": {key: "" for key in ("start", "stuck", "findings", "conflict", "contract", "split", "stuck_split",
+                                   "setup")},
     "rules": [],
     "init": {"skill_dirs": [".claude/skills"], "other_manifests": []},
     "sensors": [],

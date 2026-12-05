@@ -73,7 +73,7 @@ def child_env(conf, run_, project, store_root, extra=None):
                          "[init]\n\tdefaultBranch = main\n")
     env.update(HOME=run_.home, TMPDIR=run_.tmp, GIT_CONFIG_GLOBAL=gitconfig, GIT_CONFIG_NOSYSTEM="1",
                GH_CONFIG_DIR=os.path.join(run_.home, ".config", "gh"), XDG_CONFIG_HOME=os.path.join(run_.home, ".config"),
-               RAIL_CLOUD="0", CLAUDE_CODE_SESSION_ID=run_.session)
+               CLAUDE_CODE_REMOTE="true", CLAUDE_CODE_SESSION_ID=run_.session)
     env.update(sealed.project_env(project, store_root, base={}))
     env["PATH"] = os.path.join(run_.copy, ".rail", "bin") + os.pathsep + env.get("PATH", os.defpath)
     env.update(extra or {})

@@ -10,9 +10,8 @@ import time
 from pathlib import Path
 
 from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
-from .project import PRODUCT_SPEC, event, events_path, ticket_path
+from .project import PRODUCT_SPEC, event, ticket_path
 from .state import raised_tier
-from .util import cloud
 from .ticket import Ticket, lint, rank
 from .util import (MISSING_HELP, NOT_COUNTED, could_not_run, family, match_any, minutes_since, run_shell, tail,
                    tried_help)
@@ -20,7 +19,7 @@ from .util import (MISSING_HELP, NOT_COUNTED, could_not_run, family, match_any, 
 # A step's status: it ran and passed or failed, or the shell could not start its command (could_not_run, a failure
 # that checked nothing). A ship step that could not run counts as no attempt: twice in a row it waits for a person.
 TRIED = ("ran", "could_not_run")
-REVIEW_STEPS = ("review", "security", "refuter")  # every failed run at one of these is the same failure: plain count
+REVIEW_STEPS = ("review", "refuter")  # every failed run at one of these is the same failure: plain count
 
 
 def signature(step, output):
@@ -723,8 +722,30 @@ def base_fails_verify(project, step="verify"):
         return tail(output) or f"verify exits {code} on the base branch and prints nothing."
 
 
+def stamp(run, start=0):
+    """Mark the events from `start` on as one ship's, with the same `ship` id: the pull request's evidence is the
+    steps of the last ship, and a failed ship followed by a passing one writes nothing else between them."""
+    mark = next((e["ship"] for e in run.events[start:] if e.get("ship")), None)
+    if mark is None:
+        # The ticket's ships are numbered 1, 2, ... in its journal, so a ticket run again from the same events writes
+        # the same journal.
+        earlier = {e["ship"] for e in [*run.t.events, *run.events[:start]] if e.get("ship")}
+        mark = str(len(earlier) + 1)
+    for e in run.events[start:]:
+        e.setdefault("ship", mark)
+
+
 def ship(project, f, run):
-    """Rebase onto a moved base, run the checks, and add a shipped event when all pass."""
+    """Rebase onto a moved base, run the checks, and add a shipped event when all pass. Every event the ship
+    writes carries the same `ship` id."""
+    start = len(run.events)
+    try:
+        return _ship(project, f, run)
+    finally:
+        stamp(run, start)
+
+
+def _ship(project, f, run):
     t, ref = f.t, f.t.ref
     wt = t.worktree
     base_tip = gitx.rev(project.base_ref, project.root)
@@ -873,23 +894,107 @@ def ship_failed_brief(t, run):
 # --- merge -------------------------------------------------------------------------
 
 
-# What a ship writes between its steps and its `shipped` event beside them: the facts it gathered once for the patch,
-# and the questions a triage run was asked and what it answered. They end no ship's list of steps.
-SHIP_FACTS = ("base_tests", "new_tests", "base_counts", "question", "answered")
+def assisted_by(events):
+    """Who wrote the change, from the ticket's `worked` events, in the Linux kernel's form `AGENT:MODEL`: the program
+    the worker command ran and each model that answered in its run (the model asked for, when the run named none),
+    once each, in the order they first worked. Work a session did outside `rail work` leaves no event, so no line."""
+    found = []
+    for e in events:
+        if e.get("event") != "worked":
+            continue
+        agent = e.get("agent") or "agent"
+        for model in e.get("served") or [e.get("model") or ""]:
+            who = f"{agent}:{model}" if model else agent
+            if who not in found:
+                found.append(who)
+    return found
 
 
-def describe(project, t, ticket, tier):
-    """The PR title and description. Locally they are the squash commit's subject and body."""
+def last_ship(t):
+    """The events of the ticket's last passing ship, newest first: its `shipped` event and the steps and tier raises
+    with the same `ship` id. [] before the first."""
+    shipped = next((e for e in reversed(t.events) if e.get("event") == "shipped"), None)
+    if not shipped:
+        return []
+    mark = shipped.get("ship")
+    return [shipped] + [e for e in reversed(t.events) if mark and e is not shipped and e.get("ship") == mark
+                        and e.get("event") in ("step", "tier_raised")]
+
+
+def earlier_ships(t):
+    """(how many ships ran before the ticket's last passing one, {step: how many times it failed in them})."""
+    mark = next((e.get("ship") for e in reversed(t.events) if e.get("event") == "shipped"), None)
+    ships, failed = set(), {}
+    for e in t.events:
+        if e.get("event") != "step" or not e.get("ship") or e.get("ship") == mark:
+            continue
+        ships.add(e["ship"])
+        if e.get("result") == "fail":
+            name = f"check: {e.get('detail')}" if e.get("step") == "checks" else e.get("step")
+            failed[name] = failed.get(name, 0) + 1
+    return len(ships), failed
+
+
+def times(n):
+    return {1: "once", 2: "twice"}.get(n, f"{n} times")
+
+
+def person_alert(project, ticket, ledger, changed):
+    """The box a PERSON ticket's description opens with: a person merges, and the kinds of what a revert doesn't undo
+    that the ticket names, its changed paths reach, and the reviewer found."""
+    reviewer = [k.get("kind") for run in ledger.doc["runs"] for k in run.get("kinds") or []
+                if isinstance(k, dict) and k.get("kind")]
+    kinds = list(dict.fromkeys([*ticket.kinds, *(k for k, _, _ in raised_tier(project, changed)[1]), *reviewer]))
+    named = ": " + ", ".join(f"`{k}`" for k in kinds) if kinds else ""
+    return ["> [!WARNING]", f"> A person merges this change. It does what a revert doesn't undo{named}. Tick each item"
+                            " under Read these as you read it.", ""]
+
+
+def evidence_section(t, rows, review_rows):
+    """The `## Evidence` section: a line that says what passed and what earlier ships failed at, the rows a person
+    reads (the review, and any step with more to say than a pass), and every step of the last ship folded away."""
+    from .readthese import plural
+    plain = [r for r in rows if r.endswith("| ran, pass |")]
+    if not rows:
+        said = "No step of a ship is recorded."
+    elif len(plain) == len(rows):
+        said = ("The one step of the last ship passed." if len(rows) == 1
+                else f"All {len(rows)} steps of the last ship passed.")
+    else:
+        more = len(rows) - len(plain)
+        said = (f"{plural(len(rows), 'step')} ran in the last ship; "
+                + ("the one with more to say than a pass is below." if more == 1
+                   else f"the {more} with more to say than a pass are below."))
+    before, failed = earlier_ships(t)
+    if rows and not before:
+        said += " It was the ticket's first ship."
+    elif before and failed:
+        said += (f" Before it, {plural(before, 'ship')} ran, failing at "
+                 + ", ".join(f"{step} ({times(n)})" for step, n in failed.items()) + ".")
+    elif before:
+        said += f" Before it, {plural(before, 'ship')} ran and passed."
+    shown = review_rows + [r for r in rows if r not in plain]
+    out = ["## Evidence", said, ""]
+    if shown:
+        out += ["| Step | Status |", "|---|---|", *shown, ""]
+    if rows:
+        out += ["<details><summary>Every step of the last ship</summary>", "", "| Step | Status |", "|---|---|", *rows,
+                "", "</details>", ""]
+    return out
+
+
+def drove(t):
+    """Whether the ticket's last ship drove a surface of the product (rail docs product): then CI drives it too, and
+    the run uploads what it saw."""
+    return any(e.get("event") == "step" and (e.get("step") or "").startswith("product:") for e in last_ship(t))
+
+
+def describe(project, t, ticket, tier, evidence=None):
+    """The PR title and description. Locally they are the squash commit's subject and body. `evidence`: the link to
+    the files the CI run of the pull request's head uploaded, once it is known."""
     title = ticket.title.strip()
     subject = f"{t.id}: {title[:1].lower()}{title[1:]}"
-    run_events = []
-    for e in reversed(t.events):
-        if e.get("event") == "shipped" and not run_events:
-            run_events.append(e)
-        elif run_events and e.get("event") in ("step", "tier_raised"):
-            run_events.append(e)
-        elif run_events and e.get("event") not in SHIP_FACTS:
-            break
+    run_events = last_ship(t)
     rows = []
     for e in reversed(run_events):
         if e.get("event") != "step":
@@ -899,22 +1004,24 @@ def describe(project, t, ticket, tier):
         if (e.get("step") or "").startswith("product:") and e.get("detail"):
             said += f": {e['detail']}"  # what the surface's driving check left as evidence
         rows.append(f"| {name} | {said} |")
+    from . import readthese
     from .review import Ledger, load_doc, needs_review
     ledger = Ledger(t.events, load_doc(t.review_text, t.id))
     changed = project.changed_files(t.ref)
     reviewed = needs_review(project, tier, changed)
+    review_rows = []
     if not reviewed:
         # The table says what didn't run, and why: a reader must not take a missing row for a review.
         why = "every changed file is in [review] skip_paths" if changed else "no product file changed"
-        rows.append(f"| review | not needed: {why} |")
-    for role in ("review", "security"):
-        if ledger.runs(role):
-            own = [fid for fid, x in ledger.findings.items() if x.get("role") == role]
-            open_ = [fid for fid in own if ledger.outcome(fid) == "open"]
-            said = (f"{len(own)} findings, " + ("all answered" if not open_ else f"{len(open_)} open")) if own else "no findings"
-            models = sorted({r["model"] for r in ledger.runs(role) if r.get("model")})
-            by = f" by {', '.join(models)}" if models else ""
-            rows.append(f"| {role} | ran, {len(ledger.runs(role))} runs{by}, {said} |")
+        review_rows.append(f"| review | not needed: {why} |")
+    if ledger.runs("review"):
+        own = [fid for fid, x in ledger.findings.items() if x.get("role") == "review"]
+        open_ = [fid for fid in own if ledger.outcome(fid) == "open"]
+        said = (readthese.plural(len(own), "finding") + ", " + ("all answered" if not open_ else f"{len(open_)} open")) \
+            if own else "no findings"
+        models = sorted({r["model"] for r in ledger.runs("review") if r.get("model")})
+        by = f" by {', '.join(models)}" if models else ""
+        review_rows.append(f"| review | ran, {readthese.plural(len(ledger.runs('review')), 'run')}{by}, {said} |")
     lockfiles = [p for p in changed if os.path.basename(p) in rules.LOCKFILES]
     looked = next((e.get("dependencies") or [] for e in reversed(run_events)
                    if e.get("event") == "step" and e.get("step") == "dependencies" and e.get("result") == "pass"), [])
@@ -929,20 +1036,25 @@ def describe(project, t, ticket, tier):
     risk += "".join(f"\n\nThe reviewer found what a revert doesn't undo: {said}" for said in ledger.asked_for_person())
     advisory = [ledger.describe(fid, with_answer=False) for fid in ledger.open_advisory()]
     external = ticket.get("external_id", "") or ""
-    from . import readthese
-    listed = readthese.items(project, t, ticket, tier, ledger, changed)
-    added_count = sum(len(lines) for lines in readthese.numbered(project, t.ref).values())
+    lines = readthese.lines_of(project, t.ref)
+    listed = readthese.items(project, t, ticket, tier, ledger, changed, lines=lines)
+    look_at = (ticket.sections.get("Look at") or "").strip()
     body = [
+        *(person_alert(project, ticket, ledger, changed) if tier == "PERSON" else []),
         # First, and built from facts: the author's own "Look at" below frames the change as its author sees it.
-        "## Read these", *readthese.section(project, ticket, listed, added_count, reviewed), "",
-        "## Why", f"{ticket.sections.get('Why', '')} (ticket {t.id})", "",
-        "## Look at", ticket.sections.get("Look at") or "(not written)", "",
-        "## Evidence", "| Step | Status |", "|---|---|", *rows, "",
+        "## Read these", *readthese.section(project, ticket, tier, listed, lines, reviewed,
+                                            link=readthese.linker(project, t.ref)), "",
+        "## Why", ticket.sections.get("Why", ""), "",
+        *(["## Look at", look_at, ""] if look_at else []),
+        *evidence_section(t, rows, review_rows),
+        *([f"What the driving checks saw in CI, screenshots and traces among it: [rail-evidence]({evidence})", ""]
+          if evidence else []),
         *(["Advisory findings left open, for the sweep:", *[f"- {line}" for line in advisory], ""] if advisory else []),
         "## Risk", risk, "",
         # Trailers. The sweep reads Review: to find what merged with no reviewer.
         f"Ticket: {t.id}", f"Tier: {tier}",
-        "Review: " + (("reviewer, security seat" if tier == "PERSON" else "reviewer") if reviewed else "none"),
+        "Review: " + ("reviewer" if reviewed else "none"),
+        *[f"Assisted-by: {who}" for who in assisted_by(t.events)],
     ]
     from . import revert
     reverted = revert.target(project, ticket, project.tickets())
@@ -1004,12 +1116,6 @@ def remove_ticket(project, t):
             t.branch = None
         else:
             leftovers.append({"kind": "branch", "ref": t.branch, "reason": "git refused to delete it"})
-    if t.remote_branch and project.remote and not cloud():
-        # Not from a cloud session: its git access can't delete a branch, and GitHub's "automatically delete head
-        # branches" does it there (rail doctor checks that setting).
-        result = gitx.push(project.root, project.remote, f":refs/heads/{t.remote_branch}") if project.online else "unavailable"
-        if result == "ok":
-            t.remote_branch = None
-        else:
-            leftovers.append({"kind": "remote branch", "ref": t.remote_branch, "reason": "deletion refused here"})
+    # A remote branch stays: a cloud session's git access can't delete one, and GitHub's "automatically delete head
+    # branches" does it (rail doctor checks that setting).
     return leftovers

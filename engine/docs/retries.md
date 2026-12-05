@@ -30,6 +30,7 @@ cap; the diagnosis asks whether the contract is at fault. `rail advance` ships n
 |---|---|---|
 | `contract`: a `Check:` line or a Done Contract item is wrong, or two contradict each other | The line or lines, word for word: each is in the Done Contract | `STUCK_CONTRACT`, a task for the contract writer: amend the contract (`rail amend NN "why"`). The amend gives a fresh budget and cap |
 | `too-large`: the work is more than one ticket | The parts, one on each line: at least two | `STUCK_SPLIT`, a task for the contract writer: file a ticket for each part with `rail add`, then drop this one with `rail drop NN --reason "why" --replaced-by A,B` |
+| `waits-for`: the work needs what another open ticket changes, and that ticket has not merged yet | The id of each such ticket, one on each line: each is a ticket, not this one, neither merged nor dropped, and waiting for it makes no circle | The engine adds them to the ticket's `after` (an `amended` event by the engine). The ticket waits in flight (`WAITING_AFTER`); once they merge, its branch starts again from the base branch, which holds their work (`RESTART`), and the budget and cap start again |
 | `approach`: the contract is right, and the attempts share a mistake | What they share, and what to do instead | The engine starts the ticket's branch again from the base branch under a new name (`RESTART`, as after a rotated secret: `rail docs triage`), the worker's next brief has what the run named, and the budget and cap start again |
 | `machine`: the failures are the machine's or a tool's | The failure that shows it | The ticket waits for a person (`TOOL_DOWN`, below) |
 | `cannot-tell` | None | As without a diagnosis (below) |
@@ -71,7 +72,7 @@ names each flake on the patch it reviews; the sweep opens a ticket for a command
 merged tickets (`rail docs sweep`); `rail stats` has a FLAKES table.
 
 **Spending has two caps of its own.** They are sums of what the runs reported (`cost_usd` on the `worked`
-events of `rail work` and on the review, security, refuter and sweep steps): the CLI's own estimate, not the
+events of `rail work` and on the review, refuter and sweep steps): the CLI's own estimate, not the
 bill. Consult records no cost, and neither does a session a person drives.
 
 - `[worker] ticket_usd` (40 by default; 0 switches it off) bounds one ticket. When its runs since a person

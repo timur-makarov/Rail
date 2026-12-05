@@ -111,6 +111,20 @@ class Situations(RailTest):
         self.assertIn(line("split"), offered["action"]["brief"])
         self.assertEqual([e["situation"] for e in events(p)], ["start", "split"])
 
+    def test_stuck_split_is_named_when_the_diagnosis_finds_the_work_too_large(self):
+        from test_stuck import fail_twice, said
+        p = self.fixture(config=guides() + "\n[retry]\nbudget = 9\ncap = 2\n")
+        p.add(ticket())
+        p.rail("next")
+        fail_twice(p)
+        p.queue_reviews(said("too-large", "Two concerns.", evidence="add returns the sum\nthe handler answers 201"))
+        task = p.rail("next", "--ticket", "1")
+        self.assertEqual((task["reason"]["code"], task["guide"]["situation"]), ("STUCK_SPLIT", "stuck_split"))
+        self.assertTrue(task["action"]["brief"].endswith(line("stuck_split")), task["action"]["brief"][-300:])
+        self.assertTrue(text("stuck_split").startswith("## 1. Cut by behaviour"))
+        self.assertIn("## 3. Order", text("stuck_split"))
+        self.assertNotIn("When the engine offered the split", text("stuck_split"))  # that section is for built work
+
     def test_contract_is_named_for_a_ticket_that_came_in_as_a_request(self):
         p = self.fixture(config=guides())
         brief = os.path.join(self.tmp, "brief.txt")

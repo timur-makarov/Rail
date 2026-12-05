@@ -63,6 +63,7 @@ class AddToMerge(RailTest):
         subject, body = p.git("log", "-1", "--format=%s%x00%b", "main").split("\x00")
         self.assertEqual(subject, "1: fix add")
         self.assertIn("Ticket: 1\nTier: AUTO\nReview: reviewer", body)
+        self.assertNotIn("Assisted-by", body)  # the session worked it outside rail work: no run says who wrote it
         self.assertIn("| check: python3 -c", body)
         self.assertEqual(p.git("show", "main:src/calc.py"), "def add(a, b):\n    return a + b\n")
         self.assertEqual(read(p.path("src", "calc.py")), "def add(a, b):\n    return a + b\n")
@@ -171,10 +172,10 @@ class Ship(RailTest):
         p.fix_calc("1")
         p.write("src/report.sql", "select 1;\n", base=p.worktree("1"))
         shipped = p.rail("advance", "1")
-        # The engine accepted the contract as AUTO. The change it shipped is a person's to merge, with both reviews.
+        # The engine accepted the contract as AUTO. The change it shipped is a person's to merge.
         self.assertEqual((shipped["state"], shipped["tier"], shipped["reason"]["code"]),
                          ("merge-ready", "PERSON", "MERGE_BY_PERSON"))
-        self.assertEqual([s["step"] for s in shipped["steps"]][-2:], ["review", "security"])
+        self.assertEqual([s["step"] for s in shipped["steps"]][-1], "review")
         raised = [e for e in journal(p) if e["event"] == "tier_raised"]
         self.assertEqual((raised[0]["from"], raised[0]["to"], raised[0]["reason"], raised[0]["detail"]),
                          ("AUTO", "PERSON", "person_paths", "src/report.sql"))
@@ -219,7 +220,7 @@ class Ship(RailTest):
         p.write(".rail/tickets/1.md", text, base=p.worktree("1"))
         ready = p.rail("advance", "1")
         self.assertEqual((ready["state"], ready["owner"], ready["reason"]["code"]), ("merge-ready", "person", "MERGE_BY_PERSON"))
-        self.assertEqual([s["step"] for s in ready["steps"]][-2:], ["review", "security"])
+        self.assertEqual([s["step"] for s in ready["steps"]][-1], "review")
 
     def test_base_moved_rebases_and_ships_again_before_merge(self):
         p = self.fixture()
@@ -530,7 +531,10 @@ class Remote(RailTest):
     def test_a_dropped_ticket_whose_branch_was_deleted_keeps_its_id_and_its_text(self):
         a, b = self.remote_pair()
         a.add(ticket())
-        a.rail("drop", "1", "--reason", "not needed")  # with a plain git remote the engine deletes the branch too
+        a.rail("drop", "1", "--reason", "not needed")
+        # Rail leaves the remote branch (a cloud session's git access can't delete one): delete it as GitHub would.
+        for line in a.git("ls-remote", "origin", "refs/heads/1-*").splitlines():
+            a.git("push", "--quiet", "origin", ":" + line.split("\t")[1])
         self.assertEqual(a.git("ls-remote", "origin", "refs/heads/1-*"), "")
         row = b.rail("status")["tickets"][0]
         self.assertEqual((row["ticket"], row["state"], row["title"]), ("1", "dropped", "Fix add"))

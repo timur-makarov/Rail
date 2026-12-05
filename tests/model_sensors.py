@@ -772,7 +772,7 @@ def logged(who):
 def env_of(root):
     """The environment every rail command of a run gets: the briefs are kept beside the run, and the stand-in
     reviewer reads its queue there (no file: it finds nothing)."""
-    env = dict(os.environ, RAIL_CLOUD="0", CLAUDE_CODE_SESSION_ID=f"model-{os.path.basename(root)}",
+    env = dict(os.environ, CLAUDE_CODE_REMOTE="true", CLAUDE_CODE_SESSION_ID=f"model-{os.path.basename(root)}",
                RAIL_BRIEFS=root + ".briefs.log", RAIL_FAKE_REVIEWS=root + ".stand-in.json",
                RAIL_FAKE_LOG=root + ".stand-in.log")
     for name in ("RAIL_TICKET", "RAIL_FAKE_WORKER", "NOTES_DISK_TESTS"):

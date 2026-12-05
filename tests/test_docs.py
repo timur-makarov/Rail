@@ -69,7 +69,7 @@ class Review(RailTest):
     def test_the_review_contract_and_retry_pages_cover_the_answers_an_agent_gives(self):
         p = self.fixture()
         review = p.rail("docs", "review")["text"]
-        for text in ("rail answer NN F1 fixed", "declined", "parked", "refuter", "--owner", "security seat",
+        for text in ("rail answer NN F1 fixed", "declined", "parked", "refuter", "--owner", "security checklist",
                      "skip_paths", "PERSON"):
             self.assertIn(text, review)
         self.assertIn("rail amend NN", p.rail("docs", "contract")["text"])

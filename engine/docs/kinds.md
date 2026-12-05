@@ -5,7 +5,7 @@ does something of a kind below; every other change is AUTO: the engine accepts i
 it, and the engine merges it. A person may still hold any ticket with `rail:hold`.
 
 A PERSON ticket takes one act of a person: the merge. The engine accepts its contract as it accepts an AUTO
-ticket's, the worker builds it, the reviewer and a security seat review it, and it then waits at `MERGE_BY_PERSON`
+ticket's, the worker builds it, the reviewer reviews it, and it then waits at `MERGE_BY_PERSON`
 with a pull request that says in "Read these" what a person should read (`rail docs github`). The person reads
 the built change there, where there is something to read, and merges it or closes it.
 

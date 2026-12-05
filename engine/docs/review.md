@@ -18,8 +18,8 @@ is: nothing is decided from `reproduced`; it is a record for measuring the revie
 **Which changes skip it.** `[review] skip_paths` lists paths whose changes need no reviewer, such as docs. An
 AUTO ticket merges without a review when every product file it changes matches that list. The paths decide,
 not the author: one changed file outside the list, and the reviewer reads the whole change. A PERSON ticket
-is always reviewed. The squash commit says which happened in its `Review:` trailer (`reviewer`,
-`reviewer, security seat` or `none`), and [the sweep](sweep.md) reads afterwards what merged with `none`.
+is always reviewed. The squash commit says which happened in its `Review:` trailer (`reviewer` or `none`),
+and [the sweep](sweep.md) reads afterwards what merged with `none`.
 
 **The reviewer's model** is `[review] model` in `.rail/config.toml`, such as `model = "claude-opus-5-5"`.
 The engine passes it to the command as `ANTHROPIC_MODEL`, which the `claude` CLI reads, and as `RAIL_MODEL`
@@ -27,19 +27,21 @@ for any other command. Empty leaves the command's own default. The model that an
 run and shown in the pull request's Evidence table. `[consult] model` does the same for consult.
 
 The seed sets the reviewer to `claude-opus-5-5` and consult to `claude-fable-5-2`, both at high effort. The
-effort is the `--effort high` flag in each command, since the engine passes a model and no effort. The refuter,
-the security seat and the sweep's review run through `[review] command`, so they get the same model and effort.
+effort is the `--effort high` flag in each command, since the engine passes a model and no effort. The refuter
+and the sweep's review run through `[review] command`, so they get the same model and effort.
 
 The brief holds the ticket, the diff, the matching `## Areas` rows, the project's own part of `AGENTS.md`
 (never the `## Rail` section), the project's `REVIEW.md` files, what to look for, and the do-not-report
-list. On an AUTO ticket, what to look for includes a security checklist. On a re-review the brief also
-holds the earlier findings and your answers.
+list. What to look for includes a security checklist, on both tiers, and asks for unchanged code the diff
+now reaches. On a re-review the brief also holds the earlier findings and your answers.
 
 **`REVIEW.md`** is review guidance a project writes for itself: what to always flag, what never to report.
 The brief takes the one at the repository root and one in each directory above a file the change touches
 (`src/api/REVIEW.md` when `src/api/x.py` changed), root first. Together they are
-cut at 8,000 characters, and the brief names the files that were cut. Every run gets them: the review, the
-security seat and the refuter.
+cut at 8,000 characters, and the brief names the files that were cut. Every run gets them: the review and the
+refuter. A project's security context belongs here too: what is public, what is a secret, where its trust
+boundaries are. The reviewer can't tell from the diff alone that a token in a log or an unauthenticated route
+is meant.
 
 **What the reviewer is told comes from the base branch, not from the ticket.** The `REVIEW.md` files are read
 from the base, so one that a ticket adds or edits counts from the next ticket on; the ticket's own review sees
@@ -50,16 +52,14 @@ where those two files are the ticket's own copies: a command that names them by 
 rewrite the prompt of its own review, and `rail doctor` says so.
 
 **Flaky checks.** When a `verify` or `Check:` command both failed and passed on the patch under review, the
-brief of the review and of the security seat lists it under "Flaky checks on this change": it may be an old
+review's brief lists it under "Flaky checks on this change": it may be an old
 flake, or a race the change brought in (`rail docs retries`).
 
 **Sensor markers.** A `SENSOR(NN): why` comment tells a sensor that its violation on that line is wrong or
-accepted (`rail docs sensors`). The brief of the review and of the security seat lists each marker the change
-adds under "Sensor markers this change adds", and asks for the reason to be judged. Before the review, the
+accepted (`rail docs sensors`). The review's brief lists each marker the change adds under "Sensor markers this change adds", and asks for the reason to be judged. Before the review, the
 triage question `sensor-exempt` has already asked a fresh run whether each reason holds (`rail docs triage`).
 
-**Changes to what checks the change.** A change can edit the things that judge it. The brief of the review
-and of the security seat lists them under "Changes to what checks this change": each changed file that matches
+**Changes to what checks the change.** A change can edit the things that judge it. The review's brief lists them under "Changes to what checks this change": each changed file that matches
 `[tests] paths`, with whether the base branch had it; each changed `REVIEW.md` (the guidance in the brief is
 the base's, so the reviewer of the ticket that changes it is the one who sees the change); what the checks did
 with the base's version of the edited tests (the `base_tests` event); what they did with the change's tests
@@ -107,15 +107,16 @@ counts only once a later run doesn't repeat it.
 
 ## PERSON tickets
 
-A PERSON ticket adds a security seat: a second run whose brief asks only about security. Each blocking
-finding it reports goes to a refuter at once. A person merges a PERSON ticket, and that merge is the one act
-it takes (`rail docs kinds`).
+A PERSON ticket gets the same reviewer as an AUTO one, with the same security checklist. A second run that
+looked only at security was dropped: in a test of 115 model runs on ten planted security faults in a real web app,
+and five changes with none, the reviewer with the checklist blocked a fault 34 times of 35 (the 35th it reported as
+advisory) and the security-only run 35 of 35, and neither blocked a change with no fault for a security reason. A person merges a PERSON ticket, and that merge is the one act it takes (`rail docs kinds`).
 
-**The reviewer lists what a revert doesn't undo.** A review or security run returns `kinds`: each thing in the
+**The reviewer lists what a revert doesn't undo.** A review run returns `kinds`: each thing in the
 change of a kind in `rail docs kinds`, as `{kind, file, line, why}`, on every ticket. The engine checks each
 `kind` against the list, and an unknown id makes the output invalid: the run is started once more and counts
 against no one. On an AUTO ticket a non-empty `kinds` writes `tier_raised` with the reason `reviewer` and the
-kinds, and the ticket is PERSON from then on: the security seat runs next, and a person merges. A later run
+kinds, and the ticket is PERSON from then on: a person merges. A later run
 with none never lowers it. On a PERSON ticket the kinds are only recorded. Either way they are kept with the
 run and shown in the pull request's Risk section and in the wait for a person. A refuter's are ignored. A
 change that is large or new but can be reverted is not a kind: the reviewer reports its problems as findings.

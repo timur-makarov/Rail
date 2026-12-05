@@ -145,6 +145,21 @@ def _what(tool_input):
     return ""
 
 
+def served(lines):
+    """The models the command's JSON lines say answered, in order of first answer: each assistant message names the
+    model that wrote it. The CLI's own placeholders, such as `<synthetic>`, are left out."""
+    found = []
+    for line in lines:
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        model = (data.get("message") or {}).get("model") if isinstance(data, dict) and data.get("type") == "assistant" else None
+        if isinstance(model, str) and model and not model.startswith("<") and model not in found:
+            found.append(model)
+    return found
+
+
 def read(lines):
     """What the command printed, when it is JSON lines: the last `result` line, the session id, and the tool calls in
     order, each {tool, what, outcome (ok, failed, denied), text, reason}."""
@@ -282,6 +297,12 @@ def run(project, f, result, save, minutes=None, mends=None):
     tally, keys = counts(calls)
     fields = {"code": code, "model": model, "effort": effort, "end": end, "minutes": round(seconds / 60, 1),
               "resumed": bool(resume)}
+    agent = program(command)
+    if agent:
+        fields["agent"] = agent  # the program the command runs: the squash commit's Assisted-by names it
+    answered = served(out)
+    if answered:
+        fields["served"] = answered
     if resume_failed:
         fields["resume_failed"] = True
     if mends:

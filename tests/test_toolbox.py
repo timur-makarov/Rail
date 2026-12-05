@@ -26,7 +26,8 @@ class Listed(RailTest):
     def listed(self, sha256=None, name="faketool"):
         """A list of one tool: a release archive on this disk, with the sha256 its publisher gives."""
         archive = os.path.join(self.tmp, "faketool-1.2.3-any.tar.gz")
-        script = f"#!/bin/sh\necho \"$@\" >> {self.tmp}/faketool.log\n".encode()
+        script = (f"#!/bin/sh\n[ \"$1\" = --version ] && echo 'faketool 1.2.3' && exit 0\n"
+                  f"echo \"$@\" >> {self.tmp}/faketool.log\n").encode()
         with tarfile.open(archive, "w:gz") as tar:
             info = tarfile.TarInfo("faketool-1.2.3/faketool")
             info.size, info.mode = len(script), 0o755
@@ -43,7 +44,7 @@ class Listed(RailTest):
         self.where = os.path.join(self.tmp, "tools")
         return {"RAIL_TOOLS_FILE": path, "RAIL_TOOLS_DIR": self.where}
 
-    def test_provision_installs_a_listed_tool_on_a_persons_own_machine_and_runs_no_line_of_the_project(self):
+    def test_provision_runs_the_projects_line_and_installs_a_listed_tool(self):
         log = os.path.join(self.tmp, "provisioned.log")
         p = self.fixture(config=VERIFY.replace("[commands]", f'[commands]\nprovision = "echo ran >> {log}"'))
         env = self.listed()
@@ -52,18 +53,18 @@ class Listed(RailTest):
         self.assertIn("not on this machine: faketool 1.2.3", missing["detail"])
         self.assertIn("rail provision does it now", missing["detail"])
 
-        told = p.rail("provision", env_extra=env)
-        self.assertEqual((told["owner"], told["reason"]["code"]), ("person", "PROVISION_LOCAL"))
+        told = p.rail("provision", env_extra=env, vm=True)
+        self.assertEqual((told["owner"], told["reason"]["code"]), ("agent", "PROVISIONED"))
         self.assertEqual(by_step(told)["tools"]["result"], "pass")
-        self.assertIn("installed faketool 1.2.3 into", told["action"]["brief"])
+        self.assertIn("installed faketool 1.2.3 into", by_step(told)["tools"]["detail"])
         self.assertTrue(os.access(os.path.join(self.where, "bin", "faketool"), os.X_OK))
-        self.assertFalse(os.path.exists(log))  # [commands] provision is root's, on a machine made for the work
-        self.assertIn("echo ran", told["action"]["brief"])
+        with open(log) as f:
+            self.assertEqual(f.read(), "ran\n")
 
         self.assertEqual(by_step(p.rail("doctor", env_extra=env, expect=None))["tools"]["result"], "pass")
-        again = p.rail("provision", env_extra=env)
-        self.assertEqual(again["steps"], [])
-        self.assertIn("Every tool Rail lists", again["action"]["brief"])
+        again = p.rail("provision", env_extra=env, vm=True)
+        self.assertEqual((again["reason"]["code"], again["steps"]), ("PROVISIONED", []))
+        self.assertIn("provisioned already", again["action"]["brief"])
 
     def test_doctor_names_a_tool_a_project_runs_from_its_own_dependencies_and_never_declared(self):
         manifest = '[project]\nname = "notes"\nversion = "0.1.0"\ndependencies = []\n'
@@ -83,7 +84,7 @@ class Listed(RailTest):
     def test_an_archive_whose_sha256_is_not_the_lists_installs_nothing(self):
         p = self.fixture(config=VERIFY)
         env = self.listed(sha256="0" * 64)
-        failed = p.rail("provision", env_extra=env, expect=3)
+        failed = p.rail("provision", env_extra=env, expect=3, vm=True)
         self.assertEqual(failed["reason"]["code"], "PROVISION_FAILED")
         self.assertIn("the list expects " + "0" * 64, failed["action"]["brief"])
         self.assertFalse(os.path.exists(os.path.join(self.where, "bin", "faketool")))
@@ -101,6 +102,65 @@ class Listed(RailTest):
         self.assertNotIn("tools", by_step(shipped))  # nothing was missing by then
         with open(os.path.join(self.tmp, "faketool.log")) as f:
             self.assertEqual(f.read(), "check\n")  # the engine found it in the tools folder, which is not on PATH
+
+    def own_copy(self, version):
+        """A person's own faketool, in a folder of their PATH: it answers --version with `version` and logs its runs."""
+        mine = os.path.join(self.tmp, "mine")
+        os.makedirs(mine, exist_ok=True)
+        path = os.path.join(mine, "faketool")
+        with open(path, "w") as f:
+            f.write(f"#!/bin/sh\n[ \"$1\" = --version ] && echo 'faketool {version}' && exit 0\n"
+                    f"echo \"$@\" >> {self.tmp}/mine.log\n")
+        os.chmod(path, 0o755)
+        return mine
+
+    def test_a_copy_of_another_version_on_path_is_installed_over_and_the_pinned_one_runs(self):
+        p = self.fixture(config=VERIFY)
+        env = self.listed()
+        env["PATH"] = self.own_copy("1.2.4") + os.pathsep + os.environ["PATH"]
+        p.add(ticket(), env_extra=env)
+        claimed = p.rail("next", env_extra=env)
+        self.assertIn("installed faketool 1.2.3", by_step(claimed)["tools"]["detail"])
+        p.fix_calc("1")
+        p.rail("advance", "1", env_extra=env)
+        with open(os.path.join(self.tmp, "faketool.log")) as f:
+            self.assertEqual(f.read(), "check\n")  # the pinned one, from the tools folder, first on PATH
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "mine.log")))
+
+    def test_a_copy_at_the_pinned_version_on_path_is_used_as_it_is(self):
+        p = self.fixture(config=VERIFY)
+        env = self.listed()
+        env["PATH"] = self.own_copy("1.2.3") + os.pathsep + os.environ["PATH"]
+        p.add(ticket(), env_extra=env)
+        claimed = p.rail("next", env_extra=env)
+        self.assertNotIn("tools", by_step(claimed))  # nothing to install
+        self.assertFalse(os.path.exists(os.path.join(self.where, "bin", "faketool")))
+        p.fix_calc("1")
+        self.assertEqual(by_step(p.rail("advance", "1", env_extra=env))["verify"]["result"], "pass")
+        with open(os.path.join(self.tmp, "mine.log")) as f:
+            self.assertEqual(f.read(), "check\n")
+
+    def test_a_package_manager_of_any_version_counts(self):
+        env = self.listed()
+        with open(env["RAIL_TOOLS_FILE"]) as f:
+            text = f.read()
+        with open(env["RAIL_TOOLS_FILE"], "w") as f:
+            f.write(text.replace('version = "1.2.3"\n', 'version = "1.2.3"\nany_version = true\n', 1))
+        mine = self.own_copy("9.9.9")
+        saved = dict(os.environ)
+        try:
+            os.environ.update(env, PATH=mine + os.pathsep + os.environ["PATH"])
+            from rail import toolbox
+            toolbox.catalog.cache_clear()
+            self.assertTrue(toolbox.present("faketool"))
+            with open(env["RAIL_TOOLS_FILE"], "w") as f:
+                f.write(text)
+            toolbox.catalog.cache_clear()
+            self.assertFalse(toolbox.present("faketool"))  # the same copy, once the entry pins its version
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+            toolbox.catalog.cache_clear()
 
     def test_a_ship_installs_a_tool_that_is_missing_by_then(self):
         p = self.fixture(config=VERIFY)

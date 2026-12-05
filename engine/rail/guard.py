@@ -257,7 +257,7 @@ def _git_dir(words, here):
     return here
 
 
-CHANGED = set()  # HOME and PWD, when the command being judged may change them (set by _deny and _ask)
+CHANGED = set()  # HOME and PWD, when the command being judged may change them (set by _deny)
 
 
 def _changed(text):
@@ -358,43 +358,8 @@ def _push(args, base, branch):
     return None
 
 
-INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3", "perl", "ruby", "node"}
-# sh -c "$(curl ...)" and bash <(curl ...): a shell, at the start of a command, running a download.
-SUBSTITUTED = re.compile(r"(?:^|[;&|]\s*)(?:sudo\s+(?:-\S+\s+)*)?(?:sh|bash|zsh|dash|ksh)\b[^;&|\n]*"
-                         r"(?:\$\(|`|<\()\s*(?:curl|wget)\b")
-# The flags that make an interpreter run a program from its arguments instead of stdin.
-PROGRAM_FLAGS = {"sh": "c", "bash": "c", "zsh": "c", "dash": "c", "ksh": "c", "fish": "c",
-                 "python": "cm", "python3": "cm", "perl": "eE", "ruby": "e", "node": "ep"}
 SAFE_ENV = {".env.example", ".env.sample", ".env.template", ".env.dist"}
 WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>"}
-
-
-def _reads_program_from_stdin(words):
-    """An interpreter that runs what comes in on stdin: no script and no -c, -e or -m, or an explicit - or -s."""
-    name = os.path.basename(words[0])
-    if name not in INTERPRETERS:
-        return False
-    args = words[1:]
-    if "-" in args or "-s" in args:
-        return True
-    for a in args:
-        if a.startswith("--"):
-            continue
-        if a.startswith("-"):
-            if set(a[1:]) & set(PROGRAM_FLAGS[name]):
-                return False
-            continue
-        return False  # a script file
-    return True
-
-
-def _downloads_into_interpreter(line):
-    for pipeline in pipelines(line):
-        for i, words in enumerate(pipeline):
-            if os.path.basename(words[0]) in ("curl", "wget") and any(
-                    _reads_program_from_stdin(later) for later in pipeline[i + 1:]):
-                return True
-    return any(SUBSTITUTED.search(part) for part, child in _lines(line))
 
 
 def _secret(word):
@@ -551,10 +516,10 @@ def _gh_target(raw, words, repo):
     return "other" if plain and known and len(positional) <= 1 else "ours"
 
 
-def deny(line, base, branch, cwd=None, locate=None, repo=None, cloud=False):
+def deny(line, base, branch, cwd=None, locate=None, repo=None):
     """Why a command is denied, or None. It is judged as written and with its continued lines joined."""
     for reading in _readings(line):
-        reason = _deny(reading, base, branch, cwd, locate, repo, cloud)
+        reason = _deny(reading, base, branch, cwd, locate, repo)
         if reason:
             return reason + (MESSAGE_HINT if "\n" in line.strip() else "")
     return None
@@ -564,17 +529,14 @@ MESSAGE_HINT = (". Every line of a command is read as a command. If the line thi
                 " reword it or pass the message from a file (git commit -F FILE)")
 
 
-def _deny(line, base, branch, cwd=None, locate=None, repo=None, cloud=False):
+def _deny(line, base, branch, cwd=None, locate=None, repo=None):
     """Why one reading of a command is denied, or None.
 
     The git and gh rules protect this project's branches. With `cwd` and `locate`, a command that clearly runs in
     another repository (after `cd DIR &&`, or with git -C) is left alone: locate(directory) answers (ours, the
     branch there), or None when the directory can't be judged. Whatever can't be followed is judged as ours.
-    `repo` is this project's OWNER/NAME on GitHub. In a cloud session the VM is nobody's machine, so the rule
-    about running a download as code is left to the host.
+    `repo` is this project's OWNER/NAME on GitHub.
     """
-    if not cloud and _downloads_into_interpreter(line):
-        return "piping a download into a shell runs code nobody has read"
     CHANGED.clear()
     CHANGED.update(_changed(line))
     here = cwd
@@ -666,58 +628,20 @@ def _resolve(target, cwd):
     return os.path.realpath(os.path.join(cwd, _expand(target, cwd)))
 
 
-def _outside(target, cwd, top):
-    """Whether a path an rm -r names lies outside the worktree. Real paths, so a symlinked /tmp agrees.
-    A variable the guard can't follow could point anywhere, so it counts as outside."""
-    if "$" in _expand(target, cwd) or "$" in cwd:
-        return True
-    path, top = _resolve(target, cwd), os.path.realpath(top)
-    return path != top and not path.startswith(top.rstrip("/") + "/")
-
-
-def ask(line, cwd, top, cloud=False):
+def ask(line):
     """Why the person should answer before a command runs, or None. Judged like deny: every reading."""
     for reading in _readings(line):
-        reason = _ask(reading, cwd, top, cloud)
+        reason = _ask(reading)
         if reason:
             return reason
     return None
 
 
-def _ask(line, cwd, top, cloud=False):
-    """Why the person should answer before one reading of a command runs, or None.
-
-    `rail answer --owner` records a person's decision, so it asks everywhere. The rest protects a person's own
-    machine and work: in a cloud session the VM is disposable and an ask would only stop an unattended run.
-    """
-    CHANGED.clear()
-    CHANGED.update(_changed(line))
+def _ask(line):
+    """Why the person should answer before one reading of a command runs, or None. Rail runs only on a machine made
+    for the run (a cloud session, a CI runner), so nothing on it needs a person's protection: only `rail answer
+    --owner`, which records a person's decision, asks."""
     for words in commands(line):
         if words and os.path.basename(words[0]) == "rail" and "answer" in words[1:3] and "--owner" in words:
             return "rail answer --owner records the owner's decision on a finding: that is a person's to make"
-    if cloud:
-        return None
-    for pipeline in pipelines(line, unwrap=False):
-        for words in pipeline:
-            prefix = words[:len(words) - len(_unwrap(words))]  # sudo, env, time, VAR=value and their options
-            if "sudo" in prefix:
-                return "sudo runs as root"
-    for words in commands(line):
-        if not words:
-            continue
-        if words[0] == "cd":  # follow cd through the line: cd .. && rm -rf other is outside
-            cwd = _resolve(words[1] if len(words) > 1 and words[1] != "-" else "~", cwd)
-        elif words[0] == "git":
-            sub, args = _git(words)
-            if sub == "reset" and "--hard" in args:
-                return "git reset --hard throws away uncommitted work"
-            if sub == "clean" and ("--force" in args or "f" in _short_flags(args, "clean")):
-                return "git clean -f deletes untracked files"
-        elif words[0] == "rm":
-            recursive = any(w in ("-r", "-R", "--recursive") or (w.startswith("-") and not w.startswith("--")
-                                                                and set("rR") & set(w)) for w in words[1:])
-            targets = [w for w in words[1:] if not w.startswith("-")]
-            outside = [t for t in targets if _outside(t, cwd, top)]
-            if recursive and outside:
-                return f"rm -r outside the worktree: {', '.join(outside)}"
     return None

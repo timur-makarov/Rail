@@ -186,7 +186,7 @@ class Approvals(RailTest):
         self.assertEqual([t["state"] for t in a.rail("status")["tickets"]], ["merged", "merged", "merged"])
         log = bare_log(github, count=3)
         for trailers in ("Ticket: 1\nTier: AUTO\nReview: none", "Ticket: 2\nTier: AUTO\nReview: reviewer\n",
-                         "Ticket: 3\nTier: PERSON\nReview: reviewer, security seat"):
+                         "Ticket: 3\nTier: PERSON\nReview: reviewer\n"):
             self.assertIn(trailers, log)
 
     def test_a_person_holds_a_ticket_with_a_label_and_continues_it_with_rail_go(self):
@@ -517,7 +517,7 @@ class Resume(RailTest):
         a.rail("advance", "1")
         self.assertEqual(a.briefs()[-1]["model"], "claude-haiku-5-5")  # the reviewer command ran on the model named
         body = github.pr(1)["body"]
-        self.assertIn("| review | ran, 1 runs by claude-haiku-5-5, no findings |", body)
+        self.assertIn("| review | ran, 1 run by claude-haiku-5-5, no findings |", body)
         self.assertTrue(body.endswith("Tier: AUTO\nReview: reviewer\nClaude-Session: https://claude.ai/code/session_01abc"), body)
 
 

@@ -9,9 +9,10 @@ with what the steps below built.
 
 ## How to read this page
 
-- **Next, in this order** holds the steps the owner confirmed on 2026-11-26 and 2026-11-27, and the three of
-  2026-11-30 after them. Steps 2 to 12 are built and hold only what was left of them; 13 to 15 are next.
-  Nothing in them waits for anything but an earlier step, unless a step says so.
+- **Next, in this order** holds the three steps the owner confirmed on 2026-11-30. Nothing in them waits for
+  anything but an earlier step.
+- **Left of what is built** holds, for each feature this page used to propose and that is now built, only what
+  is not tested, not decided or assumed. The docs page named in its heading says what was built.
 - **Waits for a condition** groups the rest by what has to be true first: tools on the machine, model tests,
   real tickets, a deploy target, more people, the owner taking up a feature set aside.
 - **Dropped** names what the owner decided not to build, so that it is not proposed again.
@@ -23,396 +24,9 @@ new subsystem). A feature refers to another by its name in bold, and to built be
 
 A feature is built as one commit or a few, each with its tests, its docs and one line in `CHANGELOG.md`. Wording
 for a model that no model run has tested is marked as such where it is written. When a feature is built, its
-section leaves this page.
+section leaves this page, and what is not tested or decided of it goes to **Left of what is built**.
 
 ## Next, in this order
-
-### 2. Numbers later decisions wait for
-
-Built. `rail stats` counts the GitHub REST calls for each merged ticket and the declared tools the worker runs
-used, `rail doctor` shows the calls the token has left, and `rail provision` writes the Bash tool's two
-timeouts into the machine's settings (`rail docs stats`, `rail docs tools`, `rail docs cloud`).
-
-### 3. Answer facts, renderers and the answer schema
-
-Built, but for a layout and two questions. An agent's task and a person's wait carry `action.facts`, each brief
-is written from its facts alone in the words it had, and `engine/answer-v1.json` names every code, kind, wait
-and fact (`rail docs loop`). A later feature that adds to a brief adds a fact key and its entry in that file.
-
-**Left out.** A new layout for the brief, such as labelled blocks in place of sentences. It changes what every
-worker reads, so it needs a model test first (**The owner restarts the model tests**), and nothing shows yet
-that today's sentences are misread. `rail stats` can show where to start: a step that fails often right
-after a brief. A renderer that is allowed to change its text is built with its wording marked untested.
-Whether `facts` lowers misreadings has no model test until a layout change is proposed.
-
-**Open decision.** Nothing was changed for either.
-1. Whether squash commits get an `Assisted-by: AGENT:MODEL` trailer, as the Linux kernel's convention has it
-   (reported, from secondary summaries). It would be one line beside `Review:`, with the models from the
-   `worked` events. Proposed: no, until an outside reader asks; `rail stats` already reads the models from the
-   journal.
-2. Whether a person's `rail accept` note should be required too. Proposed: no, because approving is itself the
-   reason.
-
-### 4. A triage step for the questions the engine raises
-
-Built (`rail docs triage`): the step, and the four question types `old-test`, `sensor-exempt`, `decided` and
-`secret`. The reason for the step: wherever the worker judged its own case, a run with no stake in the answer
-judges it instead. The owner decided this on 2026-11-27.
-
-Left, all of it waiting for the owner to restart the model tests:
-
-- **The step's prompt and every type's brief** are a first wording, marked as not tested where they are written.
-- **`old-test`, model test.** The triage brief on the hand-sorted results of the test on real history
-  (`tests/history/old-test.json`: 35 red results, sorted `contract` 26, `moved` 5, `lost` 4), at least six of
-  them, with each of the three answers among them, two runs each. Kept when it gives the hand-sorted answer in
-  at least three quarters of the runs, and answers `contract` or `moved` in no more than one run in eight on
-  the cases sorted as `lost`.
-- **The three exemption types, in use.** Over the first 20 questions of a type, a type answered the same way 19
-  times is turned into a rule or removed; the sweep names such a type.
-
-Assumed, not verified:
-
-- That a run with a narrow brief answers a closed question better than the worker does about its own change.
-  Each type's own test decides whether it is kept.
-- That the review seat's model suits the step. `rail stats` shows the cost for each type once it runs.
-- That a redacted finding with the lines around it is enough to tell an example from a secret.
-
-The path of a surface's driving check counts as one of `[tests] paths` (`rail docs product`), so `old-test`
-covers driving checks too.
-
-### 5. A PERSON ticket takes one act
-
-Built (`rail docs kinds`): the engine accepts a PERSON ticket's contract, and a person acts once, at the merge.
-`approve_contract` names the kinds whose contract a person approves before the build. The reason: a kind takes
-effect at the merge, at a release or at a push, never when a contract is accepted, so an approval before the
-build only saves a build the person would refuse, and that is a matter of cost. The owner decided this on
-2026-11-27.
-
-Left:
-
-- **A release ticket** keeps its own act, the approval of the release, because the release is where its kinds
-  take effect (**Release tickets**). It is built with release tickets.
-- **The sweep's line** that names a kind for `approve_contract` is a first wording, marked as not tested where
-  it is written. It waits for the owner to restart the model tests.
-
-Assumed, not verified:
-
-- That a person refuses few PERSON tickets at the merge. The count in `rail stats` shows it, and
-  `approve_contract` is the answer for a kind where it is not so.
-
-### 6. A diagnosis before a stuck ticket is dropped or waits
-
-Built (`rail docs retries`): a ticket at its retry cap gets one diagnosis from a run that did not write the
-change, the triage type `stuck`, and its answer says what happens next: the contract writer amends the contract
-or splits the ticket, the branch starts again from the base, the machine is a person's to mend, or the ticket is
-dropped or waits as before. The reason: a ticket that is stuck more often has a wrong or too large contract than
-a worker that needs a person's hint, and both ends before told nobody why. The owner decided this on 2026-11-27.
-
-Left:
-
-- **The wording** of the question, its answers and the two tasks for the contract writer is a first wording,
-  marked as not tested where it is written. It waits for the owner to restart the model tests.
-- **In use,** over the first 20 diagnosed tickets: kept when at least five merged afterwards, themselves or
-  through the tickets that replaced them; otherwise the type is removed. `rail stats` has both numbers.
-- **No guide is named for the split.** The task says what to file and how to drop the ticket. The one page on
-  splitting, the `rail-slice` skill's section for `[guides] split`, is about a change that is built already. A
-  situation of its own would be a new key under `[guides]`.
-
-Assumed, not verified:
-
-- That a fresh run can tell a wrong contract from a wrong approach from the journal and the change. Not
-  measured.
-
-### 7. Projects within a repository
-
-Built (`rail docs languages`): Rail works the repository's projects out from the tracked manifests of the tree in
-front of it, each time it needs them, and a ticket sets up and checks only the projects its change reaches.
-uv, pnpm and Cargo workspaces and `go.work` give one project for each member, with the members' dependencies on
-each other as `uses`. `[[projects]]` took the place of `[[profiles]]` and holds only what can't be derived. A
-folder inside no project raises the triage question `uncovered` once, and `needs-checks` files a PERSON ticket
-that writes its checks. The reason: a check that runs once, at `rail init`, cannot follow what is put into a
-repository later, and one `verify` for the whole repository ran every project's checks for a change of one line.
-The owner's rule (2026-11-27): anything may be put into a repository, and Rail drives what needs driving.
-
-Settled while building, and not on this page before:
-
-- The profiles moved into the engine (`engine/profiles/`), because a project's copy of the engine has to read
-  them on every call.
-- A derived project's commands run in its folder; a project that an entry declares runs its commands at the
-  repository's root.
-- Two languages' manifests in one folder give two projects, `FOLDER-python` and `FOLDER-typescript`.
-- The answers about uncovered folders are in one file for each ticket that was answered
-  (`.rail/journal/NN-coverage.json`), not in one shared file: two tickets that were both answered would have
-  changed the same file and met at a rebase.
-- When the base has moved by a commit no ticket made, the engine files a ticket that changes no file of the
-  project's, and that ticket's ship asks (`ASK_COVERAGE`): a question belongs to a ticket's journal.
-- Every ticket that ships while a folder is unanswered asks about it, so two tickets at work at the same time
-  each ask once.
-- `rail init` writes one command into a new config: the secret scan, as `[commands] verify`.
-
-Left:
-
-- **The wording** of the `uncovered` question and its answers, of the coverage ticket's request, of the
-  reviewer's section on files no check read, of the sweep's line on kind paths, of the init task's first step
-  and of the two paragraphs on projects in the `rail-verify` skill is a first wording, marked as not tested
-  where it is written. It waits for the owner to restart the model tests.
-- **A workspace member's commands on a machine with every toolchain.** Rail's tests run the members of a uv
-  workspace, a pnpm workspace and a Cargo workspace and the modules of a `go.work` with the real tools
-  (`rail docs languages` has the table). Not run: the audit of a `go.work`'s modules, an audit that finds an
-  advisory, and a planted mistake for a member's command (**Language fixtures checked on a machine with every
-  toolchain**).
-- **A profile for anything but the four languages.** What a Terraform folder or any other new kind of thing
-  needs is looked up by an agent the first time it appears and written into `[[projects]]` once.
-- **Not built:** a task graph or a build cache of Rail's own; a required check for each project; a release for
-  each project (**Release tickets** waits for a deploy target); the projects' checks run side by side, until
-  the time per step in `rail stats` asks for it.
-
-Assumed, not verified:
-
-- That GitHub leaves a pull request waiting when a required check is skipped by a path filter. Its documentation
-  says so; not tried here.
-- That each workspace tool keeps its members' dependencies on each other in files Rail can read without running
-  the tool. The readers take the common spellings: a `pnpm-workspace.yaml` is read for its `packages` list
-  only, not as YAML.
-- That each package manager refuses an import from a project that is not a declared dependency. A uv workspace
-  synced with every package in one environment does not.
-- That deriving the projects on every call is fast enough on a large tree. The tracked files are walked once
-  for each tree; not timed.
-- That an agent finds the right checks for a kind of file it has not seen in the repository before. The person's
-  merge of the coverage ticket is where a wrong set is caught.
-- That many tickets changing one lockfile at a workspace's root will not make claims rest on each other too
-  often. `rail stats` shows the time a ticket rests; **Claims by changed files** is the answer if it does.
-- That the carrier ticket for a moved base is rare enough to be no noise: it is filed only when a folder is
-  unanswered.
-
-### 8. The sweep reads more
-
-Built (`rail docs sweep`): the sweep reads what it skipped before.
-
-- **Reviewed merges.** Once `[sweep] every` tickets merged, the sweep's review pass reads the current code of
-  each `## Areas` row those tickets changed. The brief names the areas, the tickets that changed each, and the
-  ids of all the merged tickets. The reason: each ticket's own review sees one change, and duplication and
-  logic in the wrong area show up across tickets.
-- **What tickets leave behind.** Five collections from the journals and the base branch, each a section of the
-  summary with one way to close: the `Noticed:` and `not tested:` lines; the findings an author declined, by
-  kind; every note a person gave with `rail accept`; the failure signatures two or more merged tickets share;
-  and the `TODO(NN)` and `FIXME(NN)` comments whose ticket NN merged or was dropped, for a removal ticket.
-
-Settled while building, and not on this page before:
-
-- A sweep run by hand before `every` tickets merged gathers and reads no area: the pass costs one model run,
-  and `every` is what the page ties it to.
-- A pass that reports no finding, with nothing else gathered, answers `SWEEP_EMPTY`. Before, any pass gave
-  the agent the task of filing tickets, and with a pass on every sweep that task would often have had nothing
-  to file.
-- A file a ticket changed that is in no `## Areas` row does not bring a pass by itself; the brief lists such
-  files under the areas when a pass runs.
-- A kind of declined finding is one claim, spacing and case aside, as the proposed checks are grouped. The
-  agent that files the tickets groups further.
-- A repeated failure is a signature in two merged tickets. Failed review runs are left out, because they all
-  share one signature.
-- A removal ticket carries `external_id = "todo#NN"`, and while it is open later sweeps leave NN out. A
-  removal ticket that was dropped does not stop the next sweep from naming NN again.
-
-Left:
-
-- **The wording** of the brief's section on the areas and of its two new openings, and of the five new
-  summary sections, is a first wording, marked as not tested where it is written. It waits for the owner to
-  restart the model tests.
-- **The counts that decide what is kept.** Over five sweeps: the pass's findings that became tickets, and for
-  each collection how many items ended as a merged ticket or check. A pass or a collection that leads to
-  nothing in five sweeps is removed. Nothing counts these yet; the summaries and the tickets filed from them
-  hold the numbers.
-
-Assumed, not verified:
-
-- The cost of the sweep's model run over the areas that changed in 20 tickets.
-- That a claim is worded alike often enough for the grouping of declined findings to find a kind. Two
-  reviewers' wordings of one problem are two kinds until the filing agent joins them.
-- That the implement brief stays short with `## Why`, the decided rows and five tickets of history added.
-
-### 9. Driving the real product
-
-Built (`rail docs product`): a project says in `.rail/config.toml` how its product is started (`[product]`)
-and how users reach it (`[[surfaces]]`, each with the script that drives it). Ship and CI start the product,
-drive each surface the change reaches and stop it, as the last of their checks; what each driving check saw is
-kept in the journal, shown to the reviewer and named in the pull request. `rail doctor` says which pieces the
-machine still lacks and whose act each is, `rail doctor --product` runs the whole path once on the base
-branch, the init task and the sweep ask for the missing pieces as tickets, and `rail stats` counts each
-surface's driving check and splits the outcomes by surface. The reason: a change can pass `verify` and every
-`Check:` line and still not work once the product is started and used.
-
-Settled while building, and not on this page before:
-
-- The steps are named `product` (start, ready, seed) and `product:NAME`, as `setup:NAME` and `verify:NAME`
-  are. The step runs after the sensors, so every cheaper check has passed first.
-- A surface's `check` counts as one of `[tests] paths` while the surface names it. Nothing is written by
-  `rail init`, as with the profiles' test paths.
-- A surface with no `projects` is reached by every change.
-- `start` runs with its output in a file, so a product left running does not hold the step, and the engine
-  ends whatever `start` left running after `stop`.
-- A driving check that fails is not run a second time to tell a flake from a failure.
-- The journal keeps the evidence of the last shipped patch only; earlier patches are in the branch's history.
-- The reviewer's brief carries up to 16 KB of a surface's evidence.
-- A doctor line of kind `ticket` does not make doctor answer that a person has something to fix.
-- A project with no surface gets one doctor line, `surfaces`, and not one for each missing piece. The sweep
-  lists nothing for such a project.
-- The sweep reads what an earlier sweep listed from that sweep's summary, and a missing piece's ticket carries
-  `external_id = "bar#NAME"`. No source may be named `bar` or `todo`.
-- In `rail stats`, the count of failures that came after `verify` and every `Check:` line had passed is the
-  count of failures: the step runs only after them, so the table has one number.
-- The stats split by surface groups a ticket under the surfaces a ship drove for it (its `product:NAME` step
-  events), which is what the journal holds.
-
-Left:
-
-- **The surface key `preview` and `RAIL_URL`.** Both belong to **Preview environments**. Until then a check
-  finds the product where `start` put it, and the config refuses `preview`. Doctor's line for a place to run
-  the product waits for the same feature: the local machine always is one.
-- **The pull request's link to the uploaded evidence.** The seed workflow uploads `$RAIL_EVIDENCE` as the
-  artifact `rail-evidence`; the Evidence table does not link it, because the table is written at ship, before
-  CI ran. The upload ran on GitHub on 2026-11-28, for a ticket whose product step ran in CI.
-- **Whether a mobile surface is Android or iOS.** Doctor's `product machine` line passes on a machine with
-  `/dev/kvm` or on a Mac, whichever the surface is. The platform comes with **Mobile surfaces**.
-- **The wording** of the reviewer's section on what the product did, of the init task's step on the product,
-  of the doctor lines, of the sweep's section, and of the grill's paragraph on the `agent` surface is a first
-  wording, marked as not tested where it is written. It waits for the owner to restart the model tests.
-- **The recipes.** What a driving check for each kind of surface looks like, the MCP Inspector's CLI for an
-  `agent` surface, and the eval of tasks a model should finish with the tools are in **Per-surface recipes and
-  the project's run skill**.
-- **In use.** Over the first 50 tickets of a surface: when its check caught nothing and its tickets show no
-  revert or `caused_by` either, its recipe is looked at again. The 64 KB and 256 KB caps are revised from the
-  sizes seen.
-
-Assumed, not verified:
-
-- That a cloud session can start the product's dependencies (a database, a browser) with `provision`. A
-  service that needs Docker may not run there.
-- That a workflow artifact is reachable from the pull request for the length of a review.
-- That replacing declared values catches the secrets evidence can hold. A secret the project never declared
-  is not caught.
-- That `/dev/kvm` is a fair test for Android emulator acceleration on Linux.
-- That the surface split shows something the language and project splits do not.
-
-Not built, because it waits for a feature outside these steps:
-
-#### Node for web surfaces of Go and Rust projects
-
-Size: S.
-
-**What it does.** A web interface is driven by Playwright whatever language serves it, so a Go or Rust project
-with a web surface needs Node on the machine. The Go and Rust profiles' `provision` adds Node only when the
-project has a web surface (inferred).
-
-**How.**
-
-- The Go and Rust `profile.toml` provision adds Node when the project has a web surface. How init detects a
-  web surface is not settled; the per-surface recipes in `rail-verify` own the surfaces.
-- Files: `engine/profiles/go/profile.toml`, `engine/profiles/rust/profile.toml`, `engine/rail/init.py`.
-
-**Kept when.** Checked with the fixtures: a Go or Rust fixture with a web surface gets Node in `provision`,
-and its Playwright driving check passes and fails when the behaviour it drives is broken (**Language fixtures
-checked on a machine with every toolchain**).
-
-**Waits for.** The per-surface recipes in `rail-verify`.
-
-### 10. Priority
-
-Built (`rail docs tickets`): a person marks a ticket to go first, and `rail next` reads the mark before the
-ticket's number.
-
-**Settled while building.**
-- The page offered a label or a front matter line. Both are built: the line `priority = "first"` works with
-  no remote, and the label `rail:first` is the act a person has on GitHub.
-- The label counts on the ticket's pull request and on the issue the ticket came from. A ticket has no pull
-  request before its claim unless a person approves its contract first, so the issue is where a person on
-  GitHub marks new work. The open issues with the label are read in one call, only while a ticket from an
-  issue is unfinished.
-- The mark orders tickets within each group `rail next` goes through: the session's own, the ones no session
-  holds, the ones whose wait a person answered, and new work. It does not put new work before work in flight.
-- `rail amend` takes a change of `priority` as it takes a change of `after`: a reason, and no approval.
-- `rail status` shows `goes first` on the row, and `first: true` in JSON.
-
-**Left.**
-- More than one level. A ticket named in a marked ticket's `after` does not go first with it.
-- Model run: none of this is wording a model reads.
-
-### 11. A skill that adds a tool
-
-Built (`seed/skills/rail-tool/SKILL.md`; `rail docs tools` and `rail docs guides` name it): the skill walks an
-agent through adding a tool, and `rail-grill` names it when a request needs a tool the project has not
-declared.
-
-**Settled while building.**
-- The tool gets a ticket of its own, which the ticket that needs it names in `after`. Its `Check:` lines read
-  the declaration and not the service, so that they pass in CI and on a machine with no key yet.
-- The skill says the order to the person who merges: once the declaration is on the base branch, a machine
-  without the key claims no ticket, so the keys go onto the machines before the merge or straight after.
-- No situation's brief carries the skill. An agent finds it by its description.
-- A test holds the skill's example to the engine: the declaration it shows loads, and the workflow line it
-  shows passes doctor's `pull request secrets`.
-
-**Left.**
-- The skill's text and the paragraph in `rail-grill` are not tested with a model run, and are marked so.
-- A person reads one run of the skill on a fixture request for a new service.
-
-**Waits for.** Nothing. Order of work: with the tools-on-runs item in **Numbers later decisions wait for**.
-
-### 12. One scenario for each language, from an empty repository to a merge
-
-Built in its first part (`Projects` in `tests/test_languages.py`; `rail docs languages` says what it runs): for
-each of Python, TypeScript, Rust and Go, the sample project goes from `rail init` through eight tickets, one
-for each step of the list this section held, with the language's own toolchain and stand-ins for the worker,
-the reviewer and the triage run. `python3 tests/run.py --languages` runs it.
-
-**Settled while building.**
-- The run has no remote. The person's one act in step 5 is `rail accept NN`, and the `## Read these` list is
-  not shown, since it is written on a pull request. Both are left to the run on GitHub.
-- The `uncovered` question of step 7 can only be raised where the sample's project is not the repository's
-  root. That is the Rust sample, a workspace of crates. In the other three the root project's paths hold every
-  folder, so the run checks that nothing is asked there.
-- The split by project in `rail stats` shows a group of five tickets or more. The three rooted samples have
-  one; no crate of the Rust sample is reached by five tickets, so that run checks the split by language.
-- The product of step 8 is set up by a commit on the base branch, as a person's init task would leave it: the
-  scripts in `tests/projects/checks/` start, seed, drive and stop the sample's service. The Rust sample has
-  no service, so its surface is its command line, with nothing to start.
-- The planted fault is an environment variable each sample reads (`NOTES_FAULT`: the list comes back
-  empty). Only the start script sets it, so the sample's own tests never see it.
-- Steps 3 to 9 need every tool of the profile. On a machine that lacks one they are left out and the report
-  of the languages run says so.
-- The second project is a member of a uv workspace, a member of a pnpm workspace, a third crate and a module
-  of a `go.work`, each tried with the real tool first.
-- Two defects the run found are fixed with it: the package at a pnpm workspace's root was no project, and a
-  filter that names it runs nothing and exits 0; the Python audit failed on a lockfile with no dependency.
-
-**Run once on GitHub itself**, on 2026-11-28, for Python, in the repository on GitHub kept for such checks,
-with the same stand-ins. Seven tickets merged, each through its pull request and the required `rail` check: the
-first taken in from an issue with the label `rail` and carried to its merge, a second project, an `old-test`
-question answered `lost`, a PERSON ticket of the kind `runs-with-secrets`, a ticket stuck and started again by
-its diagnosis, a Terraform folder, and the product driven with the planted fault on and then off. The check on
-GitHub's runner ran `provision`, the setup, `verify`, the checks and the product step, and uploaded the
-evidence. The PERSON ticket got the label `rail:needs-you` and its `## Read these` list as comments on the
-lines of the pull request, and merged when the person pressed the merge button. `rail stats` then held each
-number. The run cost 448 calls to GitHub's REST API, 64 for each merged ticket.
-
-- Three defects the run found are fixed with it: the Python type check failed on a warning on a GitHub runner
-  and nowhere else; a ticket that started again and merged was read from the branch its first attempt left on
-  the remote, so `rail stats` counted it as merged with no review; a shipped ticket with no pull request was
-  sent to `rail advance`, which opens none, and the pull request `rail next` then opened said "Not shipped
-  yet".
-- At the PERSON ticket's merge the label `rail:go` was recorded as `continued` and started the checks again,
-  and nothing merged. The owner decided on 2026-11-28 that the merge button is the act: the label is now
-  taken off with no event, and `rail accept` is refused there.
-- Not shown: the `uncovered` question, which needs a sample whose project is not the repository's root (the
-  Rust sample). The Terraform folder of a rooted sample asks nothing.
-
-**Left.**
-- **Once with a model**, when the owner restarts the model tests: the same run with a real worker, reviewer and
-  triage run, two runs for each language. This is the only place where the wording of every brief is read by a
-  model in the order a real ticket meets it. Kept when at least six of the eight runs end the same way; a step
-  that fails more often names the brief whose wording is revisited.
-- `pnpm --filter NAME` exits 0 when it matches no package, for a member's name as for the root's. Rail reads
-  the names from the members' own `package.json`, so a member's filter matches; nothing checks that it did.
 
 ### 13. One ship gives every fact it can
 
@@ -513,6 +127,108 @@ how much there is to win.
 **Assumed, not verified.** That coverage changes no test's result. One case is known: a Python test that
 walked a set passed or failed with the hash seed, which the sensor now fixes at 0 and `verify` does not.
 
+## Left of what is built
+
+Wording marked as not tested where it is written waits for the owner to restart the model tests (**The owner
+restarts the model tests**); each entry below names where it is. Counts that decide whether a part is kept wait
+for real tickets.
+
+### Answer facts and the answer schema (`rail docs loop`)
+
+- **A new layout for the brief**, such as labelled blocks in place of sentences. It changes what every worker
+  reads, so it needs a model test first, and nothing shows yet that today's sentences are misread; `rail stats`
+  shows where to start: a step that fails often right after a brief. Whether `facts` lowers misreadings has no
+  model test until a layout change is proposed.
+- **Open decision:** whether a person's `rail accept` note should be required. Proposed: no, because approving
+  is itself the reason.
+
+### The triage step (`rail docs triage`)
+
+- **Wording:** the step's prompt and the briefs of the types marked as not tested in `rail docs triage`.
+- **`old-test`, model test.** The brief on the hand-sorted results of the test on real history
+  (`tests/history/old-test.json`: 35 red results, sorted `contract` 26, `moved` 5, `lost` 4), at least six of
+  them, each of the three answers among them, two runs each. Kept when it gives the hand-sorted answer in at
+  least three quarters of the runs, and answers `contract` or `moved` in no more than one run in eight on the
+  cases sorted as `lost`.
+- **In use:** over the first 20 questions of a type, a type answered the same way 19 times is turned into a
+  rule or removed (the sweep names such a type).
+- **Assumed:** that a run with a narrow brief answers a closed question better than the worker does about its
+  own change (each type's own test decides); that the review seat's model suits the step (`rail stats` shows
+  the cost of each type); that a redacted finding with the lines around it is enough to tell an example from a
+  secret.
+
+### A PERSON ticket takes one act (`rail docs kinds`)
+
+- **Wording:** the sweep's line that names a kind for `approve_contract`.
+- **Assumed:** that a person refuses few PERSON tickets at the merge. The count in `rail stats` shows it, and
+  `approve_contract` is the answer for a kind where it is not so.
+
+### A diagnosis before a stuck ticket is dropped or waits (`rail docs retries`)
+
+- **Wording:** the question, its answers, the two tasks for the contract writer, and the `stuck_split` guide
+  (`rail docs guides`).
+- **In use:** over the first 20 diagnosed tickets, kept when at least five merged afterwards, themselves or
+  through the tickets that replaced them; otherwise the type is removed. `rail stats` has both numbers.
+- **Assumed:** that a fresh run can tell a wrong contract from a wrong approach from the journal and the change.
+
+### Projects within a repository (`rail docs languages`)
+
+- **Wording:** the `uncovered` question and its answers, the coverage ticket's request, the reviewer's section
+  on files no check read, the sweep's line on kind paths, the init task's first step and the two paragraphs on
+  projects in the `rail-verify` skill.
+- **Not run:** the audit of a `go.work`'s modules, an audit that finds an advisory, and a planted mistake for a
+  member's command, with **Language fixtures checked on a machine with every toolchain**.
+- **Not built** until the time per step in `rail stats` asks for it: the projects' checks run side by side.
+- **Assumed:**
+  - that each workspace tool keeps its members' dependencies on each other in files Rail can read without
+    running the tool (a `pnpm-workspace.yaml` is read for its `packages` list only, not as YAML);
+  - that each package manager refuses an import from a project that is not a declared dependency (a uv
+    workspace synced with every package in one environment does not);
+  - that an agent finds the right checks for a kind of file it has not seen in the repository before (the
+    person's merge of the coverage ticket is where a wrong set is caught);
+  - that many tickets changing one lockfile at a workspace's root will not make claims rest on each other too
+    often (`rail stats` shows the time a ticket rests; **Claims by changed files** is the answer if they do);
+  - that the carrier ticket for a moved base is rare enough to be no noise.
+
+### The sweep reads more (`rail docs sweep`)
+
+- **Wording:** the brief's section on the areas and its two new openings, and the five new summary sections.
+- **In use:** over five sweeps, the pass's findings that became tickets, and for each collection how many items
+  ended as a merged ticket or check. A pass or a collection that leads to nothing in five sweeps is removed.
+  Nothing counts these yet; the summaries and the tickets filed from them hold the numbers.
+- **Assumed:** the cost of the sweep's model run over the areas that changed in 20 tickets; that a claim is
+  worded alike often enough for the grouping of declined findings to find a kind; that the implement brief
+  stays short with `## Why`, the decided rows and five tickets of history added.
+
+### Driving the real product (`rail docs product`)
+
+- **Wording:** the reviewer's section on what the product did, the init task's step on the product, the doctor
+  lines, the sweep's section, and the grill's paragraph on the `agent` surface.
+- **In use:** over the first 50 tickets of a surface, when its check caught nothing and its tickets show no
+  revert or `caused_by` either, its recipe is looked at again. The 64 KB and 256 KB caps are revised from the
+  sizes seen.
+- **Assumed:** that a cloud session can start the product's dependencies (a database, a browser) with
+  `provision` (a service that needs Docker may not run there); that replacing declared values catches the
+  secrets evidence can hold (a secret the project never declared is not caught); that the split by surface
+  shows something the language and project splits do not.
+
+### Priority (`rail docs tickets`)
+
+- **Open:** more than one level, and whether a ticket named in a marked ticket's `after` goes first with it.
+  Nothing asks for either yet.
+
+### A skill that adds a tool (`rail docs tools`)
+
+- **Wording:** the `rail-tool` skill and its paragraph in `rail-grill`.
+- **The owner's act:** a person reads one run of the skill on a fixture request for a new service.
+
+### One scenario for each language (`rail docs languages`)
+
+- **Once with a model:** the same run with a real worker, reviewer and triage run, two runs for each language.
+  It is the only place where the wording of every brief is read by a model in the order a real ticket meets it.
+  Kept when at least six of the eight runs end the same way; a step that fails more often names the brief whose
+  wording is revisited.
+
 ## Waits for a condition
 
 Each group names what has to be true before its features are built or kept. Within a group the features stand
@@ -556,7 +272,7 @@ written.
 **Assumed, not verified.**
 
 - That uv's `--no-build` behaves as written.
-- The tool list's entries for macOS and for Linux on ARM: only the Linux x86-64 entries were downloaded and
+- The tool list's entries for Linux on ARM: only the Linux x86-64 entries were downloaded and
   run. Their checksums were read from each release's own checksum file.
 - That a tool installed by `uv tool install`, `npm install -g` or `go install` at a pinned version is the
   release it names: those installs check no checksum of Rail's.
@@ -720,8 +436,7 @@ work found and left, each small and each its own change.
   them up. What could be built: `rail doctor` names a settings file of a known tool in a folder above the
   repository's top.
 - Seen on GitHub's runners on 2026-11-30 and left: nothing in a run names the coverage provider Rail lent to
-  vitest; a pull request's description does not say what a triage run answered, and counts a lockfile it
-  lists under "Read these" among the other changed lines.
+  vitest; a pull request's description does not say what a triage run answered.
 - Boundaries between areas stay the project's: Rail holds no map of which area may use which. The page of
   tools a project adds (`proposals/tools-to-add.md`) has an entry for import cycles and layers in Python.
 - Candidate rule sets, checked 2026-11-25 on their repositories and not built. Each would enter a profile only
@@ -926,18 +641,6 @@ where no such user can be made.
 
 **Waits for.** Nothing.
 
-#### A run on macOS
-
-Size: S.
-
-**What it does.** Nothing of Rail's tools was run on macOS: the list has release files for it, with checksums
-read from each release's own file, and the language tests ran on Linux x86-64 only. One run of `python3
-tests/run.py --languages` on a Mac, with what it finds mended.
-
-**Kept when.** The run passes on macOS on ARM, or each failure has a line here.
-
-**Waits for.** The owner taking it up again: set aside on 2026-11-30.
-
 #### Mutation score on changed lines
 
 Size: L.
@@ -1102,7 +805,7 @@ Wording comes after the check that measures the same thing (owner, 2026-11-27). 
 
 | Wording | The check built first |
 |---|---|
-| The worker stops on a wrong test and amends | **Old tests run against the new code** |
+| The worker stops on a wrong test and amends | The triage question `old-test` (built, `rail docs triage`) |
 | The reviewer looks for output special-cased to a test's inputs | **Held-out scenarios** |
 | The kinds of test the build guide lists | **Mutation score on changed lines** |
 | The build guide's lines on repeated code and interfaces | The `complexity` and `duplication` sensors, which are built (`rail docs sensors`) |
@@ -1160,8 +863,8 @@ without `--half held`; a situation whose runs disagree and one that told nothing
 the keep rule says kept for a gain of a quarter of the hard runs and not kept below it, and not kept when a near
 miss goes wrong more often than in the old arm. Kept when every case behaves as written.
 
-**Waits for.** Nothing to build it. It is built before the first model test, which is the `old-test` brief of
-**Old tests run against the new code**. Running a test waits for the owner restarting the model tests.
+**Waits for.** Nothing to build it. It is built before the first model test, which is the `old-test` brief of the
+triage step (`rail docs triage`). Running a test waits for the owner restarting the model tests.
 
 **Assumed, not verified.**
 
@@ -1176,7 +879,7 @@ Size: S.
 inputs; the worker is told to stop on a wrong test and amend the contract; the build guide lists the kinds of
 test that catch real mistakes; and the seed's skills name the test and driving-check tool per language. The
 first two are cheap help, not guards: the same kind of line cut cheating from 93% to 1% on one benchmark and
-only from 66% to 54% on another. **Old tests run against the new code** is the guard.
+only from 66% to 54% on another. The triage question `old-test` (`rail docs triage`) is the guard.
 
 **How.**
 
@@ -1246,7 +949,7 @@ rules at the head of this group.
   runs and the mutation score on those tickets is not lower.
 
 **Waits for.** The owner restarting the paused model tests, and for each line the check that is built first:
-the worker's line waits for **Old tests run against the new code**, the reviewer's line for **Held-out
+the worker's line for nothing more (its check, the triage question `old-test`, is built), the reviewer's line for **Held-out
 scenarios**, and the kinds-of-test list for **Mutation score on changed lines**, whose score its test uses. The
 tool-name tables wait for the kinds-of-test guidance and the per-surface recipes in `rail-verify` to be
 written.
@@ -1376,9 +1079,8 @@ Blender add-on and a video pipeline as examples. Those go: Rail is for software 
 | Agent-facing | MCP Inspector's CLI, for a surface of kind `agent` (`rail docs product`). A ticket that exposes something as a tool gets a contract test for it. A small eval is recorded, not a gate | The calls and results; the eval score | Testing the handler and never the tool as an agent sees it |
 | Data job | The whole job on a real sample into a dev schema, with data-contract checks; then replayed with late, duplicate and out-of-order input, and run twice to show it is idempotent. Replaying found 7.0-79.2% of snapshot-certified pipelines silently wrong (ArrivalBench, arXiv 2610.02363, reported) | Row counts, sample rows, contract results | One clean run taken as proof |
 | Integration with a third party | The provider's test mode; a retry test and an idempotency test; secrets from the environment, tokens scoped | Requests, responses, the retry run | A mock of the provider standing in for its test mode |
-| Mobile | See **Mobile surfaces** | | |
 
-- Web, API, CLI, data job and integration come first, then agent-facing; mobile is last.
+- Web, API, CLI, data job and integration come first, then agent-facing.
 - **The project's own run skill.** When `rail-verify` finishes, it also writes a project skill that says how
   to start, seed, stop and drive each surface, generated from `[product]` and `[[surfaces]]`. Claude Code's
   built-in `run` skill "first looks for a project skill that already covers launching the app" (its
@@ -1407,6 +1109,26 @@ without shadowing a built-in skill. Proposed: `run-product`, checked in the pilo
 **Assumed, not verified.**
 - That the built-in `run` skill finds a project skill by its description, not only by its name.
 - Whether Claude Code has a built-in `/verify` skill: not checked.
+
+#### Node for web surfaces of Go and Rust projects
+
+Size: S.
+
+**What it does.** A web interface is driven by Playwright whatever language serves it, so a Go or Rust project
+with a web surface needs Node on the machine. The Go and Rust profiles' `provision` adds Node only when the
+project has a web surface (inferred).
+
+**How.**
+
+- The Go and Rust `profile.toml` provision adds Node when the project has a web surface. How init detects a
+  web surface is not settled; the per-surface recipes in `rail-verify` own the surfaces.
+- Files: `engine/profiles/go/profile.toml`, `engine/profiles/rust/profile.toml`, `engine/rail/init.py`.
+
+**Kept when.** Checked with the fixtures: a Go or Rust fixture with a web surface gets Node in `provision`,
+and its Playwright driving check passes and fails when the behaviour it drives is broken (**Language fixtures
+checked on a machine with every toolchain**).
+
+**Waits for.** The per-surface recipes in `rail-verify`.
 
 #### The contract writer's tier
 
@@ -1508,9 +1230,9 @@ Not covered: the cost of a session a person drives, and of consult; another vend
 to it, and no one has run one); whether the default values suit real tickets.
 
 **Waits for.** The owner restarting the paused model tests (the pilot uses models and a cloud session). The
-Bash variables from **Numbers later decisions wait for**, so a runner can pass a timeout above 30 minutes in a
-session whose settings do not load. Order: provision change first, then the pilot, then the prompt,
-`seed/AGENTS.md` and the seed command values.
+Bash timeouts that `rail provision` writes into the machine's settings, so a runner can pass a timeout above 30
+minutes in a session whose settings do not load, are built (`rail docs cloud`). Order: the pilot, then the
+prompt, `seed/AGENTS.md` and the seed command values.
 
 **Open decision.**
 1. The default limits (300 turns, $15 and 90 minutes per run, $40 per ticket, no daily limit). The pilot
@@ -1527,8 +1249,8 @@ session whose settings do not load. Order: provision change first, then the pilo
   process inherits its parent's environment, and Claude Code passes its own to the commands it runs).
 - That auto mode is available for `-p` on the account the runner uses (the docs list the eligible models and
   plans; reported).
-- That the child's own Bash calls run in the sandbox when `rail work` itself is excluded from it, on a
-  person's machine (inferred: the child applies its own settings).
+- That the child's own Bash calls run in the sandbox when `rail work` itself is excluded from it (inferred: the
+  child applies its own settings).
 - That a resume on a new machine fails the way the engine expects (the engine then runs once more fresh; `rail
   docs loop`). The fake worker in the tests stands in for the CLI.
 
@@ -1567,7 +1289,7 @@ call.
   stays untested until then.
 
 **Waits for.** The owner restarting the paused model tests (the pilot). Built after the cloud pilot. Related:
-**A skill that adds a tool**.
+the `rail-tool` skill (`rail docs tools`).
 
 **Assumed, not verified.**
 - That the replacement flags keep loading only the server on later Claude Code versions.
@@ -1576,7 +1298,7 @@ call.
 
 Each of these needs numbers from use before it is built, or before the decision in it can be made: journals of
 merged tickets, `rail stats`, pull requests a person commented on. The numbers start with the first tickets a
-runner carries through on a real repository; step 2 above adds the ones not yet counted.
+runner carries through on a real repository, and `rail stats` counts them.
 
 One measure belongs to no single feature: after 20 merged tickets in each language, the split by language in
 `rail stats` is read, and a language whose reverts or cost for each merged ticket are twice the others' gets a
@@ -1612,8 +1334,8 @@ slow decay that no single change shows. Erosion is SlopCodeBench's measure: the 
 
 - Also tracked per area: duplicated share, dead code totals, long functions and files, deep nesting, many
   parameters.
-- Trend source for erosion and verbosity: `scb-check` where adopted (see **Further sensors for each
-  language**), lizard for Go.
+- Trend source for erosion and verbosity: `scb-check` where adopted (see **What the built-in sensors leave
+  open**), lizard for Go.
 
 **Kept when.** The trend has no rule of its own: it is kept while the sweep reads it.
 
@@ -1784,9 +1506,9 @@ rate limit. Today what the forge read is thrown away after every write and every
 - Files: `engine/rail/forge.py`.
 
 **Kept when.** Gate case, no model: the fake answers `304` to a repeated read and the cached body is used.
-Then calls per merged ticket (from **Numbers later decisions wait for**) fall in the load test.
+Then calls per merged ticket (`rail stats`) fall in the load test.
 
-**Waits for.** **Numbers later decisions wait for** (the call count, to show the fall). Check `gh api`
+**Waits for.** Nothing: `rail stats` counts the calls that show the fall. Check `gh api`
 behaviour with `If-None-Match` first.
 
 **Assumed, not verified.**
@@ -1833,13 +1555,13 @@ taken before and after the scale features land, so their effect is measured inst
 
 **Kept when.** (The check passes when) CI runs and calls per merged ticket fall and nothing else changes.
 
-**Waits for.** `rail work` (built); the call count from **Numbers later decisions wait for**.
+**Waits for.** Nothing: `rail work` and the call count in `rail stats` are built.
 
 ### A deploy target exists
 
 These need a place to release to, with its CD, or a host that makes previews. Until a project that runs on
 Rail has one, their gate cases could run only against a stand-in, and the pilot that decides them could not
-run at all. Mobile surfaces also need an emulator with hardware acceleration, or a Mac.
+run at all.
 
 #### Release tickets
 
@@ -2226,35 +1948,6 @@ host's token, and a preview host. In CI, the tool marked `ci = true` (built).
 - Is `[preview] list` optional or required? Proposed: optional.
 - Is `max_open = 5` the right default? Proposed: 5.
 
-#### Mobile surfaces
-
-Size: M.
-
-**What it does.** A project with a mobile app gets a `mobile` surface driven by a Maestro flow on an emulator
-or simulator. It comes last: no study of agent-built mobile code was found, and Rail's first target, a cloud
-session, runs Linux (reported).
-
-**How.**
-- The recipe in `rail-verify`: a Maestro flow on an emulator or simulator. Evidence: screenshots or a
-  recording. What gets faked: a test never seen to fail on a broken build (so the negative control is
-  required).
-- Android's emulator needs hardware acceleration, which a cloud machine may lack. iOS simulators need macOS
-  (reported).
-- The `rail doctor` bar line: for `mobile` with Android, `/dev/kvm` must exist; with iOS, the machine must be
-  macOS. When it fails the line has `kind = grant`: a runner with hardware acceleration, or a Mac.
-- `mobile` is already a valid `kind` in the config, and a `mobile` surface needs a seeded test identity
-  (`rail docs product`).
-- Not covered: iOS in a Linux cloud session.
-
-**Kept when.** Gate case, no model: a `mobile` Android surface on a machine without `/dev/kvm` gives a `grant`
-line (the case is part of the bar's). The recipe has no model test of its own; it is marked untested.
-
-**Waits for.** **Per-surface recipes and the project's run skill**. A machine with hardware acceleration or a Mac. Last in the order of the product features.
-
-**Assumed, not verified.**
-- That `/dev/kvm` is a fair test for Android emulator acceleration on Linux (inferred).
-- That Maestro runs as the research describes on an emulator: reported, not run.
-
 ### More people
 
 `proposals/team.md` holds what a team needs: a ticket a person keeps, waits addressed to one person, code
@@ -2289,8 +1982,8 @@ installation's rate limit is its own.
 the admin grant's line names the guard it removes. A real check in the cloud for how the session picks its
 identity, before building.
 
-**Waits for.** A check of how a cloud session picks its GitHub identity. The call count from **Numbers later
-decisions wait for** shows when the rate limit needs it.
+**Waits for.** A check of how a cloud session picks its GitHub identity. The call count in `rail stats` shows
+when the rate limit needs it.
 
 **Open decision.**
 1. Machine identity as a GitHub App (proposed: its own rate limit and scoped permissions) or a machine account.
@@ -2510,8 +2203,8 @@ The copy the worker sees:
    approved it then.
 4. The forge and the network. The replay runs with no remote, so Rail works locally and merges with `rail
    advance` (`engine/docs/loop.md`, "With no remote"). `GH_TOKEN` and `GITHUB_TOKEN` are unset, and
-   `GH_CONFIG_DIR` points at an empty folder, since `gh` keeps its own stored login. `RAIL_CLOUD=0`, so no
-   `rail provision` runs. The sandbox's `allowedDomains` limits Bash, not the web tools (reported, Claude Code
+   `GH_CONFIG_DIR` points at an empty folder, since `gh` keeps its own stored login. No `[commands]
+   provision` is set, so no `rail provision` runs. The sandbox's `allowedDomains` limits Bash, not the web tools (reported, Claude Code
    docs; Rail's sandbox is in `engine/docs/guards.md`), so the replay brief says the forge is out of bounds,
    and the run is searched afterwards.
 
@@ -2634,7 +2327,7 @@ Size: M.
 **What it does.** Scenario checks are written when the ticket is made and kept where the worker does not read
 them, so that who writes the tests is not who writes the code. The ship fails on a red scenario. This follows
 StrongDM's practice, for which no outcome data is published. It is built only if its test shows it catches
-what **Old tests run against the new code** and **Wording about tests, for the reviewer and the worker** miss.
+what the triage question `old-test` and **Wording about tests, for the reviewer and the worker** miss.
 
 **How.**
 
@@ -2653,7 +2346,7 @@ what **Old tests run against the new code** and **Wording about tests, for the r
   scenario would spend attempts up to the cap. All reported, not read again.
 
 **Kept when.** A model test, needs `rail replay`. Arms with and without held-out scenarios: kept when the
-scenarios fail on some runs that **Old tests run against the new code**, the wording features and the review
+scenarios fail on some runs that the triage question `old-test`, the wording features and the review
 let through, and the solve rate drops by less than the share of bad changes they catch.
 
 **Waits for.** `rail replay`, which the owner has set aside (2026-11-26), and the worker's run log. The owner
@@ -2667,46 +2360,11 @@ unbuilt while replay is set aside.
 - That a scenario written by the contract writer is right often enough that a failure the worker cannot read
   does not spend attempts on a wrong scenario. Not tried.
 
-## Tried on GitHub itself, and not yet
+## Not yet tried on GitHub itself
 
-The suite runs against a stand-in for GitHub. On 2026-11-26 the current Rail was set up in a real repository
-from cloud sessions. What follows is what that showed; each "reported" line was run by a cloud session and not
-run a second time.
-
-Worked:
-
-- `rail init`, and the `rail` check on GitHub's runner: `provision`, then the whole `verify`.
-- `rail doctor` reading the repository's settings: squash merging, the required check, deletion of merged
-  branches, the labels.
-- Reading pull requests through the REST API (reported).
-- Opening an issue with the label `rail:needs-you` and closing it (reported).
-- A `COMMENT` review with one comment placed by file and line, with `commit_id`, on a pull request the same
-  account opened (reported).
-- Pushing a branch whose name does not start with `claude/` (reported).
-
-Refused:
-
-- Listing the repository's Actions secrets and its environments: the session's proxy answers 403. `rail doctor`
-  then says it could not check them.
-- Deleting a branch.
-
-On 2026-11-28 the language scenario ran there for Python (step 12 has what it showed). Worked in that run:
-
-- A ticket carried from an issue with the label `rail` to its merge, with the engine's commands run by a cloud
-  session.
-- The engine's own "Read these" comments on the lines of a pull request, and the label `rail:needs-you`.
-- The required `rail` check holding a merge until it was green, and squash merges through the API.
-- The upload of the evidence artifact from the runner.
-
-Also on 2026-11-28, with `[commands] provision` emptied in that repository: the `rail` check on a GitHub runner
-installed gitleaks, uv, basedpyright, jscpd, lizard, pip-audit and ruff from Rail's list into `~/.local/bin`
-before `setup`, in about ten seconds, and `verify` then ran with them. The same run showed that the Python
-audit refused a workspace member that uses another member, which is mended (`rail docs languages`). A ticket
-then went through there with the sensors on: its first ship, of work that swallows every exception, failed at
-`sensors` on the cloud session's machine; a worker on claude-sonnet-5-5 mended it in one run; and the `rail`
-check on the runner ran `sensors` on the pull request, passed, and the ticket merged.
-
-Not yet tried:
+The suite runs against a stand-in for GitHub. What ran on GitHub itself, in the repository kept for such checks,
+is in the docs pages it concerns, and what a cloud session's GitHub access refuses is in `rail docs cloud`. Not
+yet tried there:
 
 - A ticket carried from a labelled issue to its merge by a runner (the workflow in `rail docs github-runner`).
 - The issues endpoint returning merged pull requests with a label when asked for closed items.
@@ -2728,6 +2386,8 @@ None of these is to be built. A project that wants one uses what Rail has.
 - Short-lived apps with a retire-by date as a kind of ticket: Rail is for code with a future, and a project
   can drop an app with a ticket.
 - Languages other than Python, TypeScript, Rust and Go, for now; Windows.
+- macOS, and a person's own machine: Rail runs only in a Claude Code cloud session or on a GitHub Actions
+  runner, and refuses anywhere else in one line (owner's decision 2026-12-02).
 - Work across repositories. A Rail serves one repository: no ticket, wait, inbox or number spans two.
 - Any earlier version of Rail. No feature reads, converts or keeps working with what an earlier Rail wrote.
 
@@ -2782,7 +2442,7 @@ Stated here once, as facts the features rest on.
 - Next after the round of checks on tests and dependencies, in this order: **One ship gives every fact it
   can**, a real project taken from an empty repository to merged tickets on GitHub, and one run of the tests
   that serves `verify` and the untested-line sensor. The wording that no model run has tested, and **Mutation
-  score on changed lines**, wait for the owner's word. The run on macOS is set aside (2026-11-30).
+  score on changed lines**, wait for the owner's word. macOS is dropped (2026-12-02).
 
 ## Dropped
 
@@ -2797,8 +2457,7 @@ The owner decided on 2026-11-26 not to build these.
   do.
 - **One label for each ticket state**, kept current for a board. `proposals/team.md` names it under what is
   not built.
-- **A local sudo grant for `rail provision`.** On a person's own machine `rail provision` shows the command and
-  the person runs it.
+- **A local sudo grant for `rail provision`.** Rail runs on no person's own machine (2026-12-02).
 
 The owner decided on 2026-11-27 not to build these.
 
@@ -2828,3 +2487,8 @@ The owner decided on 2026-11-29 not to build these.
 - **actionlint, shellcheck and hadolint on by default.** They stay entries a project copies
   (`proposals/tools-to-add.md`).
 - **oxlint's `react`, `jsx-a11y` and `nextjs` plugins** switched on for a project that has those packages.
+
+The owner decided on 2026-12-01 not to build these.
+
+- **Mobile surfaces**: a `mobile` surface driven by a Maestro flow on an emulator or simulator. The surface kind
+  `mobile` and `rail doctor`'s `product machine` line, its only built parts, are removed.

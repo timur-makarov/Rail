@@ -4,7 +4,7 @@
 base_branch = "main"                      # reader: claim, ship, CI, merge
 # A ticket is AUTO or PERSON. AUTO: the engine accepts its contract, the reviewer checks the change, and the engine
 # merges it. PERSON, only for a change a revert doesn't undo (rail docs kinds): the engine accepts its contract too,
-# a security seat reviews as well, and a person merges it. That merge is the one act a PERSON ticket takes.
+# the same reviewer checks the change, and a person merges it. That merge is the one act a PERSON ticket takes.
 # reader: add and amend (matched against scope_paths) and ship (changed files). A ticket that touches one is PERSON
 person_paths = [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/sensors/**"]   # the kind controls: Rail's own gates
 migration_paths = ["**/migrations/**"]    # the kind data-loss; tickets touching them need reversibility and rollback
@@ -26,7 +26,7 @@ verify = ""                               # reader: ship and CI, after each proj
                                           # worked out from the tracked manifests, each with its language's setup and
                                           # verify: rail doctor prints them (rail docs languages)
 provision = ""                            # reader: rail provision, next in a cloud session, and CI. Installs, as root, what the
-                                          # checks need on a machine made for the work; never run on a person's own computer
+                                          # checks need on the machine
 timeout_secs = 900                        # reader: every command run: setup, verify, each check, each review run
                                           # Every command runs through bash -o pipefail: a failure anywhere in a pipe
                                           # fails it, so `pytest | tail -20` fails with pytest. A tool the shell can't
@@ -99,7 +99,7 @@ ignore = []
 # base branch has them, so a ticket can't rewrite the prompt of its own review. The engine resets the worktree afterwards
 command = '''claude -p --safe-mode --effort high --autocompact 400000 --system-prompt-file "$RAIL_REVIEW_PROMPT" --tools Read,Grep,Glob,Bash,Edit,Write --allowedTools Bash,Edit,Write --disallowedTools 'Bash(git push *)' --output-format json --json-schema "$(cat "$RAIL_REVIEW_SCHEMA")"'''
 
-model = "claude-opus-5-5"                 # the model the reviewer, refuter and security seat run on; empty is the
+model = "claude-opus-5-5"                 # the model the reviewer, refuter and sweep run on; empty is the
                                           # CLI's default. The effort is --effort in the command
 skip_paths = []                           # an AUTO change gets no reviewer when every file it changes matches one of
                                           # these, such as ["docs/**"]. The paths decide, not the ticket's author
@@ -141,6 +141,7 @@ findings = ".rail/engine/guides/findings.md"
 conflict = ".rail/engine/guides/conflict.md"
 contract = ".claude/skills/rail-blast-radius/SKILL.md"
 split = ".claude/skills/rail-slice/SKILL.md#2. Three tests for each draft#When the engine offered the split"
+stuck_split = ".claude/skills/rail-slice/SKILL.md#1. Cut by behaviour#2. Three tests for each draft#3. Order"
 setup = ".claude/skills/rail-verify/SKILL.md"
 
 # [[projects]]                            # reader: claim, ship, CI and doctor; only what the tracked manifests don't show.
@@ -178,7 +179,7 @@ setup = ".claude/skills/rail-verify/SKILL.md"
 
 # [[surfaces]]                            # reader: ship and CI, the product step, and doctor; one way users reach
 # name = "web"                            # the product, and the script that drives it
-# kind = "web"                            # web, api, cli, agent, data, integration or mobile
+# kind = "web"                            # web, api, cli, agent, data or integration
 # projects = ["frontend", "backend"]      # a change that reaches one of these projects runs this surface's check
 # check = ".rail/checks/web.sh"           # writes what it saw into $RAIL_EVIDENCE; counts as a test
 

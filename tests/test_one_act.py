@@ -34,7 +34,7 @@ class OneAct(RailTest):
         (accepted,) = events(p, "1-add-a-status-code", "accepted")
         self.assertEqual((accepted["by"], accepted["tier"], accepted["kinds"]), ("engine", "PERSON", ["controls"]))
         p.write("api/handlers.py", "def handle():\n    return 201\n", base=p.worktree("1"))
-        p.queue_reviews(clean(), clean())  # the reviewer, and the security seat a PERSON ticket still gets
+        p.queue_reviews(clean())
         ready = p.rail("advance", "1")
         self.assertEqual((ready["owner"], ready["reason"]["code"]), ("person", "MERGE_BY_PERSON"))
         self.assertEqual(p.rail("advance", "1")["reason"]["code"], "MERGE_BY_PERSON")  # the engine does not merge it
@@ -58,7 +58,7 @@ class OneAct(RailTest):
         a.write("api/handlers.py", "def handle():\n    return 201\n", base=a.worktree("1"))
         a.queue_reviews(clean(), clean())
         a.rail("advance", "1")
-        self.assertIn("- The ticket: the Done Contract changed after it was accepted, with no person: the check matched"
+        self.assertIn("- [ ] The ticket: the Done Contract changed after it was accepted, with no person: the check matched"
                       " a comment (an amend)", github.pr(1)["body"])
 
     def test_a_kind_the_project_names_waits_before_the_build_and_another_kind_does_not(self):

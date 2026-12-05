@@ -5,7 +5,6 @@ A sweep is itself an AUTO ticket that changes no product file, so it merges with
 commit carries a `Sweep:` trailer, which marks where the next one starts.
 """
 
-import json
 import re
 from collections import defaultdict
 

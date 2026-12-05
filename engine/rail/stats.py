@@ -17,7 +17,7 @@ from .state import SHIP_STEPS
 from .ticket import TIERS, highest
 from .util import RailError, family, globs_overlap, parse_iso
 
-REVIEW_STEPS = ("review", "security", "refuter", "sweep")
+REVIEW_STEPS = ("review", "refuter", "sweep")
 STEP_ORDER = ("setup", "rebase", "ticket-lint", "assumptions", "scope", "change", "rules", "migration", "size", "doc-lint",
               "verify", "checks", "sensors", "product", "triage", *REVIEW_STEPS, "merge")
 NO_MODEL = "(not reported)"
@@ -331,7 +331,9 @@ def grilling(tickets, states, merged_at, start):
             row["hidden"] += bool(req.get("hidden_removed"))
             if state == "merged":
                 row["first_try"] += _first_try(t, ships)
-                row["minutes"].append(max(0.0, (merged_at[nn] - parse_iso(req["at"]).timestamp()) / 60))
+                # A pull request GitHub merged whose squash commit is not on the base branch has no merge time.
+                if nn in merged_at:
+                    row["minutes"].append(max(0.0, (merged_at[nn] - parse_iso(req["at"]).timestamp()) / 60))
     for row in [*groups.values(), *channels.values(), *agents.values()]:
         minutes = row.pop("minutes")
         row["median_minutes"] = round(statistics.median(minutes), 1) if minutes else None
@@ -542,7 +544,7 @@ def collect(project, tickets, since=None, states=None, now=None):
                 first_run.setdefault(finding.get("id"), run)
         for fid, finding in ledger.findings.items():
             severity = finding.get("severity")
-            if finding.get("role") not in ("review", "security"):
+            if finding.get("role") != "review":
                 continue  # a sweep's findings become tickets, not ledger entries
             if severity == "parked":
                 parked += 1
