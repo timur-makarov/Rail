@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 
 # Folders that hold code the project did not write, and Rail's own files, which are tracked in the project.
 SKIP = ("node_modules/", "vendor/", "target/", ".venv/", "dist/", "build/", ".rail/", ".claude/", ".git/")
@@ -11,10 +12,21 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, errors="replace").stdout
 
 
+# The exit of a check that checked nothing (rail docs retries).
+CANNOT_CHECK = 125
+
+
 def base():
-    """The commit the change started from: where this checkout left the base branch."""
+    """The commit the change started from: where this checkout left the base branch. A base that shares no commit
+    with HEAD in this clone (an unknown ref, a shallow clone without it) ends the sensor with 125: compared with
+    nothing, the change would touch no file and every sensor would pass."""
     ref = os.environ.get("RAIL_BASE") or "HEAD"
-    return git("merge-base", ref, "HEAD").strip() or ref
+    found = git("merge-base", ref, "HEAD").strip()
+    if not found:
+        print(f"{ref} and HEAD share no commit in this clone (an unknown base, or a shallow clone without it),"
+              " so no file of the change can be found")
+        sys.exit(CANNOT_CHECK)
+    return found
 
 
 def changed(start):

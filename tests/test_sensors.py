@@ -81,6 +81,40 @@ PRICING = '''def total(items, rate, limit):
 '''
 
 
+def kept(name, k):
+    return f'''def {name}(rows, limit):
+    kept = []
+    for row in rows:
+        if row.size > limit:
+            kept.append(row.size * {k})
+        elif row.kind == "gift":
+            kept.append(0)
+        else:
+            kept.append(row.size)
+    if len(kept) > 100:
+        kept = kept[:100]
+    return sorted(kept)
+'''
+
+
+# Three functions in a row, and two of them standing in another file in the same order: a third pasted between those
+# two makes one pair of 40 lines with jscpd, of which 14 are new.
+STEPS = "\n\n".join([kept("prepare", 2), kept("render", 3), kept("finish", 4)])
+TWO_STEPS = "\n\n".join([kept("prepare", 2), kept("finish", 4)])
+# Ten lines of a function, pasted in place of one old line.
+PASTED = '''def render(rows, limit):
+    shown = []
+    for row in rows:
+        if row.size > limit:
+            shown.append(row.size * 3)
+        elif row.kind == "gift":
+            shown.append(0)
+        else:
+            shown.append(row.size)
+    return sorted(shown)
+'''
+
+
 def branchy(name, branches):
     return "\n".join([f"def {name}(a, b, c):", *(f"    if a == {n} and b:\n        c += {n}" for n in range(branches)),
                       "    return c", ""])
@@ -111,6 +145,38 @@ class RailsOwn(RailTest):
                 base=p.worktree("1"))
         shipped = p.rail("advance", "1")
         self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_a_copy_pasted_between_old_copies_fails_though_the_pair_is_mostly_old_and_an_edited_line_never_does(self):
+        p = self.claimed(**{"src/steps.py": STEPS, "src/other_steps.py": TWO_STEPS})
+        p.write("src/other_steps.py", STEPS, base=p.worktree("1"))
+        failed = p.rail("advance", "1", expect=3)
+        brief = failed["action"]["brief"]
+        self.assertIn("src/other_steps.py:15-28: these 14 added lines are part of 40 lines at 1-40, also at"
+                      " src/steps.py:1-40. Sensor duplication:", brief)
+        self.assertNotIn("src/steps.py:1-40: ", brief)  # the old side fails nothing
+        p.write("src/other_steps.py", TWO_STEPS.replace("kept.append(0)", "kept.append(1)", 1), base=p.worktree("1"))
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_lines_rewritten_in_place_inside_both_old_copies_add_no_copy(self):
+        p = self.claimed(**{"src/steps.py": STEPS, "src/other_steps.py": STEPS})
+        rewritten = STEPS.replace(kept("render", 3), kept("render", 3).replace("\n", "  # checked\n"))
+        p.write("src/steps.py", rewritten, base=p.worktree("1"))       # 12 of the pair's 40 lines, each replaced
+        p.write("src/other_steps.py", rewritten, base=p.worktree("1"))
+        shipped = p.rail("advance", "1")
+        self.assertEqual(step(shipped, "sensors")["result"], "pass")
+
+    def test_a_block_pasted_into_both_old_copies_in_place_of_one_line_fails(self):
+        # Ten added lines that replaced one: counting the lines added beyond those replaced (nine) passed this.
+        old = kept("prepare", 2) + "# the steps between\n" + kept("finish", 4)
+        p = self.claimed(**{"src/steps.py": old, "src/other_steps.py": old})
+        pasted = old.replace("# the steps between\n", PASTED)
+        p.write("src/steps.py", pasted, base=p.worktree("1"))
+        p.write("src/other_steps.py", pasted, base=p.worktree("1"))
+        brief = p.rail("advance", "1", expect=3)["action"]["brief"]
+        self.assertRegex(brief, r"src/steps\.py:13-22: these 10 added lines are part of \d+ lines at 1-\d+, also at"
+                                r" src/other_steps\.py:")
+        self.assertRegex(brief, r"src/other_steps\.py:13-22: these 10 added lines are part of")
 
     def test_a_function_the_change_takes_over_the_cap_fails_and_one_that_was_over_it_only_when_it_gets_much_worse(self):
         p = self.claimed(**{"src/legacy.py": branchy("legacy", 30), "src/near.py": branchy("near", 12)})

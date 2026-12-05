@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          # The whole history: every check compares the change with the base. In a shallow clone rail ci fetches
+          # the base first, and where it can't, it checks nothing (rail docs languages).
           fetch-depth: 0
       - name: rail ci
         run: .rail/bin/rail ci

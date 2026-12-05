@@ -288,8 +288,9 @@ old branch stays on the remote, and every clone reads the branch with the highes
 records the move (`rail docs journal`), and the worker's next brief says that the work is to do again with no
 credential in any file. Another clone that still has a worktree on the old branch removes it by hand.
 
-Checked with gitleaks 8.24.2: a line in `.gitleaksignore` takes its finding out of `gitleaks git`. Assumed, not
-verified: that a redacted finding with the lines around it is enough to tell an example from a secret.
+Checked with gitleaks 8.24.2 and 8.30.1, the version Rail installs: a line in `.gitleaksignore` takes its finding
+out of `gitleaks git`. Assumed, not verified: that a redacted finding with the lines around it is enough to tell
+an example from a secret.
 
 ## A folder inside no project
 

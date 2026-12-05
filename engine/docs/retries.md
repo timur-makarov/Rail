@@ -67,7 +67,7 @@ second run passes, the step still fails and counts like any failure: a race the 
 like an old flake, so a pass on the second try proves nothing about the change. The engine writes a `flake`
 event, and the failure's brief says to find why the command is not deterministic and to add no retry, sleep or
 skip. A command that fails on a patch where another ship passed it, or the other way round, is a flake too.
-A command the shell couldn't start is not run again, and `rail ci` runs nothing twice. The reviewer's brief
+A command that could not run is not run again, and `rail ci` runs nothing twice. The reviewer's brief
 names each flake on the patch it reviews; the sweep opens a ticket for a command that was flaky in two or more
 merged tickets (`rail docs sweep`); `rail stats` has a FLAKES table.
 
@@ -133,6 +133,12 @@ attempt, the worker ladder doesn't move, and consult is not asked:
   ticket so that `[commands] provision` (or `setup`) installs it on every machine.
   A sensor that ends with an exit code it doesn't declare is `could_not_run` too, with a brief of its own: the
   tool crashed or is set up wrongly, and nothing needs installing (`rail docs sensors`).
+- **A check that says it cannot run here** (exit 125, as in `git bisect run`) is `could_not_run` the same way.
+  The check started, found it cannot check anything on this machine, and printed why: the secret scan and
+  Rail's own sensors do this in a clone that lacks the base branch's commits, where they would read nothing and
+  pass (`rail docs languages`). The brief says to mend the machine or the clone, which the change can't do.
+  A check of the project's own that has nothing to check here ends with 125, never 0. Not 2: pytest ends a run
+  whose collection failed with 2, and tsc one with type errors.
 - **A declared tool out of reach.** After a failed `verify`, `Check:` line or sensor, the engine runs the
   probe of each declared tool whose names are set (`rail docs tools`). When one fails, the step's failure may
   be the tool's alone: the event keeps `tools_down`, and the brief says to run the ship once more. The

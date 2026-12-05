@@ -13,8 +13,8 @@ from . import config as configmod, counted, doclint, flakes, gitx, rules, tools
 from .project import PRODUCT_SPEC, event, ticket_path
 from .state import raised_tier
 from .ticket import Ticket, lint, rank
-from .util import (MISSING_HELP, NOT_COUNTED, could_not_run, family, match_any, minutes_since, run_shell, tail,
-                   tried_help)
+from .util import (NOT_COUNTED, could_not_run, family, match_any, minutes_since, not_run_help,
+                   run_shell, tail, tried_help)
 
 # A step's status: it ran and passed or failed, or the shell could not start its command (could_not_run, a failure
 # that checked nothing). A ship step that could not run counts as no attempt: twice in a row it waits for a person.
@@ -99,6 +99,35 @@ class Run:
     @property
     def ok(self):
         return self.failure is None
+
+
+def reach_base(project, run, ref="HEAD"):
+    """Before the checks in a clone Rail did not make, a CI runner's: the base branch and the history that joins it
+    to `ref`. Every check compares the change with the base, and without that history `git diff BASE...HEAD` stops,
+    while a tool handed a range it cannot read may scan nothing and pass (gitleaks 8.30.1 does). A shallow clone
+    lacks it, as actions/checkout makes one with any fetch-depth but 0, so it is fetched from the remote. Records the
+    step `base` when it fetched or could not; returns whether the checks can run."""
+    def joined():
+        return gitx.ok(["merge-base", project.base_ref, ref], project.root)
+
+    if joined():
+        return True
+    shallow = gitx.out(["rev-parse", "--is-shallow-repository"], project.root) == "true"
+    if project.remote:
+        spec = f"+refs/heads/{project.base}:refs/remotes/{project.remote}/{project.base}"
+        gitx.git(["fetch", "--quiet", *(["--unshallow"] if shallow else []), project.remote, spec], project.root,
+                 check=False)
+        if joined():
+            return run.record("base", True, None, f"fetched {project.base}" + (" and the history this shallow clone"
+                                                                                " lacked" if shallow else ""))
+    lacks = (f"{project.base} and the change share no commit in this clone"
+             + (", which is shallow" if shallow else "")
+             + (f", and fetching them from {project.remote} failed" if project.remote else ", which has no remote"))
+    return run.record("base", False, None, f"could not run ({lacks})", status="could_not_run",
+                      output=f"Every check compares the change with {project.base}, and {lacks}. Nothing was checked:"
+                             " compared with nothing the change touches no file, and a secret scan reads no commit."
+                             " Check out the whole history (fetch-depth: 0 on actions/checkout, as"
+                             " .github/workflows/rail.yml has it) and let the runner fetch from the remote.")
 
 
 def keep_alive(project, t):
@@ -877,10 +906,11 @@ def precheck(project, f):
 
 def ship_failed_brief(t, run):
     step, output = run.failure
-    if any(s.get("status") == "could_not_run" for s in run.steps):
+    unrun = [s for s in run.steps if s.get("status") == "could_not_run"]
+    if unrun:
         from . import sensors
         said = sensors.HELP in output or sensors.UNREAD in output  # a sensor that crashed says so itself
-        told = "" if said else f"\n\n{MISSING_HELP}"
+        told = "" if said else f"\n\n{not_run_help(unrun[-1].get('detail'))}"
         return (f"Ship of ticket {t.id} could not run '{step}'.\n{output}{told} Then run: rail advance {t.id}\n"
                 f"{NOT_COUNTED}")
     if any(e.get("tools_down") for e in run.events):

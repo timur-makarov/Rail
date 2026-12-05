@@ -16,7 +16,7 @@ from .project import advice_path, ticket_path
 from .state import ISSUE, after_name
 from .review import describe_finding
 from .ticket import Ticket
-from .util import MISSING_HELP, NOT_COUNTED, tried_help
+from .util import CANNOT_CHECK, NOT_COUNTED, not_run_help, tried_help
 
 TRANSITIONS = {"ACCEPT_AUTO", "CLAIM", "RESUME", "CONSULT", "GO", "REBASE_BEHIND", "CONTRACT_MERGED", "STUCK",
                "RESTART", "DIAGNOSE", "REBASE_AFTER"}
@@ -577,6 +577,10 @@ def _render_tool_down(x):
         said = (f"it failed {times} times in a row while a tool the project declares was out of reach"
                 f" ({tools.down_said(e['tools_down'])}). No failure of these counted as an attempt, since it may not be"
                 f" the change's. A person checks that the tool answers and that its credential is valid on this machine")
+    elif f"(exit {CANNOT_CHECK}:" in (e.get("detail") or ""):
+        said = (f"its command said {times} times in a row that it cannot run here ({e.get('detail', '')}), so nothing"
+                f" was checked and no attempt was counted. A person mends what its output names on this machine, such"
+                f" as a clone that lacks the base branch's commits")
     else:
         said = (f"its command could not run {times} times in a row ({e.get('detail', '')}), so nothing was checked and"
                 f" no attempt was counted. A person installs what it needs on this machine, and adds it to [commands]"
@@ -687,7 +691,7 @@ def _render_step_failed(x):
         crashed = e.get("step") == "sensors" and "could not run (" not in (e.get("detail") or "")
         unread = "no line of the form" in (e.get("detail") or "")
         said = sensors.HELP in output or sensors.UNREAD in output
-        told = MISSING_HELP if not crashed else "" if said else sensors.UNREAD if unread else sensors.HELP
+        told = not_run_help(e.get("detail")) if not crashed else "" if said else sensors.UNREAD if unread else sensors.HELP
         return (f"The last ship of ticket {nn} could not run '{e.get('step')}': {e.get('detail', '')}{end}"
                 f"{told} Then run: rail advance {nn}".replace("\n\n Then", "\n\nThen")
                 + (f"\n{NOT_COUNTED}" if e.get("counted") is False else "")
