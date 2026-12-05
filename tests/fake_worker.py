@@ -5,7 +5,7 @@ of a queue the test writes, logs its brief, cwd and environment, and prints JSON
 Queue items (a dict, every key optional): "write" {path: text} writes files in its cwd; "run" [commands] runs shell
 commands and logs their exit codes and output; "sleep" seconds; "calls" [[tool, input, outcome, text]] prints a
 tool_use and its tool_result for each (outcome ok, failed or denied); "result" {...} merges into the result line, or
-null prints none; "detach" seconds starts a process outside the process group that keeps the output open; "raw" text is printed as is; "exit" is the exit code; "resume_fails" fails as the CLI does when the
+null prints none; "detach" seconds starts a process outside the process group that keeps the output open; "raw" text is printed as is; "exit" is the exit code; "served" [models] names the models that answered (the one asked for when absent; [] names none); "resume_fails" fails as the CLI does when the
 session to resume isn't on this machine, when RAIL_SESSION is set.
 """
 import json
@@ -42,6 +42,9 @@ def log():
 
 if "raw" not in item:
     say({"type": "system", "subtype": "init", "session_id": session, "model": os.environ.get("RAIL_MODEL")})
+    # The model that answered, as each assistant message names it: the queue's "served" list, else the one asked for.
+    for model in item.get("served", [os.environ.get("RAIL_MODEL")]):
+        say({"type": "assistant", "message": {"model": model, "content": [{"type": "text", "text": "working"}]}})
 if item.get("resume_fails") and os.environ.get("RAIL_SESSION"):
     log()
     say({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0,

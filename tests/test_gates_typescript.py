@@ -581,6 +581,49 @@ class Vitest(Planted):
         self.measured("bun", "3.2.7")
 
 
+class Members(RailTest):
+    """The pnpm profile's member lines, with the real pnpm, in a workspace of a named member and one whose
+    package.json has no name. Rail names that one by its folder, and pnpm matches no package by a folder's name."""
+
+    def setUp(self):
+        super().setUp()
+        if shutil.which("pnpm") is None:
+            said = "the pnpm member lines need pnpm on this machine"
+            self.fail(said) if STRICT else self.skipTest(said)
+
+    def test_a_member_filter_that_matches_no_package_fails_where_it_ran_nothing_and_passed(self):
+        import tomllib
+        with open(os.path.join(ENGINE, "profiles", "typescript", "profile.toml"), "rb") as f:
+            pnpm = next(m for m in tomllib.load(f)["managers"] if m["name"] == "pnpm")
+        lines = [pnpm["member_setup"]] + [part["member"] for part in pnpm["verify"] if part["part"] == "tests"]
+        root = os.path.join(self.tmp, "ws")
+        for path, text in (("pnpm-workspace.yaml", "packages:\n  - packages/*\n"),
+                           ("package.json", json.dumps({"name": "root", "private": True})),
+                           ("packages/named/package.json", json.dumps({"name": "named", "scripts": {"test": "echo ran-named"}})),
+                           ("packages/blank/package.json", json.dumps({"scripts": {"test": "echo ran-blank"}}))):
+            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+            with open(os.path.join(root, path), "w") as f:
+                f.write(text)
+        subprocess.run(["pnpm", "install", "--silent"], cwd=root, check=True, capture_output=True)
+
+        def run(line, folder):
+            return subprocess.run(line.replace("{name}", folder), shell=True, cwd=os.path.join(root, "packages", folder),
+                                  capture_output=True, text=True)
+
+        named = run(lines[1], "named")
+        self.assertEqual(named.returncode, 0, named.stdout + named.stderr)
+        self.assertIn("ran-named", named.stdout)
+        self.assertEqual(run(lines[0], "named").returncode, 0)
+        for line in lines:
+            blank = run(line, "blank")
+            self.assertNotEqual(blank.returncode, 0, line)
+            self.assertIn("No projects matched the filters", blank.stdout + blank.stderr)
+        # The same line without the flag is the silent pass the flag ends: nothing ran, and pnpm exited 0.
+        before = run(lines[1].replace(" --fail-if-no-match", ""), "blank")
+        self.assertEqual(before.returncode, 0)
+        self.assertNotIn("ran-blank", before.stdout)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

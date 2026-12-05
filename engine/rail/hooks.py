@@ -7,7 +7,7 @@ import sys
 import time
 
 from .project import Project
-from .util import RailError, cloud
+from .util import OUTSIDE, RailError, machine
 
 
 def _input():
@@ -132,9 +132,7 @@ def guard():
     if not projects:
         return 0  # no Rail project here, or its own hooks are on the job
     branch = gitx.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd, check=False).stdout.strip() if inside else ""
-    top = (gitx.git(["rev-parse", "--show-toplevel"], cwd, check=False).stdout.strip() if inside else "") or cwd
     probe = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--abbrev-ref", "HEAD"]
-    in_cloud = cloud()
     reason, decision = None, "deny"
     for project in projects:
         ours = gitx.git(probe[:3], project.root, check=False).stdout.strip()
@@ -155,11 +153,11 @@ def guard():
         # Where the guard can't follow the command, it is judged on a branch of this project's. From a folder above
         # the repositories that is the branch the project's own checkout is on.
         at = branch if inside else gitx.git(["rev-parse", "--abbrev-ref", "HEAD"], project.root, check=False).stdout.strip()
-        reason = rules.deny(command, project.base, at, cwd=cwd, locate=locate, repo=repo, cloud=in_cloud)
+        reason = rules.deny(command, project.base, at, cwd=cwd, locate=locate, repo=repo)
         if reason:
             break
     if not reason:
-        reason, decision = rules.ask(command, cwd, top, cloud=in_cloud), "ask"
+        reason, decision = rules.ask(command), "ask"
     if reason:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
                                                  "permissionDecisionReason": f"Rail guard: {reason}."}}))
@@ -211,61 +209,18 @@ def pulse():
     return 0
 
 
-NEEDS = {
-    "APPROVE_CONTRACT": "approve the contract", "APPROVE_AMEND": "approve the amended contract",
-    "MERGE_BY_PERSON": "merge", "RETRY_CAP": "stuck at the retry budget or cap",
-    "STUCK_REVIEW": "the review timed out or gave invalid output",
-    "HOLD": "held", "MERGE_FAILED": "the merge failed", "SECRET_FOUND": "rotate a secret",
-}
+HOOKS = {"session-start": session_start, "guard": guard, "stop": stop, "pulse": pulse}
 
 
-def terminal_sequence(message, term_program=None, term=None):
-    """A desktop notification for the terminal in use, or a bell."""
-    term_program = term_program if term_program is not None else os.environ.get("TERM_PROGRAM", "")
-    term = term if term is not None else os.environ.get("TERM", "")
-    message = message.replace("\x07", "").replace("\x1b", "")
-    if term_program in ("iTerm.app", "WezTerm"):
-        return f"\x1b]9;{message}\x07"
-    if term_program in ("ghostty", "WarpTerminal"):
-        return f"\x1b]777;notify;Rail;{message}\x07"
-    if "kitty" in term:
-        return f"\x1b]99;;{message}\x1b\\"
-    return "\x07"
-
-
-def notify():
-    """Notification (idle_prompt): announce each new wait for a person once, and stay silent otherwise."""
-    from .cli import load
-    from .table import first_match
-
-    data = _input()
-    try:
-        project = Project(data.get("cwd") or os.getcwd())
-    except RailError:
-        return 0
-    tickets, facts = load(project)
-    waits = {}
-    for f in facts.values():
-        code, owner, _ = first_match(f)
-        if owner == "person":
-            waits[f.id] = (code, f.pr["html_url"] if f.pr else None)
-    announced = json.loads(project.cache_read("notify", "announced") or "{}")
-    new = [(nn, code, url) for nn, (code, url) in waits.items() if announced.get(nn) != code]
-    project.cache_write("notify", "announced", json.dumps({nn: code for nn, (code, _) in waits.items()}))
-    if not new:
-        return 0
-    message = " · ".join(f"{nn}: {NEEDS.get(code, code.lower().replace('_', ' '))}" for nn, code, _ in new)
-    link = next((url for _, _, url in new if url), None)
-    print(json.dumps({"terminalSequence": terminal_sequence(f"Rail: {message}" + (f" {link}" if link else ""))}))
-    return 0
-
-
-HOOKS = {"session-start": session_start, "guard": guard, "notify": notify, "stop": stop, "pulse": pulse}
-
-
-def run(name, machine=False):
+def run(name, machine_hook=False):
+    """Run a hook. Outside a cloud session or a CI runner Rail does nothing, so a person's own session that opens a
+    repository on Rail is never stopped by it: the session-start hook says once that Rail doesn't run there."""
     global MACHINE
-    MACHINE = machine
+    MACHINE = machine_hook
+    if machine() is None:
+        if name == "session-start":
+            print(f"This repository runs on Rail. {OUTSIDE}.")
+        return 0
     try:
         return HOOKS[name]()
     except Exception as e:  # a hook must never stop the session

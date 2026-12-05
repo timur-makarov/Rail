@@ -17,7 +17,7 @@ tier = "AUTO"                      # AUTO or PERSON; the engine may only raise i
 person_reason = ""                 # on PERSON: a kind's id and where, such as "access: auth/refresh.py";
                                    # separate several with "; "
 scope_paths = ["auth/**", "tests/auth/**"]
-after = ["12"]                     # waits for 12 to merge
+after = ["12"]                     # waits for 12 to merge; "github#40" waits for issue 40
 caused_by = ""                     # on a fix ticket
 external_id = "github#123"
 kind = ""                          # "revert" on a ticket that takes another one out; then reverts = "NN"
@@ -72,6 +72,16 @@ priority = ""                      # "first": rail next takes it before the othe
 - **Two tickets never work the same paths at once.** A ticket whose `scope_paths` overlap those of a ticket
   already under way is accepted and then waits (`SCOPE_OVERLAP`) until that one merges or is dropped. Give
   such tickets an order with `after` when one needs the other's result.
+- **`after` is an order between tickets.** Each entry is a ticket's id, or `github#N` for a GitHub issue: the
+  ticket waits until the ticket merges, or until the issue is closed or each ticket made from it has merged
+  or been dropped with one merged. `rail add`, `rail amend` and intake refuse an id that names no ticket, and an
+  `after` that comes back round to the ticket through others, since no merge would end that wait. A ticket
+  waits before its claim (`WAITING_AFTER`), and in flight too once an amend or a diagnosis (`waits-for`,
+  `rail docs retries`) names a ticket that has not merged; when a ticket it comes after merges while it is in
+  flight, its branch moves onto the base branch first (`REBASE_AFTER`). When an entry is dropped, the contract
+  writer decides whether the ticket stands without it (`AFTER_DROPPED`). The brief that asks for an intake
+  ticket's contract lists the other open tickets, with their paths and their own `after`, so the contract
+  writer can order this one.
 - **The contract** (Done Contract, scope and tier) freezes at acceptance. `rail amend NN "why"` changes it.
 - **`## Grilling`** is optional: the record of questioning the person who asked for the ticket, written by the
   agent that did it (`rail docs grill`). Ticket lint checks its shape, and `rail stats` counts it.
@@ -141,7 +151,7 @@ mark is any of:
 The mark orders new work. A session still goes on with the ticket it holds first, and a shipped ticket still
 moves before new work is claimed (`rail docs loop`). A marked ticket waits like any other for a ticket named
 in its `after` and for a ticket that is changing the same paths. `rail status` shows `goes first` on the
-ticket's row. On a person's own machine, `rail next --ticket NN` takes one ticket at once, with no mark.
+ticket's row. `rail next --ticket NN` takes one ticket at once, with no mark.
 
 ## A ticket is its branch
 

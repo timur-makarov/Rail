@@ -17,18 +17,24 @@ class RailError(Exception):
         self.code = code
 
 
+OUTSIDE = ("Rail runs only in a Claude Code cloud session or on a GitHub Actions runner, machines made for the run,"
+           " and this machine is neither. Start a cloud session on the repository (rail docs cloud)")
+
+
+def machine():
+    """Where Rail runs: "cloud" in a Claude Code cloud session, "ci" on a GitHub Actions runner, None anywhere else,
+    where it refuses to start. Both are made for the run and nobody's own, so Rail installs what it needs and runs
+    [commands] provision there."""
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        return "cloud"
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return "ci"
+    return None
+
+
 def cloud():
-    """Whether this is a Claude Code cloud session: a disposable VM nobody owns, where Rail may install what it
-    needs and the rules that protect a person's own machine don't apply. RAIL_CLOUD=1 or 0 overrides."""
-    forced = os.environ.get("RAIL_CLOUD")
-    if forced is not None:
-        return forced in ("1", "true")
-    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
-
-
-def disposable():
-    """A cloud session or a CI runner: a machine made for this run, where the project's provision command may run."""
-    return cloud() or os.environ.get("GITHUB_ACTIONS") == "true"
+    """Whether this is a Claude Code cloud session, where an agent works and Rail's hooks run, and not a CI runner."""
+    return machine() == "cloud"
 
 
 def session_url():
@@ -181,8 +187,8 @@ def could_not_run(code):
 def shell(command):
     """The argv that runs a configured command. A failure anywhere in a pipe fails the command (pipefail), so
     `pytest | tail -20` fails when pytest fails, and `pytest | head` fails when head cuts pytest off before it ends.
-    bash has pipefail on Linux and macOS alike; Linux's sh (dash) has none. Without bash, sh gets it where its
-    shell knows the option, as busybox's does."""
+    bash has pipefail; Debian's sh (dash) has none. Without bash, sh gets it where its shell knows the option, as
+    busybox's does."""
     bash = shutil.which("bash")
     if bash:
         return [bash, "-o", "pipefail", "-c", command]
@@ -195,12 +201,12 @@ def tools_dir():
 
 
 def with_tools(env):
-    """`env` with the tools folder's bin on PATH, first, when it is not there: a shell that was started before a
-    tool was installed, or one whose PATH lacks the folder, still finds it."""
+    """`env` with the tools folder's bin first on PATH: a shell that was started before a tool was installed, or one
+    whose PATH lacks the folder, still finds it, and a copy of another version further up PATH does not hide the
+    one the list pins."""
     folder = os.path.join(tools_dir(), "bin")
-    path = env.get("PATH") or os.defpath
-    if folder not in path.split(os.pathsep):
-        env["PATH"] = folder + os.pathsep + path
+    rest = [part for part in (env.get("PATH") or os.defpath).split(os.pathsep) if part != folder]
+    env["PATH"] = os.pathsep.join([folder] + rest)
     return env
 
 

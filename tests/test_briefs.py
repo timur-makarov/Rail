@@ -33,6 +33,8 @@ POINTERS = [
 # (where, the sentence, why it is not an instruction to go and read). `where` is a brief's name, a static text's
 # path, or an engine file.
 ALLOWED = [
+    ("engine/rail/util.py", "(rail docs cloud)",
+     "the one line a person gets on a machine Rail refuses: no brief follows, and the page says how to start"),
     ("seed/AGENTS.md", "How to code, test and debug is your craft and your skills.",
      "says the craft is the agent's own; it names no page or skill to read"),
     ("contract", "a split into several tickets (`rail-slice`)",
@@ -165,7 +167,7 @@ class Briefs(RailTest):
         p = self.fixture(config=CONFIG.replace("[commands]", f'[commands]\nprovision = "echo ran >> {log}"'))
         home = os.path.join(self.tmp, "vm-home")
         os.makedirs(home)
-        told = p.rail("next", cloud=True, env_extra={"HOME": home})
+        told = p.rail("next", vm=True, env_extra={"HOME": home})
         self.assertEqual(told["reason"]["code"], "PROVISION")
         self.check("PROVISION", told["action"]["brief"], section("engine/docs/cloud.md#Set up, once"))
 

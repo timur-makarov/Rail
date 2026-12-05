@@ -200,7 +200,7 @@ class Diagnosis(RailTest):
         self.assertEqual(run["model"], "claude-opus-5-5")  # the contract writer's, [worker] contract
         brief = run["brief"]
         self.assertIn("This ticket's attempts keep failing. Before anything else is done with it: why?", brief)
-        for answer in ("contract", "too-large", "approach", "machine", "cannot-tell"):
+        for answer in ("contract", "too-large", "waits-for", "approach", "machine", "cannot-tell"):
             self.assertIn(f"- `{answer}`: ", brief)
         self.assertIn("stuck: 'checks' failed 2 times since it last passed", brief)
         self.assertIn(f"- Check: `{CHECK_ADD}`", brief)                # the ticket
@@ -209,7 +209,7 @@ class Diagnosis(RailTest):
         self.assertIn("AssertionError", brief)
         self.assertIn("+    return a * b", brief)                       # the change as it stands
         self.assertEqual(json.loads(run["schema"])["properties"]["answer"]["enum"],
-                         ["contract", "too-large", "approach", "machine", "cannot-tell"])
+                         ["contract", "too-large", "waits-for", "approach", "machine", "cannot-tell"])
 
     def test_two_runs_with_no_answer_leave_the_ticket_where_it_was(self):
         a, b = self.remote_pair(config=CAPPED)

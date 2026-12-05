@@ -1,4 +1,4 @@
-"""tests/tools.sh: the tools Rail's own tests use, installed on a machine made for the work and only there.
+"""tests/tools.sh: the tools Rail's own tests use, installed on the machine that runs them.
 Stand-ins play uv, go, cargo, npm, rustup and curl, so nothing is installed by these tests."""
 
 import glob
@@ -15,7 +15,8 @@ FRAMEWORK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(FRAMEWORK, "tests", "tools.sh")
 
 # An installer's stand-in: it records its call and, unless told to fail, puts a program named after what it was
-# asked for into its own folder, which is on PATH. curl always fails, so no download happens. rustup leaves a note
+# asked for into its own folder, which is on PATH. The program answers --version with the version it was asked
+# for, and the stand-in for go answers `go version -m` with it. curl always fails, so no download happens. rustup leaves a note
 # of the component it added, and `cargo fmt` and `cargo clippy`, the list's probes for the two, read it. For
 # llvm-tools it puts llvm-cov where the stand-in rustc says the toolchain is, which is what that probe looks for.
 INSTALLER = """#!/bin/sh
@@ -24,6 +25,7 @@ if [ "$me" = cargo ] && [ "$1" = fmt ]; then [ -e "$here/rustfmt.component" ]; e
 if [ "$me" = cargo ] && [ "$1" = clippy ]; then [ -e "$here/clippy.component" ]; exit $?; fi
 if [ "$me" = rustc ] && [ "$1" = --print ]; then echo "$here/sysroot"; exit 0; fi
 if [ "$me" = rustc ]; then echo "host: stand-in"; exit 0; fi
+if [ "$me" = go ] && [ "$1" = version ]; then cat "$3"; exit 0; fi  # go version -m: the program names its version
 echo "$me $*" >> "$here/calls.log"
 case " $FAIL " in *" $me "*) echo "$me: no network"; exit 1 ;; esac
 [ "$me" = curl ] && { echo "curl: no network" >&2; exit 22; }
@@ -36,7 +38,9 @@ if [ "$me" = rustup ] && [ "$name" = llvm-tools ]; then
   printf '#!/bin/sh\n' > "$here/sysroot/lib/rustlib/stand-in/bin/llvm-cov" && chmod +x "$here/sysroot/lib/rustlib/stand-in/bin/llvm-cov"
 fi
 [ "$me" = rustup ] && { : > "$here/$name.component"; exit 0; }
-printf '#!/bin/sh\n' > "$here/$name" && chmod +x "$here/$name"
+version=${last##*==}; version=${version##*@}; version=${version#v}
+printf '#!/bin/sh\n# %s v%s\n[ "$1" = --version ] && echo "%s %s"\nexit 0\n' "$name" "$version" "$name" "$version" > "$here/$name"
+chmod +x "$here/$name"
 """
 
 # What a profile's command uses and neither this file nor Rail's list installs: the toolchains and their package
@@ -69,11 +73,11 @@ class Tools(RailTest):
             os.chmod(path, 0o755)
         os.symlink(sys.executable, os.path.join(self.bin, "python3"))
 
-    def run_script(self, cloud, fail=""):
+    def run_script(self, fail=""):
         # The stand-ins come first on PATH, and none of the machine's own tool folders is on it: /usr/bin and /bin
         # are there for bash's helpers only. Rail's own folder for tools is a scratch one.
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": os.path.join(self.tmp, "home"), "RAIL_TOOLS_PATH": self.bin,
-               "RAIL_TOOLS_DIR": os.path.join(self.tmp, "tools"), "RAIL_CLOUD": "1" if cloud else "0", "FAIL": fail}
+               "RAIL_TOOLS_DIR": os.path.join(self.tmp, "tools"), "FAIL": fail}
         done = subprocess.run(["bash", SCRIPT], env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         state = {}
@@ -87,18 +91,9 @@ class Tools(RailTest):
         path = os.path.join(self.bin, "calls.log")
         return open(path).read().splitlines() if os.path.exists(path) else []
 
-    def test_on_a_persons_own_machine_it_installs_nothing_and_says_what_it_would_run(self):
+    def test_it_installs_what_is_missing_once(self):
         self.machine()
-        state, output = self.run_script(cloud=False)
-        self.assertEqual(set(state.values()), {"missing"})
-        self.assertEqual(sorted(state), sorted(set(listed()) - {"uv"}))
-        self.assertIn("uv tool install --force pip-audit==", output)   # a tool of Rail's list, at the list's version
-        self.assertIn("this file would run: uv tool install mutmut", output)
-        self.assertEqual(self.calls(), [])
-
-    def test_on_a_machine_made_for_the_work_it_installs_what_is_missing_once(self):
-        self.machine()
-        state, output = self.run_script(cloud=True)
+        state, output = self.run_script()
         # The downloads fail here, which stops nothing: each line says why, and the rest is installed.
         self.assertEqual({name for name, what in state.items() if what == "skipped"}, DOWNLOADED)
         self.assertIn("skipped: gitleaks (Rail's list): curl: no network", output)
@@ -109,14 +104,14 @@ class Tools(RailTest):
             self.assertIn(line, calls)
         first = len(self.calls())
 
-        state, _ = self.run_script(cloud=True)  # a second run finds them on PATH and installs none again
+        state, _ = self.run_script()  # a second run finds them on PATH and installs none again
         self.assertEqual({name for name, what in state.items() if what == "skipped"}, DOWNLOADED)
         self.assertEqual({what for name, what in state.items() if name not in DOWNLOADED}, {"present"})
         self.assertEqual(len(self.calls()) - first, len(DOWNLOADED))  # only the downloads were tried again
 
     def test_an_install_that_fails_is_skipped_and_the_others_go_on(self):
         self.machine()
-        state, _ = self.run_script(cloud=True, fail="cargo")
+        state, _ = self.run_script(fail="cargo")
         self.assertEqual({name for name, what in state.items() if what == "skipped"}, DOWNLOADED | {"cargo-mutants"})
         self.assertEqual(state["pip-audit"], "installed")
         self.assertEqual(state["oxlint"], "installed")

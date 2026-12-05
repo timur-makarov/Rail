@@ -312,7 +312,8 @@ question and of the ticket's request is not tested with a model run.
 
 The type `stuck` is not about a patch. `rail next` raises it once for a ticket that reaches its retry cap, or
 its budget after consult, before the ticket is dropped or waits, and its run uses the contract writer's model
-(`[worker] contract`). Its five answers are `contract`, `too-large`, `approach`, `machine` and `cannot-tell`,
+(`[worker] contract`). Its six answers are `contract`, `too-large`, `waits-for`, `approach`, `machine` and
+`cannot-tell`,
 and each names what the engine does next, not whether a change goes through: `rail docs retries` has the
 table. A run with no answer is started once more; after two the ticket is handled as with `cannot-tell`, and
 no wait for a person follows from the runs themselves.

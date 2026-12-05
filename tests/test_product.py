@@ -127,7 +127,8 @@ class Config(ProductTest):
         for bad, said in (
                 (SURFACES.replace('kind = "cli"', 'kind = "desktop"'),
                  "config: surfaces[1].kind is 'desktop', which is no kind of surface. The kinds: web, api, cli, agent,"
-                 " data, integration, mobile"),
+                 " data, integration"),
+                (SURFACES.replace('kind = "cli"', 'kind = "mobile"'), "config: surfaces[1].kind is 'mobile', which is no kind"),
                 (SURFACES.replace('kind = "api"', 'kind = "apis"'), "(did you mean 'api'?)"),
                 (SURFACES + "preview = true\n", "config: unknown key 'surfaces[1].preview'"),
                 (SURFACES.replace('name = "cli"', 'name = "api"'), "config: surfaces[1] needs a name no other surface has"),
@@ -217,6 +218,33 @@ class Step(ProductTest):
         self.assertEqual(failed["reason"]["code"], "CI_FAIL")
         self.assertEqual(steps(failed)[-1][:2], ("product:api", "fail"))
         self.assertIn("Failed at 'product:api'", failed["action"]["brief"])
+
+    def test_once_ci_is_green_the_pull_request_links_the_evidence_its_run_uploaded(self):
+        a, _, github = self.github_pair(config=CONFIG, tree=PRODUCT)
+        driven = self.change(a, "Say more at startup", "server/server.py", '"server: listening on"',
+                             '"server: now listening on"')
+        a.queue_reviews(CLEAN)
+        self.assertEqual(a.rail("advance", driven)["state"], "in-ci")
+        quiet = self.change(a, "Say it in the docs", "docs/guide.md", "", "More words.\n", scope=("docs/**",))
+        a.queue_reviews(CLEAN)
+        self.assertEqual(a.rail("advance", quiet)["state"], "in-ci")
+        pulls = {p["head"]: p["number"] for p in github.read()["pulls"]}
+        branch = {nn: next(b for b in pulls if b.startswith(f"{nn}-")) for nn in (driven, quiet)}
+        link = "https://github.com/acme/app/actions/runs/9555/artifacts/555"
+        a.rail("next")
+        self.assertNotIn("rail-evidence", github.pr(pulls[branch[driven]])["body"])  # no CI yet: nothing to link
+
+        github.ci(branch[driven], evidence=555)
+        github.ci(branch[quiet], evidence=556)  # a run that drove nothing: its ticket's ship drove no surface
+        a.rail("next")
+        body = github.pr(pulls[branch[driven]])["body"]
+        self.assertIn("8 steps ran in the last ship; the one with more to say than a pass is below.", body)
+        self.assertIn(f"</details>\n\nWhat the driving checks saw in CI, screenshots and traces among it: [rail-evidence]({link})"
+                      "\n\n## Risk", body)
+        self.assertNotIn("rail-evidence", github.pr(pulls[branch[quiet]])["body"])
+        merged = a.rail("advance", driven)
+        self.assertEqual(merged["state"], "merged")
+        self.assertIn(link, github.pr(pulls[branch[driven]])["body"])
 
 
 class Starting(ProductTest):
@@ -359,25 +387,6 @@ class Bar(ProductTest):
         self.assertEqual(bar(said), {"surfaces": ("fail", "ticket")})
         self.assertIn("the config names no way users reach the product", said["action"]["brief"])
 
-    def test_a_mobile_surface_on_a_machine_that_cannot_run_an_emulator_is_a_grant(self):
-        p = self.product(config=BASE + STARTS + SURFACES.replace('kind = "cli"', 'kind = "mobile"'))
-        engine()
-        from rail import product
-        from rail.project import Project
-        project = Project(p.root)
-        names = set(p.git("ls-files").split())
-        found = {name: (passed, kind) for name, passed, _, kind in
-                 product.bar(project, names, machine={"kvm": False, "mac": False})}
-        self.assertEqual(found["product machine"], (False, "grant"))
-        for machine in ({"kvm": True, "mac": False}, {"kvm": False, "mac": True}):
-            found = {name: (passed, kind) for name, passed, _, kind in product.bar(project, names, machine=machine)}
-            self.assertEqual(found["product machine"], (True, None))
-        # A grant is a person's act, so doctor's brief lists it under what to fix.
-        said = p.rail("doctor", expect=None)
-        if bar(said)["product machine"] == ("fail", "grant"):
-            self.assertIn("- product machine: a mobile surface needs a machine",
-                          said["action"]["brief"].split("The machine can build these")[0])
-
     def test_doctor_product_runs_each_command_once_on_the_base_branch(self):
         p = self.product()
         found = {x["step"]: (x.get("result"), x["detail"]) for x in p.rail("doctor", "--product", expect=None)["steps"]}
@@ -397,18 +406,17 @@ class Bar(ProductTest):
         self.assertIn("cli: calc.py add 2 3 printed '6', wanted '5'", found["product:cli"][1])
 
     def test_the_init_task_asks_for_the_product_its_surfaces_and_what_is_built_for_agents(self):
-        for cloud in (False, True):
-            p = self.fixture("cloud" if cloud else "local", init=False, tree=PRODUCT)
-            p.git("add", "-A")
-            p.git("commit", "--quiet", "-m", "start")
-            p.rail("init")
-            brief = p.rail("next", cloud=cloud)["action"]["brief"]
-            self.assertIn("The product. When users reach what this repository holds, say in .rail/config.toml how", brief)
-            self.assertIn("one [[surfaces]] entry for each way users", brief)
-            self.assertIn("Ask what the product has that is built for\n   agents", brief)
-            self.assertIn("that is a surface of kind\n   `agent` with its own check", brief)
-            self.assertIn("file one ticket for each `ticket` line with rail add", brief)
-            self.assertIn("list each `grant` line in the pull request" if cloud else "tell the person each `grant` line", brief)
+        p = self.fixture(init=False, tree=PRODUCT)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        p.rail("init")
+        brief = p.rail("next")["action"]["brief"]
+        self.assertIn("The product. When users reach what this repository holds, say in .rail/config.toml how", brief)
+        self.assertIn("one [[surfaces]] entry for each way users", brief)
+        self.assertIn("Ask what the product has that is built for\n   agents", brief)
+        self.assertIn("that is a surface of kind\n   `agent` with its own check", brief)
+        self.assertIn("file one ticket for each `ticket` line with rail add", brief)
+        self.assertIn("list each `grant` line in the pull request", brief)
 
     def test_the_sweep_lists_a_missing_piece_for_a_ticket_once(self):
         p = self.product(config=BASE + SURFACES + "\n[sweep]\nevery = 0\n")

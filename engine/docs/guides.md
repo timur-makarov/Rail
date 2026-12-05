@@ -24,6 +24,7 @@ heading. The brief gets the sections in the order named.
 | `conflict` | A ship failed at `rebase`, or a rebase is stopped on a conflict in the ticket's worktree (`REBASING`) | `.rail/engine/guides/conflict.md` |
 | `contract` | A ticket came in as a request and needs its contract | the `rail-blast-radius` skill |
 | `split` | Ship offered a split: an AUTO change is over `[size] cap` | two sections of the `rail-slice` skill |
+| `stuck_split` | The diagnosis of a stuck ticket found the work too large (`STUCK_SPLIT`): the contract writer files its parts, and nothing of the branch is kept | the `rail-slice` skill's sections on cutting, testing and ordering drafts. Not tested with a model run |
 | `setup` | The init task | the `rail-verify` skill |
 
 - To give no guide in a situation, delete its line. To use your own page, point the line at it.

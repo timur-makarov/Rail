@@ -121,7 +121,8 @@ def handle(state, method, path, body):
     if len(rest) == 3 and rest[0] == "pulls" and rest[2] == "reviews" and method == "POST":
         kept = state.setdefault("line_comments", {}).setdefault(rest[1], [])
         for c in body.get("comments", []):
-            kept.append({"path": c["path"], "line": c["line"], "body": c["body"], "user": {"login": "owner"},
+            kept.append({"path": c["path"], "line": c["line"], "side": c.get("side", "RIGHT"), "body": c["body"],
+                         "user": {"login": "owner"},
                          "author_association": "OWNER", "created_at": "2026-11-11T12:00:00Z",
                          "commit_id": body.get("commit_id")})
         return respond(200, {"id": len(kept), "state": "COMMENTED"})
@@ -190,6 +191,14 @@ def handle(state, method, path, body):
                              "created_at": "2026-11-11T12:00:00Z"})  # the engine writes with the person's token
             return respond(201, comments[-1])
         return respond(200, comments)
+    if len(rest) == 4 and rest[0] == "issues" and rest[2:] == ["dependencies", "blocked_by"] and method == "GET":
+        # GitHub's issue links: an issue lists, in `blocked_by`, the numbers of the issues that block it.
+        issue = next((i for i in issues if i["number"] == int(rest[1])), None)
+        if not issue:
+            return respond(404, {"message": "Not Found"})
+        found = [dict(i, labels=[{"name": n} for n in i["labels"]]) for i in issues
+                 if i["number"] in issue.get("blocked_by", [])]
+        return paged(state, url, query, found)
     if len(rest) == 2 and rest[0] == "issues" and method == "GET":
         issue = next((i for i in issues if i["number"] == int(rest[1])), None)
         if not issue:
@@ -205,6 +214,9 @@ def handle(state, method, path, body):
     if len(rest) == 3 and rest[0] == "commits" and rest[2] == "check-runs":
         runs = state.setdefault("checks", {}).get(rest[1], [])
         return respond(200, {"total_count": len(runs), "check_runs": runs})
+    if len(rest) == 4 and rest[:2] == ["actions", "runs"] and rest[3] == "artifacts" and method == "GET":
+        found = [a for a in state.get("artifacts", {}).get(rest[2], []) if a["name"] == query.get("name", a["name"])]
+        return respond(200, {"total_count": len(found), "artifacts": found})
     if len(rest) == 4 and rest[:2] == ["actions", "jobs"] and rest[3] == "logs":
         log = state.get("logs", {}).get(rest[2])  # plain text, as GitHub sends a job's log
         print(log if log is not None else json.dumps({"message": "Not Found"}))

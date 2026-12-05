@@ -1,4 +1,4 @@
-"""What keeps a backlog moving and tells a person about waits: intake, the red base, the notify hook and the sweep."""
+"""What keeps a backlog moving and tells a person about waits: intake, the red base and the sweep."""
 
 import json
 import os
@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from railtest import APPROVE, CONFIG, Fixture, RailTest, ticket
+from railtest import CONFIG, Fixture, RailTest, ticket
 
 
 def read(path):
@@ -137,27 +137,6 @@ class RedBase(RailTest):
         self.assertIn("broken.py", p.git("show", "2-red-base-" + p.git("rev-parse", "main").strip()[:12]
                                          + "-make-verify-pass-on-main-again:.rail/tickets/2.md"))
         self.assertEqual(p.rail("next", "--ticket", "1")["reason"]["code"], "RED_BASE")
-
-
-class Notify(RailTest):
-    def test_each_new_wait_is_announced_once(self):
-        p = self.fixture(config=APPROVE + CONFIG)
-        p.add(ticket(tier="PERSON"))
-
-        def hook(term_program):
-            env = dict(os.environ, TERM_PROGRAM=term_program)
-            payload = json.dumps({"hook_event_name": "Notification", "cwd": p.root})
-            return subprocess.run([p.path(".rail", "bin", "rail"), "hook", "notify"], input=payload,
-                                  capture_output=True, text=True, env=env, cwd=p.root).stdout
-
-        first = json.loads(hook("iTerm.app"))
-        self.assertEqual(first["terminalSequence"], "\x1b]9;Rail: 1: approve the contract\x07")
-        self.assertEqual(hook("iTerm.app"), "")
-        p.rail("accept", "1")
-        self.assertEqual(hook("iTerm.app"), "")
-        p.add(ticket(title="Another", tier="PERSON", scope=("api/**",)))
-        self.assertEqual(json.loads(hook("ghostty"))["terminalSequence"],
-                         "\x1b]777;notify;Rail;Rail: 2: approve the contract\x07")
 
 
 class Sweep(RailTest):

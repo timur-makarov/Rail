@@ -1,6 +1,7 @@
 """State derivation. State is derived from git and the journal, never stored."""
 
 import os
+import re
 
 from . import gitx
 from .project import NON_PRODUCT, ticket_path
@@ -8,6 +9,7 @@ from .ticket import KINDS, TIERS, Ticket, highest, lint
 from .util import family, globs_overlap, match_any, minutes_since
 
 OPEN = ("implementing", "reviewing", "in-ci", "merge-ready")  # claimed and not finished
+ISSUE = re.compile(r"github#(\d+)")  # an `after` entry that names a GitHub issue: the ticket waits for its work
 SHIP_STEPS = ("rebase", "ticket-lint", "assumptions", "scope", "change", "rules", "migration", "size", "doc-lint",
               "dependencies", "verify", "checks", "sensors", "product")
 
@@ -95,6 +97,8 @@ class Facts:
         self.setup_failed = None
         self.after_open = []
         self.after_dropped = []
+        self.after_unbased = []  # tickets in `after` that merged after this one's branch left the base
+        self.open_tickets = []   # for the contract writer: the other tickets not merged or dropped
         self.overlaps = []
         self.open_assumptions = []
         self.open_questions = []
@@ -196,8 +200,10 @@ class Facts:
             q and q["runs_without_answer"] >= triage.STUCK_RUNS)
         self.diagnosed = (answer["answer"] if answer and self.capped and answer["at_index"] > self.fresh_at
                           and triage.diagnosed(q) else None)
-        if self.diagnosed == "approach" and not self.restart_due:
-            self.restart_due = q  # the branch starts again from the base, with no person
+        if self.diagnosed in ("approach", "waits-for") and not self.restart_due:
+            # The branch starts again from the base, with no person: at once for a shared mistake, and for a ticket
+            # that needs another one first once that one has merged (the table holds it until then).
+            self.restart_due = q
         if self.diagnosed == "machine" and not self.machine_stuck:
             step = self.capped[0]
             last = [e for e in self.t.events if e.get("event") == "step" and e.get("step") == step
@@ -310,7 +316,7 @@ class Facts:
         self.consult_due = next((s for s, n in same.items() if n >= budget and s not in consulted and can_consult
                                  and s not in self.capped_why), None)
         runs = [e for e in events[since:] if e.get("event") == "step"
-                and e.get("step") in ("review", "security", "refuter", "triage")]
+                and e.get("step") in ("review", "refuter", "triage")]
         # Two review or triage runs in a row with no verdict, timed out or with invalid output: neither counts
         # against the author. `stuck_run` names the step of the last one.
         self.stuck_review = len(runs) >= 2 and all(e.get("counted") is False for e in runs[-2:])
@@ -376,8 +382,8 @@ class Facts:
     @property
     def held(self):
         """Another session's work in flight. Its claim holds while the ticket keeps moving: after
-        claim.stale_minutes with no event, the session is taken to have ended (a cloud VM is reclaimed, a laptop
-        closes), and the next session to look resumes the ticket."""
+        claim.stale_minutes with no event, the session is taken to have ended (a cloud VM is reclaimed, a runner
+        stops), and the next session to look resumes the ticket."""
         if not (self.claimed_elsewhere and self.in_flight):
             return False
         quiet = self.quiet_minutes
@@ -466,7 +472,7 @@ class Facts:
         self.open_questions = open_questions(t.events, self.patch_id)
         if self.open_questions:
             return "reviewing"
-        if self.needs_review and not self.ledger.complete(self.patch_id, self.tier):
+        if self.needs_review and not self.ledger.complete(self.patch_id):
             return "reviewing"
         if project.remote and (self.behind or not (self.pr_open and self.pushed and self.ci == "green")):
             return "in-ci"  # also green and behind its base: GitHub refuses that merge, so it is rebased first
@@ -478,16 +484,117 @@ def _stops(e):
     return e.get("step") == "triage" and e.get("status") == "ran" and e.get("counted", True)
 
 
+def after_name(entry):
+    """How a brief names an `after` entry: ticket 12, or issue #12."""
+    m = ISSUE.fullmatch(entry)
+    return f"issue #{m.group(1)}" if m else f"ticket {entry}"
+
+
+def after_errors(tickets, after, nn=None, external=""):
+    """What is wrong with a ticket's `after`: an entry that names no ticket, and an order that comes back round to
+    the ticket. `tickets` is project.tickets(); `nn` the ticket's own id, None for one not filed yet, which no other
+    ticket can name. An entry github#N names an issue: GitHub said it exists, so it is not looked up, and it stands
+    for the tickets made from that issue."""
+    errors = []
+    for a in after:
+        if ISSUE.fullmatch(a):
+            if a == external:
+                errors.append(f"after names {a}, the issue this ticket comes from")
+        elif not a.isdigit():
+            errors.append(f"after names '{a}': write a ticket's id, such as \"12\", or github#N for a GitHub issue")
+        elif a not in tickets:
+            errors.append(f"after names ticket {a}, and there is no ticket {a}")
+    if not nn or errors:
+        return errors
+    by_issue = {}
+    for k, t in tickets.items():
+        ext = (t.ticket.get("external_id") or "") if t.ticket and not t.ticket.errors else ""
+        if ISSUE.fullmatch(ext):
+            by_issue.setdefault(ext, []).append(k)
+
+    def waits_for(k, own):
+        names = own if k == nn else (tickets[k].ticket.after if k in tickets and tickets[k].ticket
+                                     and not tickets[k].ticket.errors else [])
+        found = []
+        for a in names:
+            found += by_issue.get(a, []) if ISSUE.fullmatch(a) else [a]
+        return found
+
+    # A walk from the ticket along `after`: reaching the ticket again is a circle, which no merge would ever end.
+    seen, path = set(), []
+
+    def walk(k):
+        for nxt in waits_for(k, after):
+            if nxt == nn:
+                return [*path, k, nn]
+            if nxt in seen:
+                continue
+            seen.add(nxt)
+            path.append(k)
+            found = walk(nxt)
+            path.pop()
+            if found:
+                return found
+        return None
+
+    circle = walk(nn)
+    if circle:
+        errors.append("after makes a circle that no merge ends: " + ", ".join(
+            f"ticket {a} waits for ticket {b}" for a, b in zip(circle, circle[1:])))
+    return errors
+
+
+def _after_state(project, facts, by_issue, f, entry):
+    """Where an `after` entry stands: merged (its work is in), dropped, or open. An issue's work is in once each of
+    its tickets merged or was dropped and one merged, or, with no ticket, once the issue is closed. With GitHub out
+    of reach an issue with no ticket stays open."""
+    if not ISSUE.fullmatch(entry):
+        other = facts.get(entry)
+        return other.state if other and other.state in ("merged", "dropped") else "open"
+    own = (f.ticket.get("external_id") or "") if f.ticket else ""
+    parts = [o for o in by_issue.get(entry, []) if o.id != f.id and entry != own]
+    if parts:
+        if any(o.state not in ("merged", "dropped") for o in parts):
+            return "open"
+        return "merged" if any(o.state == "merged" for o in parts) else "dropped"
+    forge = getattr(project, "forge", None)
+    state = forge.issue_state(int(ISSUE.fullmatch(entry).group(1))) if forge is not None and forge.ok else None
+    return "merged" if state == "closed" else "open"
+
+
+def _merged_ids(facts, by_issue, entry):
+    return [o.id for o in (by_issue.get(entry, []) if ISSUE.fullmatch(entry) else [facts.get(entry)])
+            if o is not None and o.state == "merged"]
+
+
 def derive(project, tickets):
-    """Facts for every ticket, with the cross-ticket facts: `after` and scope overlap."""
+    """Facts for every ticket, with the cross-ticket facts: `after`, scope overlap, and the open tickets a contract
+    writer is shown. `after` holds a ticket in flight too: an amend or a diagnosis can name a ticket that has not
+    merged yet, and the work then waits for it."""
     facts = {nn: Facts(project, t) for nn, t in tickets.items()}
     # In flight until it merges: a ticket in review or CI still conflicts with one that starts on the same paths.
     implementing = [f for f in facts.values() if f.state in OPEN]
+    by_issue = {}
     for f in facts.values():
-        if f.state != "accepted" or not f.ticket:
+        ext = (f.ticket.get("external_id") or "") if f.ticket else ""
+        if ISSUE.fullmatch(ext):
+            by_issue.setdefault(ext, []).append(f)
+    for f in facts.values():
+        if f.state == "new" and f.lint_errors:
+            f.open_tickets = [o for o in facts.values() if o.id != f.id and o.ticket
+                              and o.state not in ("merged", "dropped")]
+        if f.state not in ("accepted", *OPEN) or not f.ticket:
             continue
-        f.after_open = [a for a in f.ticket.after if a not in facts or facts[a].state != "merged"]
-        f.after_dropped = [a for a in f.after_open if a in facts and facts[a].state == "dropped"]
-        f.overlaps = [o.id for o in implementing if o.ticket and any(
-            globs_overlap(a, b) for a in f.ticket.scope for b in o.ticket.scope)]
+        states = {a: _after_state(project, facts, by_issue, f, a) for a in f.ticket.after}
+        f.after_open = [a for a, s in states.items() if s != "merged"]
+        f.after_dropped = [a for a, s in states.items() if s == "dropped"]
+        if f.state == "accepted":
+            f.overlaps = [o.id for o in implementing if o.ticket and any(
+                globs_overlap(a, b) for a in f.ticket.scope for b in o.ticket.scope)]
+        elif not f.after_open and f.t.ref:
+            # A ticket it comes after merged once this one's branch had left the base: the work goes on on top of it.
+            tip = gitx.rev(f.t.ref, project.root)
+            f.after_unbased = [nn for a, s in states.items() if s == "merged" for nn in _merged_ids(facts, by_issue, a)
+                               if facts[nn].t.merged and tip and not gitx.ok(
+                                   ["merge-base", "--is-ancestor", facts[nn].t.merged, tip], project.root)]
     return facts

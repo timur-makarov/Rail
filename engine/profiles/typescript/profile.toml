@@ -21,7 +21,8 @@ tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/test/**", "**/test
 # part's `member` are what a member of a workspace runs in its folder, where {name} is the member's package name,
 # and where they are missing the plain line works there as it is. The package at a pnpm workspace's root, where it
 # is a project, runs the lines with no filter in the root (`root_plain`): a filter that names it matches nothing,
-# and pnpm then exits 0. npm, run in a member's folder, installs that member only and leaves out the root's
+# and pnpm then exits 0. So each member line adds `--fail-if-no-match` (pnpm 8.15 and later; pnpm 8.0 refuses the
+# flag): a member's filter that matches nothing then fails where it ran nothing and passed. npm, run in a member's folder, installs that member only and leaves out the root's
 # devDependencies, so `npx tsc` there finds a global one; and `npm ci --workspace NAME` removes what an earlier
 # member's install put in the one node_modules the members share. So a member installs the whole workspace, from
 # its root. Yarn (2 and later; Yarn 1 skips `--immutable` and has no `yarn npm audit`) finds a binary of the
@@ -38,13 +39,13 @@ tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/test/**", "**/test
 name = "pnpm"
 lockfile = "pnpm-lock.yaml"
 setup = "pnpm install --frozen-lockfile --ignore-scripts"
-member_setup = "pnpm install --frozen-lockfile --ignore-scripts --filter {name}..."
+member_setup = "pnpm install --frozen-lockfile --ignore-scripts --filter {name}... --fail-if-no-match"
 root_plain = true                                          # --filter matches no package at a workspace's root and exits 0
 verify = [
   { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
-  { part = "lint", tool = "oxlint", run = "pnpm exec oxlint --deny-warnings", member = "pnpm --filter {name} exec oxlint --deny-warnings" },
-  { part = "types", tool = "tsc", run = "pnpm exec tsc --noEmit", member = "pnpm --filter {name} exec tsc --noEmit" },
-  { part = "tests", tool = "pnpm", run = "pnpm test", member = "pnpm --filter {name} test" },
+  { part = "lint", tool = "oxlint", run = "pnpm exec oxlint --deny-warnings", member = "pnpm --filter {name} --fail-if-no-match exec oxlint --deny-warnings" },
+  { part = "types", tool = "tsc", run = "pnpm exec tsc --noEmit", member = "pnpm --filter {name} --fail-if-no-match exec tsc --noEmit" },
+  { part = "tests", tool = "pnpm", run = "pnpm test", member = "pnpm --filter {name} --fail-if-no-match test" },
   { part = "audit", tool = "pnpm", run = "pnpm audit" },
 ]
 fix = [

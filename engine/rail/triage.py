@@ -12,6 +12,7 @@ evidence and whether the evidence passed its check. Every run is a `step` event 
 import hashlib
 import json
 import os
+import re
 import tempfile
 
 from . import gitx, schema
@@ -50,7 +51,8 @@ def question(id, raised, ask, answers, find, show, once=False, at="ship", model=
     at its retry cap, which the table raises (`find` is not called). An answer of such a type has `then` ACT, with
     `does`, the name the table reads, and `effect`, what the brief says the engine then does. `model(project)`: the
     model the run uses where it is not the triage step's own."""
-    assert 2 <= len(answers) <= 5, id
+    # A question about a patch stays small; the one about a stuck ticket names each way out the engine has.
+    assert 2 <= len(answers) <= (6 if at == "cap" else 5), id
     for name, a in answers.items():
         assert a["then"] in (GO, STOP, WAIT, ACT) and a["means"], (id, name)
         assert a["then"] not in (GO, ACT) or not a.get("evidence") or a.get("check"), (id, name)
@@ -989,12 +991,55 @@ def _parts(project, f, fact, evidence):
     return None if len(rows) >= 2 else "the answer names fewer than two parts: one on each line"
 
 
+def _first_ids(evidence):
+    """The ticket ids an answer names, one on each line, as "12", "ticket 12" or "#12"."""
+    return list(dict.fromkeys(m.group(1) for line in evidence.splitlines()
+                              if (m := re.search(r"(?<![\w.])#?(\d+)\b", line))))
+
+
+def _waits_for(project, f, fact, evidence):
+    """Each ticket the answer names exists, is not this one, has not merged or been dropped, and waiting for it
+    makes no circle."""
+    from .state import after_errors, derive
+    ids = _first_ids(evidence)
+    if not ids:
+        return "the answer names no ticket: one id on each line"
+    tickets = project.tickets()
+    facts = derive(project, tickets)
+    for nn in ids:
+        if nn == f.id:
+            return f"ticket {nn} is this ticket"
+        if nn not in facts:
+            return f"there is no ticket {nn}"
+        if facts[nn].state in ("merged", "dropped"):
+            return f"ticket {nn} is {facts[nn].state} already"
+    wrong = after_errors(tickets, list(dict.fromkeys([*f.ticket.after, *ids])), nn=f.id,
+                         external=f.ticket.get("external_id") or "")
+    return wrong[0] if wrong else None
+
+
+def _wait_first(project, f, q, answer, receipt):
+    """Once a `waits-for` answer passed its check: the tickets it names go into this ticket's `after`, so the ticket
+    waits, in flight, until they merge; its branch then starts again from the base, which holds their work."""
+    from .project import ticket_path
+    from .ticket import with_field
+    from . import cli
+    ids = _first_ids(answer.get("evidence") or "")
+    path = ticket_path(f.id)
+    text = receipt.files.get(path) or f.ticket.text
+    text = with_field(text, "after", list(dict.fromkeys([*f.ticket.after, *ids])))
+    receipt.files[path] = text
+    receipt.events.append(cli.after_amended(f.id, text, f"the diagnosis of the stuck ticket: it needs ticket"
+                                                        f" {', '.join(ids)} merged first"))
+
+
 # Not tested with a model run: the question, the answers and what each tells the run, as the rest of the brief.
 question(
     "stuck",
     "A ticket reaches its retry cap, or its retry budget after consult advised. Raised once for a ticket.",
     "This ticket's attempts keep failing. Before anything else is done with it: why? Is the contract at fault, is the"
-    " work too large for one ticket, do the attempts share a mistake, or is the machine at fault?",
+    " work too large for one ticket, does it need another ticket's change that has not merged yet, do the attempts"
+    " share a mistake, or is the machine at fault?",
     {"contract": {"means": "a `Check:` line or a Done Contract item is wrong, or two of them contradict each other.",
                   "then": ACT, "does": "amend", "check": lines_in_contract,
                   "evidence": "the line or lines of the Done Contract that are wrong, word for word, one on each line.",
@@ -1002,6 +1047,11 @@ question(
      "too-large": {"means": "the work is more than one ticket.", "then": ACT, "does": "split", "check": _parts,
                    "evidence": "the parts it falls into, one on each line.",
                    "effect": "The contract writer files a ticket for each part, and this one is dropped."},
+     "waits-for": {"means": "the work needs what another open ticket changes, and that ticket has not merged yet.",
+                   "then": ACT, "does": "wait", "check": _waits_for, "after": _wait_first,
+                   "evidence": "the id of each ticket that must merge first, one on each line.",
+                   "effect": "The tickets go into this ticket's `after`. The ticket waits until they merge, and its"
+                             " branch then starts again from the base branch, which holds their work."},
      "approach": {"means": "the contract is right, and the attempts share a mistake.", "then": ACT, "does": "restart",
                   "check": _said, "evidence": "what the attempts share, and what to do instead.",
                   "effect": "The ticket's branch starts again from the base branch, and the worker is told what you"

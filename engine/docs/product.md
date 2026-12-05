@@ -18,13 +18,14 @@ ready_secs = 120                  # how long ready may take before the product c
 
 [[surfaces]]
 name = "web"
-kind = "web"                      # web, api, cli, agent, data, integration or mobile
+kind = "web"                      # web, api, cli, agent, data or integration
 projects = ["frontend", "backend"]
 check = ".rail/checks/web.sh"     # the script that drives this surface
 ```
 
 A surface is one way users reach the product: a web page, an HTTP API, a command line, an interface built for
-agents, a data set, an integration with another service, a mobile app.
+agents, a data set, an integration with another service. Mobile apps are not among them: Rail does not drive
+a device emulator.
 
 - **`[product]`** commands run in the ticket's worktree, with `RAIL_TICKET` and `RAIL_BASE` set. Two tickets
   can be at work at once, so `start` takes a port and a database of its own, from `RAIL_TICKET` or by asking
@@ -91,7 +92,10 @@ command with its output and exit code, and for a web page screenshots or a trace
   the file. What `start` and the product printed is beside it, in `start.log`.
 - **In CI** `rail ci` writes nothing into the repository. When `RAIL_EVIDENCE` is set for it, the evidence
   folders go there, one for each surface, and the seed workflow uploads that folder as the artifact
-  `rail-evidence` of the run.
+  `rail-evidence` of the run. Once the pull request's head has green checks, the engine looks the artifact up (the
+  `rail` check run names its workflow run, which lists its artifacts: one call, once per head) and the pull
+  request's description links it under the Evidence table, as the squash commit does. The link lasts as long as
+  GitHub keeps the artifact: the repository's retention setting, 90 days unless it was changed.
 - **The pull request's Evidence table** has a row for the start and one for each surface, such as
   `product:web | ran, pass: 3 evidence files, 2 more left on the machine`.
 - **The reviewer's brief** carries the text evidence of the patch it reviews, up to 16 KB a surface, so that
@@ -101,17 +105,15 @@ command with its output and exit code, and for a web page screenshots or a trace
 ## What the machine still lacks
 
 `rail doctor` says which pieces the project lacks before the machine can start, seed and drive the product
-with no person. Each line that fails carries `kind`: `ticket` for a piece the machine can build, and `grant`
-for a person's one-time act, named exactly. A `ticket` line is no wait for a person: doctor lists those apart,
+with no person. Each line that fails carries `kind` `ticket`: a piece the machine can build. A `ticket` line is no wait for a person: doctor lists those apart,
 under "The machine can build these", and they do not make it answer that something is to be fixed.
 
 | Line | Passes when | When it fails |
 |---|---|---|
 | `surfaces` | Shown only when the config has no `[[surfaces]]` entry | `ticket`: one ticket adds the surfaces and their driving checks |
 | `product start` | `[product] start` and `ready` are set, or every surface is `cli` or `data` | `ticket`: the scripts that start the product and say when it answers |
-| `product seed` | `[product] seed` is set. Shown when a `web`, `api`, `agent` or `mobile` surface exists | `ticket`: the seed files and the command that loads them. A test account at a third party is a person's act, which the ticket names |
+| `product seed` | `[product] seed` is set. Shown when a `web`, `api` or `agent` surface exists | `ticket`: the seed files and the command that loads them. A test account at a third party is a person's act, which the ticket names |
 | `surface NAME` | The surface's `check` is a tracked file that can be run | `ticket`: the script that drives the surface |
-| `product machine` | The machine can run a device emulator: it has `/dev/kvm`, or is a Mac. Shown when a `mobile` surface exists | `grant`: a runner with hardware acceleration, or a Mac |
 
 Two more pieces need no line here. Each declared tool has a line of its own with its probe's result, which
 tells a broken machine from broken code (`rail docs tools`). The way back is the `rail:revert` label, which

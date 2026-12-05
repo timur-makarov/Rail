@@ -31,7 +31,7 @@ READERS = {
     "commands.verify": "ship and CI: checks of the whole repository, run at its root on every change after the"
                        " verify of each project the change reaches (rail docs languages)",
     "commands.provision": "rail provision, next in a cloud session, and CI: installs what the machine lacks, once"
-                          " per machine, as root. Never run on a person's own machine",
+                          " per machine, as root",
     "commands.timeout_secs": "every command: setup, verify, provision, each check, each review run, each source's"
                              " fetch; setup and verify take their own limit instead when it is set",
     "commands.setup_timeout_secs": "the claim, rail adopt and CI: the seconds setup may run, for a setup that needs"
@@ -160,6 +160,8 @@ READERS = {
     "guides.contract": "next: the page the brief carries that asks for the contract of a ticket that came in as a"
                        " request",
     "guides.split": "advance and next: the page the SPLIT brief carries",
+    "guides.stuck_split": "next and advance: the page the STUCK_SPLIT brief carries, which has the contract writer"
+                          " file the parts of a ticket its diagnosis found too large",
     "guides.setup": "next: the page the init task carries",
 }
 

@@ -503,9 +503,8 @@ No suppression of the tool itself is needed, so `no-new-suppressions` stays as i
 `sensor-marker-names-its-ticket` refuses the marker without a number. The `sensors` step keeps what each
 comment excused (`excused` in its event), and a comment the change adds raises the triage question
 `sensor-exempt`: a run that did not write the change judges the reason before any review, and a reason that
-does not hold comes back to the worker (`rail docs triage`). The briefs of the review and of the
-security seat list each marker a change adds, and ask for the reason to be judged: a marker with no reason
-that holds is a finding.
+does not hold comes back to the worker (`rail docs triage`). The review's brief lists each marker a change
+adds, and asks for the reason to be judged: a marker with no reason that holds is a finding.
 
 **A sensor that compares.** Some findings are not on a line the change adds: a change that removes the last
 call of a function leaves it dead on a line the change never touched. A sensor with `compare` counts a finding

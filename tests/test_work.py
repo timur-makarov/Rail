@@ -66,6 +66,28 @@ class Work(RailTest):
         shipped = p.rail("advance", "1")  # the runner's next move ships what the worker left
         self.assertNotEqual(shipped["state"], "implementing", shipped)
 
+    def test_the_squash_commit_names_the_agent_and_each_model_that_answered(self):
+        p = self.fixture(config=WORK)
+        p.add(ticket())
+        p.rail("next")
+        # The first run's models come from the stream, once each in the order they answered; the second run's stream
+        # names none, so the model the engine asked for stands in.
+        p.queue_work({"write": {"src/calc.py": "def add(a, b):\n    return a\n"}, "served": ["model-a", "model-b", "model-a"]})
+        p.rail("work", "1")
+        self.assertEqual(events(p, name="worked")[0]["served"], ["model-a", "model-b"])
+        self.assertEqual(events(p, name="worked")[0]["agent"], "python3")  # the program [worker] command runs
+        failed = p.rail("advance", "1", expect=3)
+        self.assertEqual(failed["reason"]["code"], "STEP_FAILED", failed)
+        p.queue_work({"write": {"src/calc.py": FIXED}, "served": []})
+        p.rail("work", "1")
+        asked = p.work_log()[-1]["env"]["RAIL_MODEL"]
+        self.assertNotIn("served", events(p, name="worked")[-1])
+        p.rail("advance", "1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+        body = p.git("log", "-1", "--format=%b", "main")
+        self.assertIn(f"Review: reviewer\nAssisted-by: python3:model-a\nAssisted-by: python3:model-b\n"
+                      f"Assisted-by: python3:{asked}", body)
+
     def test_it_runs_only_for_a_tickets_agent_work(self):
         p = self.fixture(config=APPROVE + WORK.replace("timeout_secs = 60", 'setup = "exit 1"\ntimeout_secs = 60'))
         p.add(ticket())
@@ -111,7 +133,7 @@ class Work(RailTest):
         before = events(p)
         hook = subprocess.run([p.path(".rail", "bin", "rail"), "hook", "stop"], cwd=p.worktree("1"), text=True,
                               input=json.dumps({"session_id": "worker-session", "cwd": p.worktree("1")}),
-                              capture_output=True, env=dict(os.environ, RAIL_WORKER="1", RAIL_CLOUD="0",
+                              capture_output=True, env=dict(os.environ, RAIL_WORKER="1", CLAUDE_CODE_REMOTE="true",
                                                             CLAUDE_CODE_SESSION_ID="session-a"))
         self.assertEqual((hook.returncode, hook.stdout), (0, ""))
         self.assertEqual(events(p), before)
@@ -167,7 +189,7 @@ class Work(RailTest):
             f"project = Project({p.root!r})",
             'project.config["worker"]["timeout_minutes"] = 0.03',
             'print(json.dumps(cli.cmd_work(project, argparse.Namespace(ticket="1"))))'])
-        env = dict(os.environ, CLAUDE_CODE_SESSION_ID="session-a", RAIL_CLOUD="0", RAIL_FAKE_WORKER=p.root + ".worker.json",
+        env = dict(os.environ, CLAUDE_CODE_SESSION_ID="session-a", CLAUDE_CODE_REMOTE="true", RAIL_FAKE_WORKER=p.root + ".worker.json",
                    RAIL_FAKE_WORKER_LOG=p.root + ".worker.log")
         env.pop("RAIL_TICKET", None)
         began = time.monotonic()
@@ -433,7 +455,8 @@ class AfterDropped(RailTest):
         p = self.chain(self.remote_pair(config=WORK)[0])
         p.queue_work({"run": [rail_in_worker("drop", "2", "--reason", shlex.quote("it only made sense with the status code"))]})
         self.assertEqual(p.rail("work", "2")["reason"]["code"], "WORKED")
-        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*", "refs/remotes/origin/2-*"), "")
+        # The remote branch stays: a cloud session's git access can't delete one, and GitHub deletes it.
+        self.assertEqual(p.git("for-each-ref", "--format=%(refname)", "refs/heads/2-*"), "")
         p.git("fetch", "--quiet", "origin", "+refs/heads/rail/ids:refs/remotes/origin/rail/ids")
         log = p.git("log", "--format=%s%x1f%b%x1e", "origin/rail/ids").split("\x1e")
         newest = next(body for subject, _, body in (e.strip().partition("\x1f") for e in log) if subject == "rail drop 2")
@@ -483,15 +506,15 @@ class Budget(RailTest):
         self.assertEqual((after["state"], after["reason"]["code"]), ("new", "TICKET_LINT"))  # it approved no contract
 
     def test_going_on_past_the_budget_is_no_approval_of_the_merge(self):
-        p = self.fixture(config=budget(ticket_usd=0.015))
+        p = self.fixture(config=budget(ticket_usd=0.005))
         p.add(ticket(tier="PERSON"))
         p.rail("accept", "1")
         p.rail("next")
         p.fix_calc("1")
-        p.queue_reviews({"summary": "Clean.", "findings": []}, {"summary": "Clean.", "findings": []})
-        stopped = p.rail("advance", "1", expect=None)  # the review and the security seat: $0.02
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        stopped = p.rail("advance", "1", expect=None)  # the review: $0.01
         self.assertEqual(stopped["reason"]["code"], "BUDGET")
-        self.assertIn("review $0.01, security $0.01", stopped["action"]["brief"])
+        self.assertIn("review $0.01", stopped["action"]["brief"])
         self.assertEqual(p.rail("accept", "1", expect=None)["reason"]["code"], "MERGE_BY_PERSON")
         p.rail("accept", "1")
         self.assertEqual(p.rail("advance", "1")["state"], "merged")

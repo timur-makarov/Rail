@@ -3,7 +3,7 @@ but loopback exists. Inside, this relay brings loopback up and listens on 127.0.
 every connection to that role's proxy over a Unix socket, which crosses the namespace. So the child reaches the
 model API through the cost proxy and nothing else: no registry, no forge, no web (CLOUD-CHECK-RESULT.md, probe 10).
 
-Where it is not available (macOS, not root, no unshare) the run goes on unlocked, and every result of that run is
+Where it is not available (not root, no unshare) the run goes on unlocked, and every result of that run is
 marked `locked = false`; the report shows such runs apart.
 
   python3 netlock.py PORT=SOCKET ... -- COMMAND ...   (run under unshare -n)"""

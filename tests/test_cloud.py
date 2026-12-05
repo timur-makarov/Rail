@@ -1,4 +1,4 @@
-"""Rail in a Claude Code cloud session: provisioning, and what differs from a person's machine."""
+"""Rail in a Claude Code cloud session: provisioning, and the refusal on any other machine but a CI runner."""
 
 import json
 import os
@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from railtest import CONFIG, Fixture, RailTest, ticket
+from railtest import CONFIG, RAIL, Fixture, RailTest, ticket
 
 
 def read(path):
@@ -23,46 +23,38 @@ class Provision(RailTest):
         os.makedirs(self.vm["HOME"], exist_ok=True)
         return p
 
-    def test_on_a_persons_own_machine_rail_installs_nothing(self):
-        p = self.project()
-        told = p.rail("provision", env_extra=self.vm)
-        self.assertEqual((told["owner"], told["reason"]["code"]), ("person", "PROVISION_LOCAL"))
-        self.assertIn(f"echo ran >> {self.log}", told["action"]["brief"])
-        self.assertFalse(os.path.exists(self.log))
-        self.assertEqual(p.rail("next", env_extra=self.vm)["reason"]["code"], "NO_WORK")  # and next doesn't ask for it
-
     def test_a_cloud_session_provisions_its_machine_once(self):
         p = self.project()
-        first = p.rail("next", cloud=True, env_extra=self.vm)
+        first = p.rail("next", vm=True, env_extra=self.vm)
         self.assertEqual((first["reason"]["code"], first["action"]["command"]), ("PROVISION", "rail provision"))
         self.assertIn("the environment's setup script runs it before a session starts", first["action"]["brief"])
-        done = p.rail("provision", cloud=True, env_extra=self.vm)
+        done = p.rail("provision", vm=True, env_extra=self.vm)
         self.assertEqual((done["reason"]["code"], done["steps"][0]["result"]), ("PROVISIONED", "pass"))
         self.assertEqual(read(self.log), "ran\n")
-        self.assertEqual(p.rail("next", cloud=True, env_extra=self.vm)["reason"]["code"], "NO_WORK")
-        self.assertEqual(p.rail("provision", cloud=True, env_extra=self.vm)["steps"], [])  # already done here
+        self.assertEqual(p.rail("next", vm=True, env_extra=self.vm)["reason"]["code"], "NO_WORK")
+        self.assertEqual(p.rail("provision", vm=True, env_extra=self.vm)["steps"], [])  # already done here
         self.assertEqual(read(self.log), "ran\n")
 
         # A new machine (an environment whose snapshot predates the project) starts without the marker.
         fresh = {"HOME": os.path.join(self.tmp, "another-vm")}
         os.makedirs(fresh["HOME"])
-        self.assertEqual(p.rail("next", cloud=True, env_extra=fresh)["reason"]["code"], "PROVISION")
+        self.assertEqual(p.rail("next", vm=True, env_extra=fresh)["reason"]["code"], "PROVISION")
 
     def test_a_changed_provision_command_runs_again(self):
         p = self.project()
-        p.rail("provision", cloud=True, env_extra=self.vm)
+        p.rail("provision", vm=True, env_extra=self.vm)
         text = read(p.path(".rail/config.toml")).replace("echo ran", "echo again")
         p.write(".rail/config.toml", text)
-        self.assertEqual(p.rail("next", cloud=True, env_extra=self.vm)["reason"]["code"], "PROVISION")
-        p.rail("provision", cloud=True, env_extra=self.vm)
+        self.assertEqual(p.rail("next", vm=True, env_extra=self.vm)["reason"]["code"], "PROVISION")
+        p.rail("provision", vm=True, env_extra=self.vm)
         self.assertEqual(read(self.log), "ran\nagain\n")
 
     def test_a_failed_provision_says_what_failed(self):
         p = self.project(command="echo no such tool; exit 7")
-        failed = p.rail("provision", cloud=True, env_extra=self.vm, expect=3)
+        failed = p.rail("provision", vm=True, env_extra=self.vm, expect=3)
         self.assertEqual(failed["reason"]["code"], "PROVISION_FAILED")
         self.assertIn("no such tool", failed["action"]["brief"])
-        self.assertEqual(p.rail("next", cloud=True, env_extra=self.vm)["reason"]["code"], "PROVISION")
+        self.assertEqual(p.rail("next", vm=True, env_extra=self.vm)["reason"]["code"], "PROVISION")
 
     def test_ci_provisions_its_runner_before_the_checks(self):
         p = self.project()
@@ -85,28 +77,27 @@ class EnvironmentScript(RailTest):
             os.makedirs(os.path.join(home, name, ".rail", "bin"))
             launcher = os.path.join(home, name, ".rail", "bin", "rail")
             with open(launcher, "w") as f:
-                f.write(f'#!/bin/sh\necho "$(basename "$PWD") $1 cloud=$RAIL_CLOUD" >> {log}\nexit {code}\n')
+                f.write(f'#!/bin/sh\necho "$(basename "$PWD") $1 cloud=$CLAUDE_CODE_REMOTE" >> {log}\nexit {code}\n')
             os.chmod(launcher, 0o755)
         os.makedirs(os.path.join(home, "no-rail"))
         framework = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        # The script names the cloud itself: a session's variables may not reach a setup script.
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_REMOTE"}
         done = subprocess.run(["bash", os.path.join(framework, "engine", "environment-setup.sh")], cwd=home,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(sorted(read(log).splitlines()), ["fails provision cloud=1", "passes provision cloud=1"])
+        self.assertEqual(sorted(read(log).splitlines()), ["fails provision cloud=true", "passes provision cloud=true"])
 
 
 class Doctor(RailTest):
     def test_in_a_cloud_session_doctor_says_what_the_environment_still_needs(self):
         p = self.fixture(config=CONFIG.replace("[commands]", '[commands]\nprovision = "true"'))
-        local = {s["step"] for s in p.rail("doctor", expect=None)["steps"]}
-        self.assertFalse({"cloud", "provision", "environment"} & local)  # a person's machine: none of it applies
-
-        found = {s["step"]: s for s in p.rail("doctor", expect=None, cloud=True)["steps"]}
+        found = {s["step"]: s for s in p.rail("doctor", expect=None, vm=True)["steps"]}
         self.assertEqual(found["cloud"]["result"], "pass")
         self.assertEqual(found["provision"]["result"], "fail")
         self.assertIn("rail provision", found["provision"]["detail"])
         self.assertEqual(found["environment"]["result"], "fail")
-        self.assertIn("RAIL_CLOUD=1 .rail/bin/rail provision", found["environment"]["detail"])
+        self.assertIn("CLAUDE_CODE_REMOTE=true .rail/bin/rail provision", found["environment"]["detail"])
         # The lines doctor prints are the project's copy of the one file, without its comments.
         script = [line for line in read(p.path(".rail", "engine", "environment-setup.sh")).splitlines()
                   if not line.startswith("#")]
@@ -114,11 +105,11 @@ class Doctor(RailTest):
         # No hook ran for this session id: a session with several repositories, or a project thread.
         self.assertEqual(found["session hooks"]["status"], "unavailable")
 
-        p.rail("provision", cloud=True)
+        p.rail("provision", vm=True)
         hook = {"hook_event_name": "SessionStart", "session_id": "session-a", "cwd": p.root}
         subprocess.run([p.path(".rail", "bin", "rail"), "hook", "session-start"], input=json.dumps(hook), text=True,
                        capture_output=True, cwd=p.root, check=True)
-        found = {s["step"]: s for s in p.rail("doctor", expect=None, cloud=True)["steps"]}
+        found = {s["step"]: s for s in p.rail("doctor", expect=None, vm=True)["steps"]}
         self.assertEqual([found[name]["result"] for name in ("provision", "environment", "session hooks")], ["pass"] * 3)
 
 
@@ -132,7 +123,7 @@ class Machine(RailTest):
     def hook(self, p, name, cwd, payload=None, session="cloud-1"):
         """A machine hook as Claude Code runs it: the linked rail, from the directory the session stands in."""
         home, bin_dir = self.machine(p)
-        env = dict(os.environ, HOME=home, RAIL_CLOUD="1", CLAUDE_CODE_SESSION_ID=session)
+        env = dict(os.environ, HOME=home, CLAUDE_CODE_REMOTE="true", CLAUDE_CODE_SESSION_ID=session)
         data = {"hook_event_name": name, "session_id": session, "cwd": cwd, **(payload or {})}
         result = subprocess.run([os.path.join(bin_dir, "rail"), "hook", name, "--machine"], input=json.dumps(data),
                                 capture_output=True, text=True, cwd=cwd, env=env)
@@ -151,8 +142,8 @@ class Machine(RailTest):
             json.dump({"modelSettings": {"x": 1}, "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo theirs"}]}]}}, f)
         # With no provision command of the project's, next doesn't wait: Rail's own part is the setup script's to
         # do, and a session may be refused the change to its own settings.
-        self.assertEqual(p.rail("next", cloud=True)["reason"]["code"], "NO_WORK")
-        done = p.rail("provision", cloud=True)
+        self.assertEqual(p.rail("next", vm=True)["reason"]["code"], "NO_WORK")
+        done = p.rail("provision", vm=True)
         self.assertEqual([(s["step"], s["result"]) for s in done["steps"]], [("machine", "pass")])
         self.assertEqual(os.path.realpath(os.path.join(bin_dir, "rail")), os.path.realpath(p.path(".rail", "bin", "rail")))
         with open(os.path.join(home, ".claude", "settings.json")) as f:
@@ -170,10 +161,10 @@ class Machine(RailTest):
         self.assertEqual(theirs, {"BASH_DEFAULT_TIMEOUT_MS": "1800000", "BASH_MAX_TIMEOUT_MS": "7200000"})
         self.assertEqual(settings["env"], theirs)
         self.assertIn("the Bash tool's timeouts written to ~/.claude/settings.json", done["steps"][0]["detail"])
-        p.rail("provision", "--force", cloud=True)
+        p.rail("provision", "--force", vm=True)
         with open(os.path.join(home, ".claude", "settings.json")) as f:
             self.assertEqual(json.load(f), settings)  # written once
-        self.assertEqual(p.rail("next", cloud=True)["reason"]["code"], "NO_WORK")
+        self.assertEqual(p.rail("next", vm=True)["reason"]["code"], "NO_WORK")
 
     def test_provision_keeps_a_timeout_the_machine_has_and_takes_the_repositorys_for_one_it_lacks(self):
         p = self.fixture()
@@ -186,7 +177,7 @@ class Machine(RailTest):
             settings = json.load(f)
         settings["env"]["BASH_DEFAULT_TIMEOUT_MS"] = "900000"
         p.write(mine, json.dumps(settings))
-        p.rail("provision", cloud=True)
+        p.rail("provision", vm=True)
         with open(os.path.join(home, ".claude", "settings.json")) as f:
             self.assertEqual(json.load(f)["env"], {"BASH_MAX_TIMEOUT_MS": "10800000", "OTHER": "1",
                                                    "BASH_DEFAULT_TIMEOUT_MS": "900000"})
@@ -199,18 +190,18 @@ class Machine(RailTest):
         home, bin_dir = self.machine(p)
         theirs = p.path(".rail", "engine", "rail", "cli.py")
         p.write(theirs, read(theirs).replace('MACHINE_SETUP = "', 'MACHINE_SETUP = "older-'))
-        self.assertEqual(p.rail("next", cloud=True)["reason"]["code"], "PROVISION")  # the project's command still runs
-        done = p.rail("provision", cloud=True)
+        self.assertEqual(p.rail("next", vm=True)["reason"]["code"], "PROVISION")  # the project's command still runs
+        done = p.rail("provision", vm=True)
         self.assertEqual([(s["step"], s["result"]) for s in done["steps"]], [("provision", "pass")])
         self.assertEqual(read(log), "ran\n")
         self.assertFalse(os.path.lexists(os.path.join(bin_dir, "rail")))
         self.assertFalse(os.path.exists(os.path.join(home, ".claude", "settings.json")))
-        self.assertEqual(p.rail("next", cloud=True)["reason"]["code"], "NO_WORK")
+        self.assertEqual(p.rail("next", vm=True)["reason"]["code"], "NO_WORK")
 
         # Once the project's own engine is this one, provision is asked for again and sets the machine up.
         p.write(theirs, read(theirs).replace('MACHINE_SETUP = "older-', 'MACHINE_SETUP = "'))
-        self.assertEqual(p.rail("next", cloud=True)["reason"]["code"], "PROVISION")
-        p.rail("provision", cloud=True)
+        self.assertEqual(p.rail("next", vm=True)["reason"]["code"], "PROVISION")
+        p.rail("provision", vm=True)
         self.assertTrue(os.path.exists(os.path.join(home, ".claude", "settings.json")))
         self.assertEqual(read(log), "ran\nran\n")
 
@@ -218,8 +209,8 @@ class Machine(RailTest):
         q = self.fixture(name="other")
         theirs = q.path(".rail", "engine", "rail", "cli.py")
         q.write(theirs, read(theirs).replace('MACHINE_SETUP = "', 'MACHINE_SETUP = "older-'))
-        self.assertEqual(q.rail("next", cloud=True)["reason"]["code"], "NO_WORK")
-        told = q.rail("provision", cloud=True)
+        self.assertEqual(q.rail("next", vm=True)["reason"]["code"], "NO_WORK")
+        told = q.rail("provision", vm=True)
         self.assertEqual(told["reason"]["code"], "NO_WORK")
         self.assertIn("isn't this one", told["action"]["brief"])
 
@@ -229,7 +220,7 @@ class Machine(RailTest):
         p = Fixture(os.path.join(work, "proj"))
         other = os.path.join(work, "other")
         subprocess.run(["git", "init", "--quiet", "-b", "main", other], check=True)
-        p.rail("provision", cloud=True)
+        p.rail("provision", vm=True)
         for command in ("cd proj && git push origin main", "git -C proj push origin main", "cd proj && gh pr merge 3",
                         "cd proj && git commit --no-verify -m x", "cd $SOMEWHERE && git push origin main"):
             self.assertEqual(self.decide(p, command, work), "deny", command)
@@ -246,7 +237,7 @@ class Machine(RailTest):
         top = os.path.join(self.tmp, "m")
         os.makedirs(os.path.join(top, "work"))
         p = Fixture(os.path.join(top, "work", "repo"))
-        p.rail("provision", cloud=True)
+        p.rail("provision", vm=True)
         for command in ("cd work/repo && git push origin main", f"cd {p.root} && git push -f origin 7-work",
                         "git -C work/repo push origin main", "cd work/repo && gh pr merge 3"):
             self.assertEqual(self.decide(p, command, top), "deny", command)
@@ -255,7 +246,7 @@ class Machine(RailTest):
 
     def test_where_the_repositorys_own_hooks_ran_the_machines_step_aside(self):
         p = self.fixture()
-        p.rail("provision", cloud=True)
+        p.rail("provision", vm=True)
         self.assertEqual(self.decide(p, "git push origin main", p.root), "deny")  # a project thread: no repository hook
         start = {"hook_event_name": "SessionStart", "session_id": "cloud-1", "cwd": p.root}
         subprocess.run([p.path(".rail", "bin", "rail"), "hook", "session-start"], input=json.dumps(start), text=True,
@@ -267,7 +258,7 @@ class Machine(RailTest):
         work = os.path.join(self.tmp, "work")
         os.makedirs(work)
         p = Fixture(os.path.join(work, "proj"))
-        p.rail("provision", cloud=True)
+        p.rail("provision", vm=True)
         p.add(ticket())
         p.rail("next", session="cloud-1")
         shown = self.hook(p, "session-start", work)
@@ -281,6 +272,54 @@ class Machine(RailTest):
         self.hook(p, "pulse", work)
         self.assertTrue(os.path.exists(os.path.join(home, ".cache", "rail", "pulse", "cloud-1")))
         self.assertEqual(p.git("show", "1-fix-add:src/calc.py"), "def add(a, b):\n    return a + b\n")
+
+
+
+class Elsewhere(RailTest):
+    """Rail runs only in a cloud session or on a CI runner: anywhere else it says so in one line and does nothing."""
+
+    def env(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS")}
+        return dict(env, CLAUDE_CODE_SESSION_ID="own-1")
+
+    def test_a_verb_refuses_and_the_docs_still_read(self):
+        p = self.fixture()
+        p.add(ticket())
+        for args in (["next"], ["status"], ["provision"], ["advance", "1"]):
+            told = subprocess.run([sys.executable, RAIL, *args], cwd=p.root, capture_output=True, text=True,
+                                  env=self.env())
+            self.assertEqual(told.returncode, 2, args)
+            self.assertEqual(told.stdout.strip().count("\n"), 0, told.stdout)  # one line
+            self.assertIn("Rail runs only in a Claude Code cloud session or on a GitHub Actions runner", told.stdout)
+        told = subprocess.run([sys.executable, RAIL, "next", "--json"], cwd=p.root, capture_output=True, text=True,
+                              env=self.env())
+        self.assertEqual(json.loads(told.stdout)["reason"]["code"], "NOT_CLOUD")
+        self.assertFalse(os.path.exists(p.path(".claude", "worktrees", "1")))  # nothing was claimed
+        docs = subprocess.run([sys.executable, RAIL, "docs", "cloud"], cwd=p.root, capture_output=True, text=True,
+                              env=self.env())
+        self.assertEqual(docs.returncode, 0, docs.stdout)
+        # A CI runner is a machine made for the run too.
+        ran = subprocess.run([sys.executable, RAIL, "status"], cwd=p.root, capture_output=True, text=True,
+                             env=dict(self.env(), GITHUB_ACTIONS="true"))
+        self.assertEqual(ran.returncode, 0, ran.stdout)
+
+    def test_a_hook_stays_out_of_a_persons_own_session(self):
+        p = self.fixture()
+
+        def hook(name, payload):
+            return subprocess.run([p.path(".rail", "bin", "rail"), "hook", name], input=json.dumps(payload),
+                                  capture_output=True, text=True, cwd=p.root, env=self.env())
+
+        start = hook("session-start", {"hook_event_name": "SessionStart", "session_id": "own-1", "cwd": p.root})
+        self.assertEqual(start.returncode, 0, start.stderr)
+        self.assertEqual(start.stdout.strip(), "This repository runs on Rail. Rail runs only in a Claude Code cloud"
+                                               " session or on a GitHub Actions runner, machines made for the run, and"
+                                               " this machine is neither. Start a cloud session on the repository"
+                                               " (rail docs cloud).")
+        for name, payload in (("guard", {"tool_name": "Bash", "tool_input": {"command": "git push -f origin main"}}),
+                              ("stop", {}), ("pulse", {})):
+            done = hook(name, {"session_id": "own-1", "cwd": p.root, **payload})
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""), name)
 
 
 if __name__ == "__main__":

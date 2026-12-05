@@ -180,12 +180,16 @@ class Fixture:
         with open(self.review_log) as f:
             return [json.loads(line) for line in f]
 
-    def rail(self, *args, cwd=None, session="session-a", expect=0, raw=False, cloud=False, env_extra=None):
+    def rail(self, *args, cwd=None, session="session-a", expect=0, raw=False, vm=False, env_extra=None):
+        """Run rail in a cloud session. `vm`: on a fresh machine, whose home folder is the test's, so what provision
+        writes there (the machine's Claude Code settings, its marker) never reaches the real one."""
+        if args[:1] == ("provision",) and not vm and "HOME" not in (env_extra or {}):
+            raise AssertionError("rail provision writes into the machine's home folder: pass vm=True")
         env = dict(os.environ)
         env.pop("RAIL_TICKET", None)
         env.pop("GITHUB_ACTIONS", None)
         env.pop("CLAUDE_CODE_REMOTE_SESSION_ID", None)
-        env["RAIL_CLOUD"] = "1" if cloud else "0"  # the suite itself may run inside a cloud session
+        env["CLAUDE_CODE_REMOTE"] = "true"  # the suite itself may run anywhere
         # No bytecode files: a check that imports src/calc.py right after a test rewrote it, in the same second and at
         # the same size, would run the stale .pyc and fail a correct change.
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -195,11 +199,13 @@ class Fixture:
         env["RAIL_TOOLS_DIR"] = os.path.join(scratch, "tools")  # nor does a tool Rail installs reach the real ~/.local
         # No test fetches Semgrep's rules: a folder that holds none stands in, and the sensor then checks nothing.
         env["RAIL_SEMGREP_RULES"] = os.path.join(scratch, "no-rules")
-        if cloud:
+        if vm:
             env["HOME"] = os.path.join(scratch, "home")
             os.makedirs(env["RAIL_BIN_DIR"], exist_ok=True)
             os.makedirs(env["HOME"], exist_ok=True)
         env.update(env_extra or {})
+        if env.get("GITHUB_ACTIONS") == "true":
+            env.pop("CLAUDE_CODE_REMOTE")  # a CI runner, not a cloud session
         env["CLAUDE_CODE_SESSION_ID"] = session
         env["RAIL_FAKE_REVIEWS"] = self.reviews
         env["RAIL_FAKE_LOG"] = self.review_log
@@ -295,18 +301,24 @@ class GitHub:
         return subprocess.run(["git", "--git-dir", bare, "rev-parse", f"refs/heads/{branch}"], capture_output=True,
                               text=True).stdout.strip()
 
-    def ci(self, branch, conclusion="success", summary="", log=None):
+    def ci(self, branch, conclusion="success", summary="", log=None, evidence=None):
         """GitHub's CI finishes on the branch's head: the `rail` check passes or fails. With `log`, the check run
-        is shaped like one from GitHub Actions: no output of its own, and the job's log behind its id."""
+        is shaped like one from GitHub Actions: no output of its own, and the job's log behind its id. With
+        `evidence` (an artifact id), the run is workflow run 9000 + that id and uploaded the artifact rail-evidence."""
         sha = self.head(branch)
         run = {"name": "rail", "status": "completed", "conclusion": conclusion, "output": {"summary": summary}}
         if log is not None:
             run.update(id=7001, app={"slug": "github-actions"}, output={"title": None, "summary": "", "text": None})
+        if evidence is not None:
+            run.update(details_url=f"https://github.com/acme/app/actions/runs/{9000 + evidence}/job/7001")
 
         def change(s):
             s["checks"][sha] = [run]
             if log is not None:
                 s.setdefault("logs", {})["7001"] = log
+            if evidence is not None:
+                s.setdefault("artifacts", {})[str(9000 + evidence)] = [{"id": evidence, "name": "rail-evidence",
+                                                                        "expired": False}]
 
         self.update(change)
 
@@ -326,8 +338,7 @@ class GitHub:
 
 class RailTest(unittest.TestCase):
     def setUp(self):
-        # realpath: on macOS the temp folder is behind a symlink (/var -> /private/var), and git and the engine
-        # report the resolved path
+        # realpath: a temp folder behind a symlink is reported resolved by git and the engine
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="rail-test-"))
         home = os.path.join(self.tmp, "home")
         os.makedirs(home)
@@ -335,9 +346,14 @@ class RailTest(unittest.TestCase):
         with open(gitconfig, "w") as f:
             f.write("[user]\n\tname = Rail Test\n\temail = rail@example.com\n[commit]\n\tgpgsign = false\n"
                     "[init]\n\tdefaultBranch = main\n")
-        self._env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "RAIL_PYCACHE")}
+        self._env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "RAIL_PYCACHE",
+                                                    "CLAUDE_CODE_REMOTE", "GITHUB_ACTIONS")}
         os.environ["GIT_CONFIG_GLOBAL"] = gitconfig
         os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+        # Rail runs only in a cloud session or on a CI runner: every rail a test starts is in a cloud session, whatever
+        # machine runs the suite. A test that wants a runner sets GITHUB_ACTIONS (then rail drops the cloud's mark).
+        os.environ["CLAUDE_CODE_REMOTE"] = "true"
+        os.environ.pop("GITHUB_ACTIONS", None)
         # Where the launcher keeps the engine's compiled files, never the real home: the run's folder, which
         # tests/run.py names, so that the standard library and the framework's engine compile once a run; else the
         # test's own. Either way each rail call after a fixture's first reuses its engine's.
@@ -369,7 +385,7 @@ class RailTest(unittest.TestCase):
         return a, b, github
 
     def remote_pair(self, **kw):
-        """A bare remote and two clones of it: a laptop and a cloud run."""
+        """A bare remote and two clones of it: two cloud sessions."""
         seed = self.fixture("seed", **kw)
         bare = os.path.join(self.tmp, "remote.git")
         seed.git("clone", "--quiet", "--bare", seed.root, bare, cwd=self.tmp)

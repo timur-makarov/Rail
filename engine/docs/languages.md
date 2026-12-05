@@ -3,7 +3,9 @@
 One repository may hold several projects: services, apps, libraries and infrastructure, in one language or
 several. Rail works out which they are from the tracked files of the tree in front of it, each time it needs
 them, and a ticket sets up and checks only the projects its change reaches. Nothing is written for a project:
-one that a ticket or a person adds later is found the same way.
+one that a ticket or a person adds later is found the same way. Measured on 2026-12-01 on a generated tree of
+101,255 tracked files and 1,000 projects of the four languages in their workspaces: the projects of one tree are
+worked out in 0.6 s, the folders inside no project in 0.4 s, and `rail next` takes 1.8 s, `rail doctor` 3.8 s.
 
 Rail serves Python, TypeScript, Rust and Go first. Each has a profile: data in the engine's `profiles/` folder
 with the language's manifests, commands, rules and paths. Any other kind of thing is a project a `[[projects]]`
@@ -184,13 +186,15 @@ tests ran and one way to install it with no root:
   anywhere.
 - **When.** When a ticket is claimed and when it is shipped, before the commands run; in `rail ci`; and in
   `rail provision`, which a cloud environment's setup script runs so that the machine's snapshot holds them.
-  Only a tool the machine lacks is installed: one that is on `PATH` already is used as it is, whatever its
-  version. The answer's `tools` receipt says what was installed.
+  A tool is installed when the machine lacks it at the version the list pins: one on `PATH` counts only when
+  `NAME --version` (for a Go program, `go version -m`) names that version, and one of another version, a person's
+  own or an earlier pin's, is installed over in the tools folder, which every command has first on `PATH`. A
+  program that answered is not asked again until it changes on disk. Seen on 2026-12-01: a machine whose own
+  golangci-lint was 2.5.0 ran Rail's `go-lint` with it, and every run of the sensor failed on the linters its
+  config names, which that version does not know. The package managers on the list, `uv` and `pnpm`, are the
+  project's to choose: any version of them counts. The answer's `tools` receipt says what was installed.
 - **Where.** `~/.local/bin`, or the `bin` folder of the folder `RAIL_TOOLS_DIR` names. Every command the engine
-  runs has that folder on its `PATH`. Your own shell has it only if your `PATH` does.
-- **On your own machine too.** These installs touch nothing outside that folder and need no root, so Rail makes
-  them on a person's machine as it does in a cloud session. `[commands] provision`, which runs as root, never
-  runs there.
+  runs has that folder first on its `PATH`. Your own shell has it only if your `PATH` does.
 - **What Rail does not install.** A language's own toolchain: Python, Node, Rust (with rustup), Go. Nor the other
   package managers (`poetry`, `yarn`, `bun`), nor curl. `rail doctor` names each one a project's commands need
   and the machine lacks. Tools a project runs from its own dependencies come with its `setup`: `pytest`,
@@ -207,12 +211,12 @@ dependencies on each other become `uses`. Rail reads the workspace's own files a
 | Workspace | Read from | A member's commands | `uses` |
 |---|---|---|---|
 | uv | `[tool.uv.workspace]` `members` and `exclude` in a `pyproject.toml` | `setup` is `uv sync --locked --package {name}`; `verify` as above, in the member's folder; the audit reads the workspace's `uv.lock` | a dependency that `[tool.uv.sources]` marks `workspace = true`, in the member's file or the workspace root's |
-| pnpm | `packages` in `pnpm-workspace.yaml` | `setup` is `pnpm install --frozen-lockfile --ignore-scripts --filter {name}...`; `pnpm --filter {name} exec oxlint --deny-warnings`, `pnpm --filter {name} exec tsc --noEmit`, `pnpm --filter {name} test`; the audit reads the workspace's `pnpm-lock.yaml` | a dependency whose version starts with `workspace:` |
+| pnpm | `packages` in `pnpm-workspace.yaml` | `setup` is `pnpm install --frozen-lockfile --ignore-scripts --filter {name}... --fail-if-no-match`; `pnpm --filter {name} --fail-if-no-match exec oxlint --deny-warnings`, `pnpm --filter {name} --fail-if-no-match exec tsc --noEmit`, `pnpm --filter {name} --fail-if-no-match test`: a filter that matches no package fails, where without the flag pnpm runs nothing and exits 0 (pnpm 8.15 and later take the flag; pnpm 8.0 refuses it); the audit reads the workspace's `pnpm-lock.yaml` | a dependency whose version starts with `workspace:` |
 | npm, Yarn, Bun | `workspaces` in a `package.json` (a list, or `packages` in a table; a glob that starts with `!` leaves folders out), where no `pnpm-workspace.yaml` is beside it | the manager's own lines, in the member's folder. npm's `setup` there is `npm ci --ignore-scripts --prefix "$(npm prefix)"`, which installs the whole workspace from its root: `npm ci` in a member's folder leaves out the root's tools, and `--workspace NAME` removes what another member's install put in the `node_modules` they share. Yarn's types part is `yarn run -T tsc --noEmit`, which finds the root's compiler | a dependency that names a member's package, with any version |
 | Cargo | `[workspace]` `members` and `exclude` in a `Cargo.toml` | `cargo fmt --check -p {name}`, `cargo clippy -p {name} --all-targets --locked -- -D warnings`, `cargo test --locked -p {name}`; the audit reads the workspace's `Cargo.lock` | a dependency with a `path` that is a member's folder |
 | Go | the `use` lines of `go.work` | the module's own, in its folder | a `require` of another module of the `go.work` |
 
-`{name}` is the member's package name. A workspace root that holds no package of its own is no project. The
+`{name}` is the member's package name, or its folder's name when its `package.json` has none: pnpm matches no package by a folder's name, so such a member's lines fail and say `No projects matched the filters`. A workspace root that holds no package of its own is no project. The
 root of a pnpm workspace always has a `package.json`, which mostly holds the tools: it is a project only when
 a member depends on its package with `workspace:`, and it then runs the commands of a project outside a
 workspace, in the root: `pnpm --filter` matches no package at the root and exits 0. A file

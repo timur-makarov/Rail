@@ -19,7 +19,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -51,24 +50,6 @@ def run_one(name):
     result = unittest.TextTestRunner(stream=out, verbosity=2, buffer=True).run(
         unittest.defaultTestLoader.loadTestsFromName(name))
     return name, result.wasSuccessful(), len(result.skipped), out.getvalue(), time.time() - start
-
-
-def real_git(folder):
-    """On macOS /usr/bin/git is Xcode's stand-in, which looks the real git up at every call: that triples what a git
-    command costs, and the tests run git a hundred thousand times. Lays the real git out in `folder` as it is installed
-    (bin, libexec, share), so that it still finds its own helpers, and returns the folder to put first on PATH; None
-    where git is not the stand-in."""
-    if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
-        return None
-    found = subprocess.run(["xcrun", "--find", "git"], capture_output=True, text=True).stdout.strip()
-    usr = os.path.dirname(os.path.dirname(found))
-    if not found or not all(os.path.isdir(os.path.join(usr, part)) for part in ("libexec", "share")):
-        return None
-    os.makedirs(os.path.join(folder, "bin"))
-    os.symlink(found, os.path.join(folder, "bin", "git"))
-    for part in ("libexec", "share"):
-        os.symlink(os.path.join(usr, part), os.path.join(folder, part))
-    return os.path.join(folder, "bin")
 
 
 def load_times():
@@ -117,9 +98,6 @@ def main():
     # the engine's compiled files.
     cache = tempfile.mkdtemp(prefix="rail-test-run-")
     os.environ.update(RAIL_TEST_INIT_CACHE=os.path.join(cache, "init"), RAIL_PYCACHE=os.path.join(cache, "pycache"))
-    git = real_git(os.path.join(cache, "git"))
-    if git:
-        os.environ["PATH"] = git + os.pathsep + os.environ["PATH"]
     times = load_times()
     names.sort(key=lambda n: -times.get(n, float("inf")))
     jobs = max(1, min(args.jobs, len(names)))

@@ -412,19 +412,19 @@ class Choosing(RailTest):
 
 class SecondMachine(RailTest):
     def test_a_ticket_branch_behind_its_remote_is_fast_forwarded_when_the_ticket_comes_back(self):
-        # The laptop's session hands the ticket to a cloud run, which saves its work; the laptop takes it back.
+        # One cloud session hands the ticket to another, which saves its work; the first takes it back.
         a, b = self.remote_pair()
         a.add(ticket())
-        a.rail("next", session="laptop")
+        a.rail("next", session="first")
         b.rail("next", "--ticket", "1", session="cloud")
         b.write("src/calc.py", "def add(a, b):\n    return a + b  # from the cloud\n", base=b.worktree("1"))
         b.rail("save", "1", session="cloud")
-        back = a.rail("next", "--ticket", "1", session="laptop")
+        back = a.rail("next", "--ticket", "1", session="first")
         self.assertEqual((back["ticket"], back["reason"]["code"]), ("1", "IMPLEMENT"))
         with open(os.path.join(a.worktree("1"), "src", "calc.py")) as f:
             self.assertIn("from the cloud", f.read())
         self.assertEqual(a.git("rev-parse", "1-fix-add"), a.git("rev-parse", "origin/1-fix-add"))
-        self.assertEqual(a.rail("advance", "1", session="laptop")["state"], "in-ci")
+        self.assertEqual(a.rail("advance", "1", session="first")["state"], "in-ci")
 
     def test_work_saved_after_its_pull_request_was_merged_early_starts_again_on_the_base(self):
         a, b, github = self.github_pair()
