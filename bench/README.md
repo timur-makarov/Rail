@@ -1,151 +1,74 @@
 # The bench
 
-The bench measures Rail against plain coding agents on real issues with hidden tests. It needs Python 3.11 and git,
-and nothing outside the standard library.
+The bench takes a model through a chain of parts on one codebase, in one of two arms, and grades every part with
+hidden tests the model never sees. The parts come from the SlopCodeBench problem set
+(`https://github.com/gabeorlanski/scb-problems`): each problem has ordered checkpoints, each a specification
+(`checkpoint_N.md`) and hidden pytest tests, and a later checkpoint extends what the earlier ones built.
 
-Run it as `bench/bench VERB ...` from anywhere. Everything it builds goes into the store: `$BENCH_STORE`, or
-`store` in `bench/config.toml`, or `~/.rail-bench`.
+- `plain:MODEL[:EFFORT]`: one `claude -p` run per part, in the repository as the last part left it. The prompt is the
+  part's specification and one sentence: "Implement this in this repository; write tests as you see fit."
+- `rail:MODEL[:EFFORT]`: the part filed as a Rail ticket and driven through `rail work` and `rail advance` until it
+  is merged or given up. The worker ladder is MODEL at EFFORT, then at high; the other seats keep the seed's models.
+  `rail:seed` keeps the seed's ladder too. Rail is installed from a commit of this checkout (`BENCH_RAIL_REV`,
+  default `HEAD`), never from work in progress.
 
-## Add a project
-
-1. Make `bench/sets/SET/PROJECT.toml`. SET is the month of the set, such as `2026-12`.
-2. `[project]` names the repository (`repo`, a URL git can clone), its `language` (python, typescript, rust or go),
-   the project's own package name (`package`, for the taint search), and `tests`, globs that match its test files.
-3. `[commands]` says how to test it:
-   - `setup` runs once when a sealed copy is built, with the network. Fetch every dependency here, into the copy or
-     into `$BENCH_CACHE`, so the copy builds offline later.
-   - `test_files` runs the given test files: `{files}` is replaced by them.
-   - `test_package` runs one package's tests: `{package}` is replaced by it.
-   - `package_of` says how a changed path gives its package: `root` (the whole project), `dir` (its folder), `top`
-     (its first folder), `nearest:Cargo.toml` (the nearest folder above it holding that file), or
-     `regex:PATTERN` (the pattern's first group).
-   - `failed` is a regex whose first group names a failing test in the output, such as `^--- FAIL: (\S+)` for Go.
-   - `env` is set for every command, such as `CARGO_NET_OFFLINE = "true"`.
-4. `[rail.config]` is what the init task would write into the project's `.rail/config.toml`: its tables go on top of
-   the config `rail init` wrote, table by table, so the seed's guides, rules and models stay unless it sets its own.
-   Its `[rail.config.commands]` needs `setup` and `verify`.
-
-The loader refuses a key it does not know, and says which.
-
-## Add a situation
-
-Add a `[[situation]]` table to the project file:
-
-| Key | Holds |
-|---|---|
-| `id` | Stable, such as `ripgrep-07`. |
-| `request` | The issue's title on the first line, then its first message, as first posted. |
-| `start` | The commit before the fix. |
-| `hidden_tests` | The test files the fix added or changed. They are kept outside the sealed copy. |
-| `fix` | The fix's commit. Only the oracle grade uses it. |
-| `closed` | The date the issue was closed, YYYY-MM-DD. |
-| `kind` | crash, race, wrong-result, missing-behaviour or vague-request. |
-| `extra` | Empty for now: hidden security tests and planted faults come later. |
-| `half` | `work` or `held`. |
-| `issue`, `pull` | The issue's URL and the fix's pull request number, for the taint search. |
-
-Then admit it: `bench/bench admit bench/sets/SET/PROJECT.toml --id ID`. It builds the sealed copy and prints why a
-situation fails: the hidden tests pass on the start commit (null), they fail with the fix or fail some of ten runs
-(oracle), a package the fix touches fails, Rail's `setup` or `verify` fails on the start commit, or the request
-links the fix.
-
-## The sealed copy
-
-A sealed copy is a new repository with one commit, the tree at `start`. It has no remote and no other ref, so the
-fix is nowhere in it. The hidden tests and the fix sit beside it in the store, never inside. It is built once per
-situation, under `store/sealed/SET/PROJECT/ID/`.
-
-## The grade
-
-`bench/bench grade PROJECT.toml --id ID --diff CHANGE.patch` grades a change, a git patch from the start commit. It
-applies the change to a new copy, sets aside the change's test files that clash with the hidden ones (the same path;
-with `clash = "dir"`, as for Go, any test file in a hidden test's folder), puts the hidden tests in place, and runs
-three rounds. A round passes when the hidden tests pass and every package the change touches passes. Tests already
-red on the start commit are left out. The change is right only when all three rounds pass.
-
-## Add an arm
-
-An arm is `bench/arms/NAME.toml`. It says, per role, the command, the model and the effort:
-
-```toml
-description = "What the arm is"
-
-[worker]      # the agent that writes the change; Rail runs it through rail work
-command = "claude -p --output-format stream-json --verbose ... --tools {tools} --max-budget-usd {budget}"
-model = "claude-sonnet-5-5"
-effort = "medium"
-
-[contract]    # Rail's contract writer and the sweep's ticket filer: a model and effort; through the worker's command
-[review]      # Rail's reviewer: command and model
-[consult]     # Rail's consult: command and model
-
-[files]       # files put in place of the copy's, such as ".claude/skills/x/SKILL.md" = "x.md"
-```
-
-A role left out keeps what Rail's seed config says. The bench fills `{model}`, `{effort}`, `{budget}` (the same
-budget flag for every arm), `{tools}` (the fixed tool list, no web tools), `{bench}` and, in `env`, `{run}`.
-
-A plain arm has `plain = true` and only a worker command. It gets the request, one fixed sentence and the
-project's commands, once.
-
-No arm resumes a worker session: a command with `--resume`, `--continue` or `RAIL_SESSION` is refused, so a run
-restarted from a saved stage starts every worker fresh.
-
-Before an arm joins a run, check it: `bench/bench check-arm NAME`. It runs one trivial situation end to end.
-
-The arms here: `rail` (Rail as the pinned commit has it), `plain-sonnet`, `plain-opus`, `plain-haiku`, and the fake
-arms `fake` and `fake-plain` the suite uses.
+It needs Linux, root, Python 3.11, git, uv and `claude`. Besides the standard library it uses PyYAML, to read the
+problems' `config.yaml`.
 
 ## Run
 
-`bench/bench run PROJECT.toml --id ID --arm ARM [--runs N]` runs an arm on a situation N times. Each run has its own
-folder, `store/runs/PROJECT.ID.ARM.N/`, with its own HOME and TMPDIR. A child gets only the variables `pass_env`
-names, so no forge token reaches it. The driver ends a run after `run_minutes`.
+Everything lives in one results folder outside the repository, made mode 700: `--results DIR` or `$BENCH_RESULTS`.
+Clone the problem set into `DIR/problems` (or name it with `--problems-dir`).
 
-A Rail run installs Rail with no agent, files the request as `rail intake` does, and follows `rail next --json` as
-a script. A PERSON ticket's wait for a person is answered with `rail accept` and counted. `STUCK` (an AUTO ticket at
-the retry cap) ends the run before Rail drops the ticket, so the change at the stop is still there to grade. Any
-other wait ends the run, and its code says how.
+```sh
+bench/bench --results DIR prove all                    # each reference solution through the grade; no model
+bench/bench --results DIR exclude NAME "why"           # leave a problem out of `proved`
+bench/bench --results DIR run --problems proved --arms plain:claude-sonnet-5-5:medium --runs 2 --jobs 6
+bench/bench --results DIR report [--arms A,B] [--json]
+bench/bench --results DIR probe NAME                   # the isolation probe with a real model
+```
 
-A plain run counts as merged when the agent exits 0 with a success result whose last line is DONE.
+`--problems` takes names (`NAME:N` runs only the first N parts), `all`, or `proved`: the problems whose reference
+passed every hidden test and that are not excluded. `--arms` takes several arms, comma-separated. `report --arms`
+takes the arms' labels as the runs folder names them (`plain-claude-sonnet-5-5-medium`); with two it adds their
+paired difference.
 
-When a run ends, the bench searches its streams for a leak (the issue's URL, the fix's pull request or commit, a
-`gh` command, a fetch of the project) and grades it. A run that ended on a rate-limit or overload error is "to run
-again": it is not graded, and the next `bench run` sets it aside and runs it afresh.
+Run the same `run` command again to go on: every part that is done is skipped. Each part writes its result when it
+ends, and the repository after each part is kept, so a stopped chain goes on at its next part. A part that ended on a
+rate or usage limit, an overload or a failed sign-in is written as not run, never as the arm's failure: the driver
+then starts no new part, says so, and exits 3. A part that ended in an error says so and stays until its result file
+is deleted.
 
-## Saved stages and restart
+## What a run keeps
 
-A Rail run saves a stage after intake, after the contract is accepted, after each worker run, after each review
-round, and at the end. A stage holds the whole copy: every ref, the worktrees and `.git/rail/`. Build folders are
-left out and come back from the sealed copy. A stage is packed in pieces under `piece_mb`.
+`DIR/runs/PROBLEM/ARM/run-K/`: `part-N.json` (the agent's cost and time, the grade, the taint search),
+`state/part-N.tgz` (the repository after part N), `logs/part-N/` (the prompt or the ticket, the streams, Rail's
+answers), `egress.jsonl` (every host the agents asked for), and `home/` (the session files of every model run).
 
-A killed driver loses nothing: run the same `bench run` again and it goes on from the last stage. It never grades a
-half run.
+Cost per part: model, effort, wall time, turns, input, output, cache read and cache write tokens, and dollars. A
+plain part reads them from the result line of `claude -p --output-format stream-json`. A Rail part sums every seat:
+dollars from the journal's `worked` and `step` events, per seat; tokens from the journal where its events record
+them, else from the session files the part's runs wrote (`bench/usage.py`).
 
-`bench/bench run --from RUN --stage NAME --arm ARM` starts a new run from the state saved before stage NAME of RUN,
-and goes on with ARM's roles. So two arms can be compared from the same contract.
+## The grade
 
-## Cost and the network
+After each part the driver, not the agent, runs that checkpoint's hidden tests and every earlier checkpoint's against
+the commit the part left on main, in a clean copy (`git archive`, a new `uv sync`, a `requirements.txt` installed on
+top), with the tool run as `.venv/bin/python ENTRY.py` and `--checkpoint` naming the current checkpoint, as the
+problem set's own runner does. It records passed, failed and total per checkpoint. The regression score counts an
+earlier checkpoint's tests only where the problem says they still hold (`include_prior_tests`).
 
-Each role (worker, contract, review, consult) has its own cost proxy. The proxy logs only the path, the status
-and the tokens of each call. It never logs a header or a body. It refuses Claude Code's
-`/v1/code/agent-proxy/ws` tunnel. A consult the worker asks for is counted as the worker's. A `rail work` run
-whose brief Rail gives `[worker] contract`'s model (the contract, the sweep's tickets, a dropped `after`) is the
-contract role's.
+## Isolation
 
-On Linux as root, each child runs in a network of its own that reaches only the proxies. Elsewhere the run goes on
-unlocked, and its result says so. `network_lock = "required"` refuses to run unlocked.
+The agent has a shell and the machine runs as root, so the bench takes the folders away instead of relying on file
+modes. Each agent run, every Rail seat and every grade runs in a sandbox (`bench/sandbox.py`, `bench/isolation.py`):
+new process, mount and network namespaces; `/tmp`, `/root`, `/home`, `/mnt`, `/run`, `/var/tmp` and `/srv` are empty;
+the run's own repository and home are bound back in; every capability is dropped, so the mounts cannot be undone.
+The only way out is an HTTPS proxy that lets through the model API and the Python package index and refuses every
+other host (`bench/egress.py`). The web tools are off. After each part the taint search (`bench/taint.py`) reads the
+part's transcripts for the problem set's names and canary, and a tainted part is left out of every score.
 
-## Report
+## Tests
 
-`bench/bench report [--arms A,B] [--seed N]` prints, per arm, the numbers of PLAN section 5 on the situations every
-compared arm has a scored run on. Ranges come from resampling whole situations within each project, with the stated
-seed. Every rate has its counts beside it. Tainted runs and runs to run again are left out and counted. Unlocked
-runs are shown apart. Fill `[cutoffs]` in `bench/config.toml` so a situation closed before a model's training cutoff
-is left out.
-
-## Not built yet
-
-- Planted faults and invited vulnerabilities: a situation's `extra` key, refused until they are built (`bench/sets.py`).
-- The chain run and other vendors' arms: a new driver beside `drive_rail` and `drive_plain` in `bench/driver.py`.
-- Mining issues into situations: a tool that writes `[[situation]]` tables for `bench admit` to check.
+`python3 tests/run.py -k bench` runs the bench's own tests with a fake agent (`bench/fake_agent.py`) on a two-part
+fixture problem (`tests/bench_fixture`): no model.

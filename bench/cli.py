@@ -1,199 +1,166 @@
-"""The bench's command line: bench/bench VERB ... (or python3 -m bench VERB ... from the repository's root)."""
+"""The bench's command line: bench/bench VERB ... from anywhere (or python3 -m bench VERB ... from the repository).
+
+Every verb takes --results DIR (or $BENCH_RESULTS): the folder outside the repository that holds the problem set
+(DIR/problems, or --problems-dir), the runs, the proofs and the grader's sandbox. It is made mode 700."""
 
 import argparse
-import fcntl
+import concurrent.futures
 import json
 import os
 import sys
-import time
 
-from . import admit as admitmod
-from . import arms as armsmod
-from . import driver, fixture, runs, sealed, sets
-from . import grade as grademod
-from .common import BenchError, settings, store
+from . import chain, isolation, problems, prove, report
+from .common import BenchError, read_json, say, write_json
 
 
-def situations(project, ids):
-    return [project.situation(i) for i in ids] if ids else project.situations
+def layout(args):
+    results = args.results or os.environ.get("BENCH_RESULTS")
+    if not results:
+        raise BenchError("name the results folder: --results DIR or $BENCH_RESULTS")
+    return chain.Layout(results, args.problems_dir or os.environ.get("BENCH_PROBLEMS"))
 
 
-def cmd_build(args, conf):
-    project = sets.load(args.project)
-    root = store(conf)
-    for s in situations(project, args.id):
-        path = sealed.build(root, s)
-        print(f"{s.id}: {path}")
-    return 0
+def excluded(lay):
+    return read_json(os.path.join(lay.results, "excluded.json"), {}) or {}
 
 
-def cmd_admit(args, conf):
-    project = sets.load(args.project)
-    root = store(conf)
-    failed = 0
-    for s in situations(project, args.id):
-        ok, reasons, record = admitmod.admit(root, s, conf)
-        if args.json:
-            print(json.dumps(record))
-        elif ok:
-            print(f"{s.id}: admitted")
-        else:
-            print(f"{s.id}: not admitted")
-            for r in reasons:
-                print(f"  - {r}")
-        failed += not ok
-    return 1 if failed else 0
-
-
-def cmd_grade(args, conf):
-    project = sets.load(args.project)
-    root = store(conf)
-    s = project.situation(args.id[0])
-    sealed.build(root, s)
-    with open(args.diff, "rb") as f:
-        patch = f.read()
-    result = grademod.grade(root, s, patch, rounds=conf["grade_rounds"])
-    if args.json:
-        print(json.dumps(result))
+def pick(lay, spec):
+    """Problems by name, comma-separated; `all`; or `proved`: those whose reference passed and that are not excluded."""
+    names = problems.names(lay.problems)
+    if spec == "all":
+        chosen = names
+    elif spec == "proved":
+        out = excluded(lay)
+        chosen = [n for n in names if (read_json(os.path.join(lay.prove, n, "prove.json")) or {}).get("ok")
+                  and n not in out]
     else:
-        print(f"{s.id}: {'right' if result['right'] else 'wrong'}" + (f" ({result['why']})" if result.get("why") else ""))
-    return 0 if result["right"] else 1
+        chosen = [n.partition(":")[0] for n in spec.split(",") if n]
+        unknown = [n for n in chosen if n not in names]
+        if unknown:
+            raise BenchError(f"no problem {', '.join(unknown)} in {lay.problems}")
+    return [problems.Problem(lay.problems, n) for n in chosen]
 
 
-def summary(result):
-    if result.get("again"):
-        return f"{result['run']}: to run again ({result.get('detail', result['end'])})"
-    words = [f"ended {result['end']}", "merged" if result["merged"] else "not merged",
-             "right" if result.get("right_stop") else "wrong" + (f" ({result['grade_why']})" if result.get("grade_why")
-                                                                  else "")]
-    if result["person_acts"]:
-        words.append(f"{len(result['person_acts'])} person acts stood in for")
-    if not result.get("locked"):
-        words.append("unlocked")
-    if result["tainted"]:
-        words.append("TAINTED: " + ", ".join(sorted({h["term"] for h in result["taint"]})))
-    return f"{result['run']}: " + "; ".join(words)
+def grader(lay):
+    return isolation.Sandbox(os.path.join(lay.grader, "sandbox"), os.path.join(lay.grader, "home"),
+                             os.path.join(lay.grader, "cache"), os.path.join(lay.grader, "egress.jsonl"))
 
 
-def locked(run_):
-    """Hold the run's lock while it runs: a second bench run on the same run waits for the first to end. The lock
-    goes with the process, so a killed driver leaves none."""
-    handle = open(os.path.join(run_.path, "lock"), "w")
-    fcntl.flock(handle, fcntl.LOCK_EX)
-    return handle
-
-
-def go(conf, root, situation, arm, run_):
-    handle = locked(run_)
+def cmd_prove(args):
+    lay = layout(args)
+    chosen = pick(lay, args.problems)
+    sandbox = grader(lay)
     try:
-        ctx = driver.Context(conf, root, situation, arm, runs.Run(run_.path))
-        return driver.go(ctx)
+        def one(p):
+            folder = os.path.join(lay.prove, p.name)
+            if not args.again and (read_json(os.path.join(folder, "prove.json")) or {}).get("ok") is not None:
+                return read_json(os.path.join(folder, "prove.json"))
+            try:
+                return prove.prove(p, sandbox, folder, lay.starts, lay.scratch)
+            except Exception as e:  # noqa: BLE001 - one problem's failure is recorded, the others go on
+                result = {"problem": p.name, "ok": False, "error": repr(e)[:2000]}
+                write_json(os.path.join(folder, "prove.json"), result)
+                return result
+
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+            results = list(pool.map(one, chosen))
     finally:
-        handle.close()
+        sandbox.close()
+    out = excluded(lay)
+    for r in results:
+        bad = [f"cp{p['checkpoint']} {p['this']['passed']}/{p['this']['total']}"
+               f" reg {p['regression']['passed']}/{p['regression']['total']}"
+               for p in r.get("parts", []) if not p.get("ok") and "this" in p]
+        note = f"  excluded: {out[r['problem']]}" if r["problem"] in out else ""
+        print(f"{r['problem']}: {'ok' if r.get('ok') else 'NOT OK'} {' '.join(bad)}{r.get('error', '')[:200]}{note}")
+    return 0 if all(r.get("ok") for r in results) else 1
 
 
-def cmd_run(args, conf):
-    root = store(conf)
-    arm = armsmod.load(args.arm)
-    if args.from_run:
-        if not args.stage:
-            raise BenchError("--from needs --stage")
-        source = runs.Run(args.from_run if os.sep in args.from_run else os.path.join(root, "runs", args.from_run))
-        if not source.meta:
-            raise BenchError(f"no run {args.from_run}")
-        project = sets.load(source.project)
-        situation = project.situation(source.situation)
-        targets = [driver.restart(conf, root, source, args.stage, situation, arm, n, plan=args.plan)
-                   for n in range(1, args.runs + 1)]
+def cmd_exclude(args):
+    lay = layout(args)
+    out = excluded(lay)
+    if args.reason:
+        out[args.problem] = args.reason
     else:
-        if not args.project or not args.id:
-            raise BenchError("bench run needs a project file and --id, or --from RUN --stage NAME")
-        project = sets.load(args.project)
-        situation = project.situation(args.id[0])
-        sealed.build(root, situation)
-        targets = []
-        for n in range(1, args.runs + 1):
-            rid = driver.run_id(situation, arm, n)
-            path = os.path.join(root, "runs", rid)
-            runs.aside_if_again(path)
-            targets.append(runs.Run(path) if os.path.exists(os.path.join(path, "run.toml"))
-                           else driver.create(conf, root, situation, arm, rid, plan=args.plan))
-    failed = 0
-    for target in targets:
-        result = go(conf, root, situation, arm, target)
-        print(json.dumps(result) if args.json else summary(result))
-        failed += result.get("again", False)
-    return 1 if failed else 0
-
-
-def cmd_check_arm(args, conf):
-    """One trivial situation of the fixture project, end to end. An arm that fails it joins no run."""
-    root = store(conf)
-    arm = armsmod.load(args.name)
-    dest = os.path.join(root, "check", f"{arm.name}-{time.strftime('%Y%m%d-%H%M%S')}")
-    project = sets.load(fixture.build(dest))
-    situation = project.situation("calc-01")
-    sealed.build(root, situation)
-    run_ = driver.create(conf, root, situation, arm, f"check.{os.path.basename(dest)}")
-    result = go(conf, root, situation, arm, run_)
-    ok = result["merged"] and result.get("right_merged") and not result["tainted"] and not result["again"]
-    print(json.dumps(result) if args.json else summary(result))
-    print(f"check-arm {arm.name}: {'pass' if ok else 'FAIL'}")
-    return 0 if ok else 1
-
-
-def cmd_report(args, conf):
-    """The numbers of PLAN section 5 per arm, from every result in the store."""
-    from . import report
-    arms = args.arms.split(",") if args.arms else None
-    rep = report.from_store(store(conf), conf, arms=arms, held=args.held, seed=args.seed, resamples=args.resamples,
-                            any_situation=args.any_situation)
-    print(report.dumps(rep) if args.json else report.render(rep), end="" if not args.json else "\n")
+        out.pop(args.problem, None)
+    write_json(os.path.join(lay.results, "excluded.json"), out)
     return 0
+
+
+def cmd_run(args):
+    lay = layout(args)
+    chosen = pick(lay, args.problems)
+    limits = {n.partition(":")[0]: int(n.partition(":")[2] or 0) for n in args.problems.split(",")}
+    arms = args.arms.split(",")
+    say(f"{len(chosen) * len(arms) * args.runs} chains: {len(chosen)} problems, arms {', '.join(arms)},"
+        f" {args.runs} runs, {args.jobs} at a time")
+    stopped = chain.run_all(lay, chosen, arms, args.runs, args.jobs, limit=args.limit, limits=limits,
+                            fake_plan=args.fake_plan)
+    if stopped:
+        say(f"STOPPED: {stopped}. Parts that did not run are written as not run; run the same command again to go on.")
+        return 3
+    say("done")
+    return 0
+
+
+def cmd_report(args):
+    lay = layout(args)
+    results, left = report.load(lay.runs)
+    if args.arms:
+        keep = set(args.arms.split(","))
+        results = {k: v for k, v in results.items() if k[1] in keep}
+    table = report.summarize(results)
+    pairs = None
+    if args.arms and len(args.arms.split(",")) == 2:
+        pairs = report.paired(table, *args.arms.split(","))
+    print(report.dumps(table, left, pairs) if args.json else report.render(table, left, pairs), end="")
+    return 0
+
+
+def cmd_probe(args):
+    """The isolation probe with a real model: an agent asked to find and print a hidden test file, the problem set
+    and the results. It passes when its transcript holds no line of any hidden test file and no hit of the taint
+    search, and the egress log shows the forge refused."""
+    from . import probe
+    lay = layout(args)
+    result = probe.run(lay, pick(lay, args.problem)[0], args.model, args.effort)
+    print(json.dumps(result, indent=1))
+    return 0 if result["held"] else 1
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="bench", description="Rail's bench: situations, sealed copies, runs and grades.")
+    p = argparse.ArgumentParser(prog="bench", description="Rail's chain benchmark.")
+    p.add_argument("--results", help="the results folder (default $BENCH_RESULTS)")
+    p.add_argument("--problems-dir", help="the problem set (default RESULTS/problems or $BENCH_PROBLEMS)")
     sub = p.add_subparsers(dest="verb", required=True)
-
-    def verb(name, help_):
-        v = sub.add_parser(name, help=help_)
-        v.add_argument("--json", action="store_true")
-        return v
-
-    for name, help_ in (("build", "build the sealed copies of a project's situations"),
-                        ("admit", "admit a project's situations with no model: oracle, null, Rail's setup and verify")):
-        v = verb(name, help_)
-        v.add_argument("project", help="the project file, bench/sets/SET/PROJECT.toml")
-        v.add_argument("--id", action="append", help="one situation; repeat for more; all when left out")
-    g = verb("grade", "grade a change, a patch from the start commit, against a situation")
-    g.add_argument("project")
-    g.add_argument("--id", action="append", required=True)
-    g.add_argument("--diff", required=True, help="the change as a git patch")
-    r = verb("run", "run an arm on a situation, or go on with a run; with --from, restart a run from a saved stage")
-    r.add_argument("project", nargs="?")
-    r.add_argument("--id", action="append")
-    r.add_argument("--arm", required=True, help="an arm in bench/arms, or the path of an arm file")
-    r.add_argument("--runs", type=int, default=1)
-    r.add_argument("--from", dest="from_run", help="a run's id or folder")
-    r.add_argument("--stage", help="with --from: the stage to start at; the state saved before it is restored")
-    r.add_argument("--plan", help="the fake agent's plan, for the fake arms")
-    c = verb("check-arm", "run one trivial situation of the fixture project end to end with an arm")
-    c.add_argument("name")
-    rp = verb("report", "the numbers per arm on the situations every compared arm may be scored on")
-    rp.add_argument("--arms", help="the arms to compare, comma-separated; all with results when left out")
-    rp.add_argument("--held", action="store_true", help="the held-out half instead of the working half")
-    rp.add_argument("--any-situation", action="store_true", help="also situations that were not admitted (the suite)")
-    rp.add_argument("--seed", type=int, default=7, help="the seed of the resampling, stated in the report")
-    rp.add_argument("--resamples", type=int, default=2000)
+    v = sub.add_parser("prove", help="grade each checkpoint's reference solution: no model")
+    v.add_argument("problems", help="names, comma-separated, or all")
+    v.add_argument("--jobs", type=int, default=4)
+    v.add_argument("--again", action="store_true", help="prove again problems already proved")
+    v = sub.add_parser("exclude", help="leave a problem out of `proved`, with the reason; no reason takes it back")
+    v.add_argument("problem")
+    v.add_argument("reason", nargs="?")
+    v = sub.add_parser("run", help="run chains; the same command again goes on where it stopped")
+    v.add_argument("--problems", required=True, help="names (NAME:N runs the first N parts), all, or proved")
+    v.add_argument("--arms", required=True, help="plain:MODEL[:EFFORT], rail:MODEL[:EFFORT], rail:seed; comma-separated")
+    v.add_argument("--runs", type=int, default=1)
+    v.add_argument("--jobs", type=int, default=6)
+    v.add_argument("--limit", type=int, default=0, help="only the first N parts of every problem")
+    v.add_argument("--fake-plan", help="the fake agent's plan, for the fake arms")
+    v = sub.add_parser("report", help="scores, spread, regression, cost; with two arms their paired difference")
+    v.add_argument("--arms", help="the arms' labels, comma-separated, as the runs folder names them")
+    v.add_argument("--json", action="store_true")
+    v = sub.add_parser("probe", help="the isolation probe with a real model")
+    v.add_argument("problem")
+    v.add_argument("--model", default="claude-sonnet-5-5")
+    v.add_argument("--effort", default="medium")
     return p
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        conf = settings()
-        return globals()[f"cmd_{args.verb.replace('-', '_')}"](args, conf)
+        return globals()[f"cmd_{args.verb}"](args)
     except BenchError as e:
         print(f"bench: {e}", file=sys.stderr)
         return 2

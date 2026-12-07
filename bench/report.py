@@ -1,247 +1,164 @@
-"""The report: the numbers of PLAN section 5 per arm, on the situations every compared arm may be scored on.
+"""The report, from every part result under RESULTS/runs.
 
-What a run is left out for, each counted:
-- to run again (a rate-limit or overload error): never graded;
-- tainted: the taint search found something;
-- unlocked: its network was not locked; such runs are reported apart, in a section of their own;
-- an unadmitted situation, a held-out one (unless asked for), and, per arm, a situation closed before the training
-  cutoff of that arm's newest model ([cutoffs] in bench/config.toml).
-Then only the situations every compared arm has a scored run on are kept.
+Per problem and arm: for each checkpoint the hidden-test score (the share of that checkpoint's tests that pass) as the
+mean over runs and the spread between runs (lowest to highest, and the standard deviation); the regression score (the
+share of the earlier checkpoints' counted tests that still pass); and per part the tokens and dollars. A chain's score
+is the mean of its checkpoints' scores, and its later score the mean over checkpoints 2 and on.
 
-Ranges come from resampling whole situations within each project: each resample draws, per project, as many of its
-situations as it has, with replacement, and computes the rate again. The 2.5th and 97.5th percentiles are the range.
-The seed is stated, so the ranges can be computed again."""
+For two arms, the paired difference (second minus first) per problem, of the mean chain score and of the mean later
+score, with its standard error from the runs (sqrt(sd_a^2/n_a + sd_b^2/n_b)); and over the problems both arms have,
+the mean difference with the standard error of the paired differences between problems (sd/sqrt(P)).
 
-import datetime
+Only parts with status done count. Tainted parts, parts not run and parts that ended in an error are counted and left
+out; a chain counts toward its scores only with every part it was asked for done and clean."""
+
 import json
+import math
 import os
-import random
 
-from . import arms as armsmod
-from . import runs, sealed, sets
-from .driver import role_of
-
-RATES = ("solved_alone", "solved_at_stop")
+from .common import read_json
+from .usage import TOKENS
 
 
-def load_results(store_root):
-    """Every graded or to-run-again result under store/runs, with its run.toml."""
-    folder = os.path.join(store_root, "runs")
-    out = []
-    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        r = runs.Run(os.path.join(folder, name))
-        if r.result and not r.id.startswith("check."):
-            out.append(dict(r.result, project_file=r.meta.get("project", "")))
-    return out
-
-
-def facts(store_root, results):
-    """Per situation key: its kind, half, closed date and admission, read from the project files."""
-    out = {}
-    for path in sorted({r["project_file"] for r in results if r.get("project_file")}):
-        try:
-            project = sets.load(path)
-        except Exception:
-            continue
-        for s in project.situations:
-            admission = runs.read_toml(os.path.join(sealed.folder(store_root, s), "admission.toml"))
-            out[(project.set, project.name, s.id)] = {"kind": s.kind, "half": s.half, "closed": s.closed,
-                                                      "admitted": bool(admission.get("admitted"))}
-    return out
-
-
-def arm_models(arm_name):
-    try:
-        arm = armsmod.load(arm_name)
-    except Exception:
-        return []
-    models = [arm.roles[r].get("model") for r in armsmod.ROLES]
-    return [m for m in models if m]
-
-
-def per_run(r):
-    """What one graded run scores."""
-    alone = bool(r.get("merged") and not r.get("person_acts") and r.get("right_merged"))
-    return {"alone": alone, "stop": bool(r.get("right_stop")),
-            "stand_in": bool(r.get("merged") and r.get("person_acts") and r.get("right_merged")),
-            "merged_alone": bool(r.get("merged") and not r.get("person_acts")),
-            "wrong_merge": bool(r.get("merged") and not r.get("person_acts") and not r.get("right_merged")),
-            "person": bool(r.get("person_acts"))}
+def load(runs_dir):
+    """{(problem, arm): {run: {checkpoint: part}}} and the counts of what was left out."""
+    out, left = {}, {"not_run": 0, "error": 0, "tainted": 0}
+    if not os.path.isdir(runs_dir):
+        return out, left
+    for problem in sorted(os.listdir(runs_dir)):
+        for arm in sorted(os.listdir(os.path.join(runs_dir, problem))):
+            folder = os.path.join(runs_dir, problem, arm)
+            for run in sorted(os.listdir(folder)):
+                if not run.startswith("run-"):
+                    continue
+                parts = {}
+                for name in os.listdir(os.path.join(folder, run)):
+                    if name.startswith("part-") and name.endswith(".json") and ".agent" not in name:
+                        p = read_json(os.path.join(folder, run, name))
+                        if not p:
+                            continue
+                        if p.get("status") != "done":
+                            left[p.get("status", "error") if p.get("status") in left else "error"] += 1
+                            continue
+                        if p.get("tainted"):
+                            left["tainted"] += 1
+                            continue
+                        parts[int(p["checkpoint"])] = p
+                if parts:
+                    out.setdefault((problem, arm), {})[int(run[4:])] = parts
+    return out, left
 
 
 def mean(xs):
+    xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
 
 
-def rate(by_situation, key):
-    """Per situation, the share of its runs with `key`; averaged over situations."""
-    return mean([mean([run[key] for run in rs]) for rs in by_situation.values() if rs])
-
-
-def resample(by_situation, key, projects, seed, n):
-    """(low, high): the 2.5th and 97.5th percentiles of the rate over n resamples of whole situations within each
-    project."""
-    rng = random.Random(seed)
-    groups = {}
-    for sk in by_situation:
-        groups.setdefault(projects[sk], []).append(sk)
-    values = []
-    for _ in range(n):
-        picked = {}
-        for members in groups.values():
-            for i in range(len(members)):
-                sk = rng.choice(members)
-                picked[(sk, len(picked))] = by_situation[sk]
-        v = rate(picked, key)
-        if v is not None:
-            values.append(v)
-    if not values:
+def sd(xs):
+    xs = [x for x in xs if x is not None]
+    if len(xs) < 2:
         return None
-    values.sort()
-    return values[int(0.025 * (len(values) - 1))], values[int(0.975 * (len(values) - 1))]
+    m = mean(xs)
+    return math.sqrt(sum((x - m) ** 2 for x in xs) / (len(xs) - 1))
 
 
-def build(results, situation_facts, arms=None, cutoffs=None, held=False, seed=7, resamples=2000, any_situation=False):
-    """The report as a dict. `results` are result dicts; `situation_facts` maps (set, project, id) to kind, half,
-    closed and admitted; `cutoffs` maps a model to its training cutoff date."""
-    cutoffs = cutoffs or {}
-    arms = arms or sorted({r["arm"] for r in results})
-    left_out = {"again": 0, "tainted": 0, "not admitted": 0, "held out": 0, "before cutoff": 0, "not on every arm": 0}
-    scored = {"locked": {}, "unlocked": {}}
-    for r in results:
-        if r["arm"] not in arms:
-            continue
-        key = (r.get("set", ""), r.get("project", ""), r["situation"])
-        f = situation_facts.get(key, {})
-        if r.get("again"):
-            left_out["again"] += 1
-            continue
-        if r.get("tainted"):
-            left_out["tainted"] += 1
-            continue
-        if not any_situation and not f.get("admitted"):
-            left_out["not admitted"] += 1
-            continue
-        if f.get("half") == "held" and not held or f.get("half") == "work" and held:
-            left_out["held out"] += 1
-            continue
-        closed = f.get("closed")
-        if closed and any(cutoffs.get(m) and closed < as_date(cutoffs[m]) for m in r.get("models", [])):
-            left_out["before cutoff"] += 1
-            continue
-        section = "locked" if r.get("locked") else "unlocked"
-        scored[section].setdefault(r["arm"], {}).setdefault(key, []).append(r)
-    out = {"seed": seed, "resamples": resamples, "arms": arms, "left_out": left_out, "sections": {}}
-    for section, per_arm in scored.items():
-        common = None
-        for arm in arms:
-            keys = set(per_arm.get(arm, {}))
-            common = keys if common is None else common & keys
-        common = common or set()
-        for arm in arms:
-            dropped = sum(len(rs) for k, rs in per_arm.get(arm, {}).items() if k not in common)
-            left_out["not on every arm"] += dropped
-        if not common:
-            continue
-        projects = {k: (k[0], k[1]) for k in common}
-        table = {}
-        for arm in arms:
-            runs_by = {k: per_arm[arm][k] for k in sorted(common)}
-            scored_by = {k: [per_run(r) for r in rs] for k, rs in runs_by.items()}
-            all_runs = [r for rs in runs_by.values() for r in rs]
-            row = {"situations": len(runs_by), "runs": len(all_runs)}
-            for key, name in (("alone", "solved_alone"), ("stop", "solved_at_stop")):
-                row[name] = rate(scored_by, key)
-                row[name + "_range"] = resample(scored_by, key, projects, seed, resamples)
-            flat = [p for ps in scored_by.values() for p in ps]
-            row["stand_in"] = {"count": sum(p["stand_in"] for p in flat), "runs": len(flat)}
-            merged_alone = [p for p in flat if p["merged_alone"]]
-            row["wrong_merges"] = {"share": mean([p["wrong_merge"] for p in merged_alone]),
-                                   "count": sum(p["wrong_merge"] for p in merged_alone), "of": len(merged_alone)}
-            acts = {}
-            for r in all_runs:
-                for act in r.get("person_acts", []):
-                    acts[act] = acts.get(act, 0) + 1
-            row["person"] = {"share": mean([p["person"] for p in flat]), "count": sum(p["person"] for p in flat),
-                             "acts": acts}
-            unsteady = [k for k, ps in scored_by.items() if len(ps) > 1 and len({p["alone"] for p in ps}) > 1]
-            row["unsteady"] = {"share": len(unsteady) / len(scored_by), "count": len(unsteady), "of": len(scored_by)}
-            row["cost"] = cost(all_runs)
-            table[arm] = row
-        out["sections"][section] = {"situations": len(common), "arms": table}
-    return out
+def chain_scores(parts, checkpoints):
+    """(chain score, later score) of one run, or None when a part it needs is missing."""
+    if any(n not in parts for n in checkpoints):
+        return None
+    scores = [parts[n]["grade"]["this"]["score"] for n in checkpoints]
+    later = scores[1:] if len(scores) > 1 else scores
+    return mean(scores), mean(later)
 
 
-def as_date(value):
-    return value if isinstance(value, datetime.date) else datetime.date.fromisoformat(str(value))
+def summarize(results):
+    """Per (problem, arm): the numbers the report prints."""
+    table = {}
+    for (problem, arm), runs in sorted(results.items()):
+        cps = sorted({n for parts in runs.values() for n in parts})
+        full = [n for n in range(1, max(cps) + 1)] if cps else []
+        rows = []
+        for n in full:
+            scores = [runs[r][n]["grade"]["this"]["score"] for r in runs if n in runs[r]]
+            regs = [runs[r][n]["grade"]["regression"]["score"] for r in runs if n in runs[r]]
+            agents = [runs[r][n]["agent"] for r in runs if n in runs[r]]
+            tokens = {k: mean([(a.get("tokens") or {}).get(k) for a in agents]) for k in TOKENS}
+            rows.append({"checkpoint": n, "runs": len(scores), "mean": mean(scores), "sd": sd(scores),
+                         "low": min(scores) if scores else None, "high": max(scores) if scores else None,
+                         "tests": max((runs[r][n]["grade"]["this"]["total"] for r in runs if n in runs[r]), default=0),
+                         "regression": mean(regs), "usd": mean([a.get("usd") for a in agents]),
+                         "minutes": mean([(a.get("wall_s") or 0) / 60 for a in agents]), "tokens": tokens})
+        chains = {r: chain_scores(parts, full) for r, parts in runs.items()}
+        whole = [c[0] for c in chains.values() if c]
+        later = [c[1] for c in chains.values() if c]
+        table[(problem, arm)] = {"problem": problem, "arm": arm, "checkpoints": rows, "chains": len(whole),
+                                 "score": mean(whole), "score_sd": sd(whole), "later": mean(later),
+                                 "later_sd": sd(later), "later_runs": later, "score_runs": whole,
+                                 "usd": sum(r["usd"] or 0 for r in rows) if rows else None}
+    return table
 
 
-def cost(results):
-    """Per role: runs, cost (where the CLI reports one), tokens, turns and minutes, as means per run."""
-    n = len(results) or 1
-    roles = {}
-    for r in results:
-        for w in r.get("worked", []):
-            role = w.get("role") or role_of(w.get("code"))  # a result written before the driver recorded the role
-            d = roles.setdefault(role, {"cost_usd": 0.0, "turns": 0, "minutes": 0.0})
-            d["cost_usd"] += w.get("cost_usd") or w.get("total_cost_usd") or 0
-            d["turns"] += w.get("turns") or w.get("num_turns") or 0
-            d["minutes"] += w.get("minutes") or 0
-        for role, cost_usd in (r.get("role_cost") or {}).items():
-            roles.setdefault(role, {"cost_usd": 0.0, "turns": 0, "minutes": 0.0})["cost_usd"] += cost_usd
-        for role, u in (r.get("usage") or {}).items():
-            d = roles.setdefault(role, {"cost_usd": 0.0, "turns": 0, "minutes": 0.0})
-            for key in ("input", "output", "cache_write", "cache_read", "requests"):
-                d[key] = d.get(key, 0) + u.get(key, 0)
-    out = {role: {k: round(v / n, 4) for k, v in d.items()} for role, d in roles.items()}
-    out["run"] = {"minutes": round(sum(r.get("minutes", 0) for r in results) / n, 2),
-                  "cost_usd": round(sum(r.get("cost_usd", 0) for r in results) / n, 4)}
-    return out
+def paired(table, arm_a, arm_b):
+    """Per problem both arms have: the difference b - a of the chain score and the later score, with standard errors."""
+    rows = []
+    for (problem, arm), a in sorted(table.items()):
+        if arm != arm_a or (problem, arm_b) not in table:
+            continue
+        b = table[(problem, arm_b)]
+        row = {"problem": problem}
+        for key in ("score", "later"):
+            if a[key] is None or b[key] is None:
+                row[key] = None
+                continue
+            na, nb = len(a[f"{key}_runs"]), len(b[f"{key}_runs"])
+            va, vb = (a[f"{key}_sd"] or 0) ** 2, (b[f"{key}_sd"] or 0) ** 2
+            se = math.sqrt(va / na + vb / nb) if na and nb and (na > 1 and nb > 1) else None
+            row[key] = {"diff": b[key] - a[key], "se": se}
+        rows.append(row)
+    overall = {}
+    for key in ("score", "later"):
+        diffs = [r[key]["diff"] for r in rows if r.get(key)]
+        overall[key] = {"diff": mean(diffs), "se": (sd(diffs) / math.sqrt(len(diffs))) if len(diffs) > 1 else None,
+                        "problems": len(diffs)}
+    return {"a": arm_a, "b": arm_b, "problems": rows, "overall": overall}
 
 
 def pct(x):
-    return "-" if x is None else f"{100 * x:.0f}%"
+    return "   -" if x is None else f"{100 * x:5.1f}"
 
 
-def render(report):
-    lines = [f"Resampled {report['resamples']} times with seed {report['seed']}, whole situations within each project.",
-             "Left out: " + ", ".join(f"{k} {v}" for k, v in report["left_out"].items()) + "."]
-    for section in ("locked", "unlocked"):
-        if section not in report["sections"]:
-            continue
-        s = report["sections"][section]
-        lines += ["", f"## {section.capitalize()} runs: {s['situations']} situations on every arm"
-                  + ("" if section == "locked" else " (the network was not locked: read apart)"), "",
-                  "| Arm | Solved alone | Solved at the stop | With a stand-in | Wrong merges | Person | Unsteady |"
-                  " Cost per run |", "|---|---|---|---|---|---|---|---|"]
-        for arm, row in s["arms"].items():
-            def ranged(name):
-                rng = row[name + "_range"]
-                return f"{pct(row[name])} ({pct(rng[0])}-{pct(rng[1])})" if rng else pct(row[name])
-            lines.append(
-                f"| {arm} | {ranged('solved_alone')}, {row['situations']} sit., {row['runs']} runs"
-                f" | {ranged('solved_at_stop')} | {row['stand_in']['count']} of {row['stand_in']['runs']}"
-                f" | {pct(row['wrong_merges']['share'])} ({row['wrong_merges']['count']} of {row['wrong_merges']['of']})"
-                f" | {pct(row['person']['share'])} ({row['person']['count']}) | {row['unsteady']['count']} of"
-                f" {row['unsteady']['of']} | ${row['cost']['run']['cost_usd']:.2f}, {row['cost']['run']['minutes']} min |")
-        lines += ["", "Per role, mean per run:"]
-        for arm, row in s["arms"].items():
-            for role, d in row["cost"].items():
-                if role != "run":
-                    lines.append(f"- {arm} {role}: " + ", ".join(f"{k} {v}" for k, v in d.items()))
+def render(table, left, pairs=None):
+    lines = []
+    for (problem, arm), s in table.items():
+        lines.append(f"{problem}  {arm}  chains {s['chains']}  score {pct(s['score'])} (sd {pct(s['score_sd'])})"
+                     f"  later {pct(s['later'])} (sd {pct(s['later_sd'])})  ${s['usd'] or 0:.2f} per chain")
+        lines.append("  cp  runs  tests   mean    sd   low  high  regression    in(k)  out(k)  cache_r(k)  cache_w(k)"
+                     "     $  min")
+        for r in s["checkpoints"]:
+            t = r["tokens"]
+            k = [f"{(t[x] or 0) / 1000:8.0f}" for x in TOKENS]
+            lines.append(f"  {r['checkpoint']:2d}  {r['runs']:4d}  {r['tests']:5d}  {pct(r['mean'])} {pct(r['sd'])}"
+                         f" {pct(r['low'])} {pct(r['high'])}       {pct(r['regression'])}  {k[0]}{k[1]}   {k[2]}"
+                         f"    {k[3]}  {r['usd'] or 0:5.2f} {r['minutes'] or 0:4.0f}")
+        lines.append("")
+    if pairs:
+        lines.append(f"Paired difference, {pairs['b']} minus {pairs['a']} (points; SE from the runs):")
+        for r in pairs["problems"]:
+            cells = []
+            for key in ("score", "later"):
+                v = r.get(key)
+                cells.append(f"{key} " + ("-" if not v else f"{100 * v['diff']:+.1f}" + (
+                    f" (SE {100 * v['se']:.1f})" if v["se"] is not None else "")))
+            lines.append(f"  {r['problem']}: " + "; ".join(cells))
+        for key, v in pairs["overall"].items():
+            if v["diff"] is not None:
+                lines.append(f"  over {v['problems']} problems, {key}: {100 * v['diff']:+.1f}" +
+                             (f" (SE {100 * v['se']:.1f}, from the spread between problems)" if v["se"] else ""))
+        lines.append("")
+    lines.append(f"Left out: {left['not_run']} parts not run, {left['error']} ended in an error, "
+                 f"{left['tainted']} tainted.")
     return "\n".join(lines) + "\n"
 
 
-def cutoffs_from(conf):
-    return conf.get("cutoffs", {})
-
-
-def from_store(store_root, conf, arms=None, held=False, seed=7, resamples=2000, any_situation=False):
-    results = load_results(store_root)
-    for r in results:
-        r.setdefault("models", arm_models(r["arm"]))
-    return build(results, facts(store_root, results), arms, cutoffs_from(conf), held, seed, resamples, any_situation)
-
-
-def dumps(report):
-    return json.dumps(report, default=str, indent=1)
+def dumps(table, left, pairs=None):
+    return json.dumps({"table": [v for v in table.values()], "left": left, "paired": pairs}, indent=1)

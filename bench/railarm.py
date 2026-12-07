@@ -1,0 +1,315 @@
+"""The Rail arm: each part filed as a ticket and taken through Rail's loop until it is merged or given up.
+
+Rail is installed once per chain, before the first part, from a pinned commit of this checkout (`git archive`, so
+work in progress in the checkout does not leak in), with `rail init` and no agent; then .rail/config.toml gets the
+arm's worker command and ladder. Every rail command runs in the chain's sandbox, so every seat Rail starts (worker,
+contract writer, reviewer, triage, refuter, security, consult) runs there too, with the chain's home.
+
+A part: the driver commits the specification on main, files the ticket with `rail add`, then repeats `rail work NN`
+and `rail advance NN`, answering a person's wait (approve a contract or an amend, merge a PERSON ticket) with
+`rail accept NN` and counting it, until the ticket is merged, dropped or waits on something no stand-in answers. A
+ticket the loop split or a size split filed is driven too, in number order. A part whose ticket is not merged leaves
+main as it was, and the next part goes on from there: its ticket's worker sees every specification so far."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import tomllib
+
+from . import tomlw, usage
+from .common import FRAMEWORK, BenchError, commit_all, git, write
+
+CONTRACT_CODES = ("TICKET_LINT", "SWEEP_TICKETS", "AFTER_DROPPED", "STUCK_CONTRACT", "STUCK_SPLIT")
+PERSON_WAITS = ("MERGE_BY_PERSON", "APPROVE_CONTRACT", "APPROVE_AMEND")
+GO_ON = ("STEP_FAILED", "ANSWER_FINDINGS", "DIAGNOSE", "STUCK_CONTRACT", "STUCK_SPLIT", "TICKET_LINT",
+         "AFTER_DROPPED")
+MAX_ROUNDS = 8
+# In Rail's answers and journal a bare 429 may be a duration: only the words count.
+RAIL_LIMIT = re.compile(r"rate[ _-]?limit|usage limit|hit your limit|limit reached|overloaded|API Error: [45]29",
+                        re.I)
+RAIL_MINUTES = 180   # one rail command, wall clock
+
+
+def source(layout, rev="HEAD"):
+    """Rail at commit `rev` of this checkout, unpacked once under the results. Returns (folder, commit)."""
+    commit = git(["rev-parse", rev], FRAMEWORK).strip()
+    folder = os.path.join(layout.results, "rail", commit)
+    if not os.path.exists(folder):
+        tmp = folder + ".unpacking"
+        os.makedirs(tmp, exist_ok=True)
+        archive = subprocess.run(["git", "archive", "--format=tar", commit], cwd=FRAMEWORK, capture_output=True,
+                                 check=True)
+        subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout, check=True)
+        os.rename(tmp, folder)
+    return folder, commit
+
+
+def install(chain):
+    """rail init in the chain's repository, the arm's settings, one commit."""
+    folder, commit = source(chain.layout, os.environ.get("BENCH_RAIL_REV", "HEAD"))
+    env = dict(os.environ, CLAUDE_CODE_REMOTE="true")
+    for key in ("RAIL_TICKET", "RAIL_WORKER", "GITHUB_ACTIONS"):
+        env.pop(key, None)
+    done = subprocess.run([sys.executable, os.path.join(folder, "bin", "rail"), "init", "--json"], cwd=chain.repo,
+                          env=env, capture_output=True, text=True)
+    try:
+        ok = json.loads(done.stdout).get("ok")
+    except ValueError:
+        ok = False
+    if done.returncode != 0 or not ok:
+        raise BenchError(f"rail init failed: {done.stdout[-1500:]}{done.stderr[-1500:]}")
+    path = os.path.join(chain.repo, ".rail", "config.toml")
+    with open(path, "rb") as f:
+        config = tomllib.load(f)
+    worker = config.setdefault("worker", {})
+    worker["command"] = chain.arm.command()
+    ladder = chain.arm.ladder()
+    if ladder:
+        worker["ladder"] = ladder
+        # a ticket the reviewer raises to a person would otherwise move to the seed's person ladder
+        worker["person_ladder"] = ladder[1:]
+    if chain.arm.fake:
+        for table in ("review", "consult"):
+            config.setdefault(table, {})["command"] = f"python3 /mnt/bench/fake_agent.py --{table}"
+        worker.pop("contract", None)
+    write(path, tomlw.dumps(config))
+    # .rail/SOURCE names the folder Rail was installed from, which is under the results: the agent gets the commit.
+    write(os.path.join(chain.repo, ".rail", "SOURCE"), f'url = ""\ncommit = "{commit}"\n')
+    write(os.path.join(chain.dir, "rail.json"), json.dumps({"commit": commit, "folder": folder}) + "\n")
+    commit_all(chain.repo, "Install Rail")
+    provision(chain.repo, commit)
+
+
+TOOLS_ROOT = "/opt/rail-bench"
+ENSURE = ("import os, sys; sys.path.insert(0, os.path.join('.rail', 'engine')); from rail import toolbox;"
+          " from rail.project import Project; done, failed = toolbox.ensure(Project(os.getcwd()), None, 1800);"
+          " print('installed', done); print('failed', failed); sys.exit(1 if failed else 0)")
+
+
+def tools_dir(commit):
+    """Where the tools Rail's commands name are installed for a pinned Rail, on the machine, outside the results: the
+    sandbox shows /opt as it is, and the tools' own scripts name their folder by its absolute path."""
+    return os.path.join(TOOLS_ROOT, f"tools-{commit[:12]}")
+
+
+def provision(repo, commit):
+    """Install, with the machine's network, every tool the project's Rail commands name, once per pinned Rail: inside
+    the sandbox the tools' sources (a forge among them) are out of reach. A lock keeps parallel chains to one install."""
+    import fcntl
+    os.makedirs(TOOLS_ROOT, exist_ok=True)
+    with open(os.path.join(TOOLS_ROOT, f".lock-{commit[:12]}"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        env = dict(os.environ, RAIL_TOOLS_DIR=tools_dir(commit))
+        done = subprocess.run([sys.executable, "-c", ENSURE], cwd=repo, env=env, capture_output=True, text=True)
+        if done.returncode != 0:
+            raise BenchError(f"Rail's tools could not be installed: {done.stdout[-1500:]}{done.stderr[-1500:]}")
+
+
+def ticket_text(problem, n):
+    e = problem.entry
+    if n == 1:
+        why = f"The repository holds no tool yet. `specs/checkpoint_1.md` specifies the command-line tool `{e}.py`."
+    else:
+        why = (f"The specification has grown: `specs/checkpoint_{n}.md` says what `{e}.py` must do from now on. The"
+               f" earlier parts in `specs/` still hold wherever the new part does not change them.")
+    contract = (f"`{e}.py` at the repository's root, run as `python {e}.py ...`, behaves as `specs/checkpoint_{n}.md`"
+                " specifies" + ("" if n == 1 else ", and as the earlier parts specify where this part does not change"
+                                " them") + ". The tests under `tests/` cover the behaviour this part specifies.")
+    scope = [f"{e}.py", "lib/**", "tests/**", "pyproject.toml", "uv.lock", "ARCHITECTURE.md", "requirements.txt"]
+    return (f'+++\ntitle = "{e}: part {n} of the specification"\ntier = "AUTO"\nscope_paths = {json.dumps(scope)}\n'
+            f"+++\n\n## Why\n{why}\n\n## Done Contract\n{contract}\n- Check: `uv run pytest -q`\n")
+
+
+class Rail:
+    def __init__(self, chain, sandbox, n):
+        self.chain, self.sandbox, self.n = chain, sandbox, n
+        self.log = os.path.join(chain.logs(n), "rail.jsonl")
+        commit = json.load(open(os.path.join(chain.dir, "rail.json")))["commit"]
+        self.env = dict(chain.env(), CLAUDE_CODE_REMOTE="true", RAIL_TOOLS_DIR=tools_dir(commit),
+                        CLAUDE_CODE_SESSION_ID=f"bench-{chain.problem.name}-{chain.arm.label}-{chain.run}")
+
+    def __call__(self, *args):
+        began = time.time()
+        code, out = self.sandbox.run(["python3", ".rail/bin/rail", *args, "--json"], self.chain.binds(),
+                                     "/mnt/work/repo", env=self.env, timeout=RAIL_MINUTES * 60)
+        try:
+            answer = json.loads(out[out.index("{"):]) if "{" in out else {}
+        except ValueError:
+            answer = {}
+        if not answer:
+            answer = {"error": out[-3000:], "reason": {"code": "NO_JSON"}}
+        self.keep_journals()
+        with open(self.log, "a") as f:
+            f.write(json.dumps({"args": list(args), "exit": code, "seconds": round(time.time() - began, 1),
+                                "code": (answer.get("reason") or {}).get("code"), "state": answer.get("state"),
+                                "owner": answer.get("owner"), "answer": answer if code != 0 else None}) + "\n")
+        return answer
+
+
+    def keep_journals(self):
+        """Copy each ticket branch's journal into the part's logs, the longest seen: a dropped ticket's branch goes, and
+        its journal with it (the drop mark keeps one record), so the costs of its seats are read from the copy."""
+        repo = self.chain.repo
+        for ref in git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], repo).split():
+            m = re.match(r"(\d+)-", ref)
+            if not m:
+                continue
+            text = git(["show", f"{ref}:.rail/journal/{m.group(1)}-events.jsonl"], repo, check=False)
+            path = os.path.join(self.chain.logs(self.n), f"journal-{m.group(1)}.jsonl")
+            old = open(path).read() if os.path.exists(path) else ""
+            if len(text) > len(old):
+                write(path, text)
+
+
+def code_of(answer):
+    return (answer.get("reason") or {}).get("code")
+
+
+def drive(rail, nn):
+    """Work one ticket until it is merged, dropped, or waits on what no stand-in answers."""
+    rounds, person, last = 0, 0, {}
+    while rounds < MAX_ROUNDS:
+        rounds += 1
+        rail("work", nn)
+        last = rail("advance", nn)
+        for _ in range(40):
+            code = code_of(last)
+            if last.get("owner") == "person" and code in PERSON_WAITS:
+                person += 1
+                rail("accept", nn)
+            elif not (last.get("owner") == "agent" and last.get("state") not in ("implementing", "merged", None)
+                      and code not in GO_ON):
+                break
+            last = rail("advance", nn)
+        if last.get("state") in ("merged", "dropped") or last.get("owner") == "person":
+            break
+    return rounds, person, last
+
+
+def tickets(repo):
+    """The ticket numbers that have a branch, or a journal on main."""
+    found = set()
+    for ref in git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], repo).split():
+        m = re.match(r"(\d+)-", ref)
+        if m:
+            found.add(int(m.group(1)))
+    for path in git(["ls-tree", "--name-only", "main", ".rail/journal/"], repo, check=False).split():
+        m = re.match(r".*/(\d+)-events\.jsonl$", path)
+        if m:
+            found.add(int(m.group(1)))
+    return found
+
+
+def merged(repo, nn):
+    return any(e.get("event") == "merged" for e in events(repo, nn)) or bool(
+        git(["log", "--oneline", "--grep", f"^{nn}: ", "main"], repo, check=False).strip())
+
+
+def events(repo, nn, kept=None):
+    """A ticket's journal: the longest of main's, its branch's, and the copy in `kept` (a part's logs folder)."""
+    found = []
+    if kept and os.path.exists(os.path.join(kept, f"journal-{nn}.jsonl")):
+        with open(os.path.join(kept, f"journal-{nn}.jsonl")) as f:
+            found = [json.loads(x) for x in f if x.strip().startswith("{")]
+    refs = ["main", *git(["for-each-ref", "--format=%(refname:short)", f"refs/heads/{nn}-*"], repo).split()]
+    for ref in refs:
+        text = git(["show", f"{ref}:.rail/journal/{nn}-events.jsonl"], repo, check=False)
+        lines = [json.loads(x) for x in text.splitlines() if x.strip().startswith("{")]
+        if len(lines) > len(found):
+            found = lines
+    return found
+
+
+def seat_of(event):
+    if event.get("event") == "worked":
+        return "contract" if event.get("code") in CONTRACT_CODES else "worker"
+    return event.get("step") or event.get("event")
+
+
+def costs(repo, numbers, home, since, kept=None):
+    """Dollars per seat from the journals of `numbers`; tokens per seat where the journal records them, and the
+    tokens of every session file the part's runs wrote."""
+    seats = {}
+    journal_tokens = True
+    for nn in numbers:
+        for e in events(repo, str(nn), kept):
+            if e.get("event") not in ("worked", "step") or not (e.get("cost_usd") or e.get("event") == "worked"):
+                continue
+            s = seats.setdefault(seat_of(e), {"runs": 0, "usd": 0.0, "tokens": usage.zero()})
+            s["runs"] += 1
+            s["usd"] = round(s["usd"] + float(e.get("cost_usd") or 0), 4)
+            t = usage.journal_tokens(e)
+            if t is None:
+                journal_tokens = False
+            else:
+                s["tokens"] = usage.add(s["tokens"], t)
+    sessions = usage.sessions_usage(home, since)
+    total = round(sum(s["usd"] for s in seats.values()), 4)
+    tokens = usage.zero()
+    for s in seats.values():
+        tokens = usage.add(tokens, s["tokens"])
+    return {"seats": seats, "usd": total,
+            "tokens": tokens if journal_tokens and seats else sessions["tokens"],
+            "tokens_from": "journal" if journal_tokens and seats else "session files",
+            "session_tokens": sessions}
+
+
+def part(chain, n, sandbox):
+    rail = Rail(chain, sandbox, n)
+    since = time.time()
+    path = os.path.join(chain.home, "tickets", f"part-{n}.md")
+    write(path, ticket_text(chain.problem, n))
+    write(os.path.join(chain.logs(n), "ticket.md"), ticket_text(chain.problem, n))
+    before = tickets(chain.repo)
+    added = rail("add", f"/mnt/home/tickets/part-{n}.md")
+    if code_of(added) != "CLAIM":
+        raise BenchError(f"rail add did not file the ticket: {json.dumps(added)[:1500]}")
+    new = sorted(tickets(chain.repo) - before)
+    nn = str(added.get("ticket") or (new[0] if new else ""))
+    if not nn:
+        raise BenchError("rail add filed a ticket the driver cannot find")
+    rounds, person, last = drive(rail, nn)
+    driven = [int(nn)]
+    # A stuck diagnosis may split the ticket (it is dropped, a ticket is filed for each part), or the worker took the
+    # size split (it merged a first part and filed the rest): the part is done only when those are merged too.
+    while last.get("state") in ("merged", "dropped") and len(driven) < 8:
+        later = sorted(k for k in tickets(chain.repo) - before if k not in driven and not merged(chain.repo, k))
+        if not later:
+            break
+        driven.append(later[0])
+        r2, p2, last = drive(rail, str(later[0]))
+        rounds, person = rounds + r2, person + p2
+    all_merged = all(merged(chain.repo, k) or any(e.get("event") == "dropped" and "split" in json.dumps(e)
+                                                    for e in events(chain.repo, str(k))) for k in driven)
+    git(["checkout", "--quiet", "main"], chain.repo, check=False)
+    numbers = sorted((tickets(chain.repo) | kept_tickets(chain.logs(n))) - before)
+    cost = costs(chain.repo, numbers, chain.home, since, chain.logs(n))
+    record = {"ticket": nn, "tickets": driven, "rounds": rounds, "person_acts": person, "state": last.get("state"),
+              "last_code": code_of(last), "merged": bool(merged(chain.repo, int(nn)) and all_merged), **cost}
+    record["not_run"] = None if record["merged"] else limit_reason(rail.log, chain.repo, driven, chain.logs(n))
+    return record
+
+
+def kept_tickets(folder):
+    return {int(m.group(1)) for name in os.listdir(folder) for m in [re.match(r"journal-(\d+)\.jsonl$", name)] if m}
+
+
+def limit_reason(log, repo, numbers, kept=None):
+    """Whether a ticket that did not merge ended on a limit of the machine, from Rail's answers and the journal."""
+    texts = []
+    try:
+        with open(log) as f:
+            texts += [line for line in f]
+    except OSError:
+        pass
+    for nn in numbers:
+        texts += [json.dumps(e) for e in events(repo, str(nn), kept) if e.get("event") in ("worked", "step", "dropped")]
+    for text in texts[-60:]:
+        for regex in (usage.SIGN_IN, RAIL_LIMIT):
+            m = regex.search(text)
+            if m:
+                return f"limit ({m.group(0)})"
+    return None

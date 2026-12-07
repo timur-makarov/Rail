@@ -1,175 +1,120 @@
-"""The grade of a change against a situation (PLAN section 5).
+"""The grade: a checkpoint's hidden tests, and every earlier checkpoint's, run by the driver against one commit of the
+run's repository, in a sandbox of the grader's own.
 
-A change is right when, on a new copy of the sealed repository with the change applied and the hidden test files put
-in place, every round passes: the hidden tests pass, and the tests of every package the change touches pass, leaving
-out tests already red on the start commit. The arm's own test files that clash with the hidden ones are set aside
-first. A change that passes some rounds and not others is wrong: it may have added a race.
+A grade gets a new folder under the results (never visible to an agent) holding:
+  repo/    the commit's files (git archive: the commit and nothing else, no .git, no build folders)
+  tests/   the problem's tests, with its static assets under tests/assets/NAME
+  out/     a JUnit report per test file
+In the sandbox it sets the project up as a person would (`uv sync` when there is a pyproject.toml, a requirements.txt
+installed on top), then runs each test file 1..n with pytest, the tool run as `.venv/bin/python ENTRY.py` from the
+repository, and `--checkpoint` naming checkpoint n, as the problem set's own runner does. The grader's sandbox has no
+network but the package index, and its own home and cache."""
 
-A package's run passes when it exits 0, or when every failing test it names was red on the start commit too, or when
-the start commit's run of it failed with no test named either (a package red as a whole at the start is left out).
-"""
-
-import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
-from . import sealed
-from .common import git, run, write
+from .common import BenchError, git
 
-EXCLUDE = (".rail", ".claude")  # Rail's own files and Claude Code's: never part of a change
-
-
-def diff(repo, base, head=None, exclude=EXCLUDE):
-    """The change from commit `base` to commit `head`, or to the working tree of `repo` when `head` is None
-    (untracked files included, ignored ones left out), as a binary patch."""
-    specs = ["--", "."] + [f":(exclude){p}" for p in exclude]
-    if head is None:
-        index = tempfile.mktemp(prefix="bench-index-")
-        env = dict(os.environ, GIT_INDEX_FILE=index)
-        try:
-            git(["read-tree", base], repo, env)
-            git(["add", "-A"], repo, env)
-            head = git(["write-tree"], repo, env).strip()
-        finally:
-            if os.path.exists(index):
-                os.unlink(index)
-    done = subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--binary", "--no-color", "--no-renames", base,
-                           head, *specs], cwd=repo, capture_output=True)
-    return done.stdout
+PYTEST = ["pytest==9.0.3", "pytest-timeout==2.4.0"]
+FILE_MINUTES = 40          # one test file, wall clock
+SETUP_MINUTES = 15         # the project's setup
+NAMES_KEPT = 40            # failing test names kept per file
 
 
-def changed_paths(patch):
-    """The paths a patch touches."""
-    paths = []
-    for line in patch.decode(errors="replace").splitlines():
-        if line.startswith("diff --git "):
-            # diff --git a/PATH b/PATH, with --no-renames both are the same
-            rest = line[len("diff --git "):]
-            half = len(rest) // 2
-            paths.append(rest[half + 1:][2:] if rest[half] == " " else rest.split(" b/", 1)[-1])
-    return paths
+def prepare(folder, problem, repo, commit):
+    """Fill `folder` with the commit's files and the hidden tests."""
+    os.makedirs(os.path.join(folder, "repo"))
+    os.makedirs(os.path.join(folder, "out"))
+    archive = subprocess.run(["git", "-c", "safe.directory=*", "archive", "--format=tar", commit], cwd=repo,
+                             capture_output=True)
+    if archive.returncode != 0:
+        raise BenchError(f"git archive {commit} failed in {repo}: {archive.stderr.decode(errors='replace')[-400:]}")
+    subprocess.run(["tar", "-x", "-C", os.path.join(folder, "repo")], input=archive.stdout, check=True)
+    tests = os.path.join(folder, "tests")
+    shutil.copytree(os.path.join(problem.dir, "tests"), tests)
+    for name, path in problem.assets.items():
+        shutil.copytree(os.path.join(problem.dir, path), os.path.join(tests, "assets", name), dirs_exist_ok=True)
 
 
-def apply(root, patch):
-    """Apply a patch to the working tree. Returns (applied, why not)."""
-    if not patch.strip():
-        return True, ""
-    done = subprocess.run(["git", "apply", "--binary", "--whitespace=nowarn", "-"], cwd=root, input=patch,
-                          capture_output=True)
-    return done.returncode == 0, done.stderr.decode(errors="replace").strip()
+def script(problem, n):
+    """The shell script the sandbox runs: setup, then one pytest per test file 1..n."""
+    entry = f"/mnt/work/g/repo/{problem.entry}.py"
+    python = "/mnt/work/g/repo/.venv/bin/python"
+    lines = ["export UV_PYTHON=3.12", "cd /mnt/work/g/repo",
+             "if [ -f pyproject.toml ]; then uv sync --quiet || uv venv --quiet .venv; else uv venv --quiet .venv; fi",
+             "if [ -f requirements.txt ]; then uv pip install --quiet --python .venv/bin/python -r requirements.txt;"
+             " fi",
+             "echo SETUP-DONE"]
+    withs = " ".join(f"--with {shlex.quote(d)}" for d in [*PYTEST, *problem.test_deps])
+    timeout = max(60, problem.timeout * 3)
+    for k in range(1, n + 1):
+        lines.append(
+            f"cd /mnt/work/g/tests && timeout {FILE_MINUTES * 60} uv run --quiet --no-project {withs} python -m pytest"
+            f" -q -p no:cacheprovider --rootdir /mnt/work/g/tests --timeout={timeout}"
+            f" --entrypoint={shlex.quote(f'{python} {entry}')} --checkpoint={problem.checkpoints[n - 1]}"
+            f" --junitxml=/mnt/work/g/out/report-{k}.xml {problem.test_file(k)} >/mnt/work/g/out/log-{k}.txt 2>&1;"
+            f" echo FILE-{k}-EXIT=$?")
+    return "\n".join(lines) + "\n"
 
 
-def clashing(project, situation, paths):
-    """The arm's changed test files that clash with the hidden ones: the same path, or with clash = "dir" (Go, where a
-    folder is one package and two tests of one name don't compile) a test file in a hidden test's folder."""
-    hidden = set(situation.hidden_tests)
-    dirs = {os.path.dirname(p) for p in hidden}
-    out = []
-    for p in paths:
-        if p in hidden:
-            out.append(p)
-        elif project.clash == "dir" and os.path.dirname(p) in dirs and project.is_test(p):
-            out.append(p)
-    return sorted(out)
+def counts(report, log):
+    out = {"total": 0, "passed": 0, "failed": 0, "skipped": 0, "failed_names": []}
+    try:
+        root = ET.parse(report).getroot()
+    except (OSError, ET.ParseError):
+        out["error"] = (log or "no report")[-600:]
+        return out
+    for case in root.iter("testcase"):
+        out["total"] += 1
+        bad = case.find("failure") if case.find("failure") is not None else case.find("error")
+        if bad is not None:
+            out["failed"] += 1
+            if len(out["failed_names"]) < NAMES_KEPT:
+                out["failed_names"].append(case.get("name"))
+        elif case.find("skipped") is not None:
+            out["skipped"] += 1
+        else:
+            out["passed"] += 1
+    if out["total"] == 0:
+        out["error"] = (log or "no tests collected")[-600:]
+    return out
 
 
-def set_aside(root, paths, aside):
-    for p in paths:
-        src = os.path.join(root, p)
-        if os.path.lexists(src):
-            dest = os.path.join(aside, p)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.move(src, dest)
+def grade(sandbox, problem, repo, commit, n, scratch):
+    """Grade checkpoint n of `problem` on `commit` of the repository at `repo`. Returns
+    {"files": {k: {total, passed, failed, skipped, failed_names[, error]}}, "this": {...}, "regression": {...}}."""
+    os.makedirs(scratch, exist_ok=True)
+    folder = tempfile.mkdtemp(prefix="grade-", dir=scratch)
+    try:
+        prepare(folder, problem, repo, commit)
+        code, out = sandbox.run(["bash", "-c", script(problem, n)], [(folder, "g")], "/mnt/work/g",
+                                timeout=SETUP_MINUTES * 60 + n * FILE_MINUTES * 60)
+        files = {}
+        for k in range(1, n + 1):
+            log_path = os.path.join(folder, "out", f"log-{k}.txt")
+            log = open(log_path, errors="replace").read() if os.path.exists(log_path) else out
+            files[str(k)] = counts(os.path.join(folder, "out", f"report-{k}.xml"), log)
+        return summarize(problem, n, files, setup_ok="SETUP-DONE" in out)
+    finally:
+        if not os.environ.get("BENCH_KEEP_GRADE"):
+            shutil.rmtree(folder, ignore_errors=True)
 
 
-def red_at_start(store_root, situation, package, env, timeout):
-    """The start commit's run of one package's tests, hidden tests not in place: {exit, failing}. Kept in the sealed
-    folder, so it runs once per package."""
-    path = os.path.join(sealed.folder(store_root, situation), "red", package.replace("/", "%") + ".json")
-    if os.path.exists(path):
-        with open(path) as f:
-            return json.load(f)
-    project = situation.project
-    with tempfile.TemporaryDirectory(dir=scratch(store_root)) as tmp:
-        root = sealed.fresh(store_root, situation, os.path.join(tmp, "copy"))
-        code, out = run(project.test_package_command(package), root, env, timeout)
-    found = {"exit": code, "failing": project.failing(out), "output": out[-2000:]}
-    write(path, json.dumps(found, indent=1))
-    return found
+def summarize(problem, n, files, setup_ok=True):
+    this = files[str(n)]
+    reg = [files[str(k)] for k in range(1, n) if problem.regression_counts(n, k)]
+    regression = {"passed": sum(f["passed"] for f in reg), "total": sum(f["total"] for f in reg),
+                  "files": [k for k in range(1, n) if problem.regression_counts(n, k)]}
+    return {"files": files, "setup_ok": setup_ok,
+            "this": {"passed": this["passed"], "total": this["total"],
+                     "score": round(this["passed"] / this["total"], 4) if this["total"] else 0.0},
+            "regression": dict(regression, score=round(regression["passed"] / regression["total"], 4)
+                               if regression["total"] else None)}
 
 
-def package_ok(project, code, out, red):
-    """Whether one package's run passes, red tests on the start commit left out. Returns (passed, failing, why)."""
-    if code == 0:
-        return True, [], ""
-    failing = project.failing(out)
-    if failing:
-        new = [t for t in failing if t not in red["failing"]]
-        if not new:
-            return True, failing, "only tests red on the start commit fail"
-        return False, failing, "fails: " + ", ".join(new[:10])
-    if red["exit"] != 0 and not red["failing"]:
-        return True, [], "red as a whole on the start commit"
-    return False, [], "timeout" if code is None else f"exit {code}, no failing test named"
-
-
-def scratch(store_root):
-    path = os.path.join(store_root, "tmp")
-    os.makedirs(path, exist_ok=True)
-    return path
-
-
-def grade(store_root, situation, patch, rounds, hidden_runs=1, keep=None):
-    """Grade a change (a binary patch from the start commit) against a situation. Each round runs the hidden tests
-    `hidden_runs` times and every touched package once; the change is right only if every run of every round passes.
-    Returns the grade as a dict."""
-    project = situation.project
-    env = sealed.project_env(project, store_root)
-    timeout = project.timeout
-    with tempfile.TemporaryDirectory(dir=scratch(store_root)) as tmp:
-        root = sealed.fresh(store_root, situation, os.path.join(tmp, "copy"))
-        applied, why = apply(root, patch)
-        result = {"right": False, "applied": applied, "rounds": [], "aside": [], "packages": []}
-        if not applied:
-            result["why"] = f"the change does not apply: {why[:500]}"
-            return result
-        paths = changed_paths(patch)
-        aside = clashing(project, situation, paths)
-        set_aside(root, aside, os.path.join(tmp, "aside"))
-        sealed.put_hidden(store_root, situation, root)
-        hidden = set(situation.hidden_tests)
-        packages = sorted({project.package_of(p, root) for p in paths if p not in hidden and p not in aside})
-        result.update(aside=aside, packages=packages, changed=paths)
-        reds = {p: red_at_start(store_root, situation, p, env, timeout) for p in packages}
-        right = True
-        for n in range(rounds):
-            this = {"hidden": [], "packages": {}}
-            for _ in range(hidden_runs):
-                code, out = run(project.test_files_command(situation.hidden_tests), root, env, timeout)
-                this["hidden"].append({"exit": code, "failing": project.failing(out), "tail": out[-1500:]})
-                right = right and code == 0
-            for p in packages:
-                code, out = run(project.test_package_command(p), root, env, timeout)
-                ok, failing, why = package_ok(project, code, out, reds[p])
-                this["packages"][p] = {"passed": ok, "exit": code, "failing": failing, "why": why, "tail": out[-1500:]}
-                right = right and ok
-            result["rounds"].append(this)
-        result["right"] = right
-        result["why"] = "" if right else why_wrong(result)
-        if keep:
-            shutil.copytree(root, keep, symlinks=True)
-        return result
-
-
-def why_wrong(result):
-    for n, r in enumerate(result["rounds"], 1):
-        for h in r["hidden"]:
-            if h["exit"] != 0:
-                named = ", ".join(h["failing"][:5]) or ("timeout" if h["exit"] is None else f"exit {h['exit']}")
-                return f"round {n}: hidden tests fail ({named})"
-        for p, pr in r["packages"].items():
-            if not pr["passed"]:
-                return f"round {n}: package {p} {pr['why']}"
-    return ""
+def commit_of(repo, ref="HEAD"):
+    return git(["rev-parse", ref], repo).strip()
