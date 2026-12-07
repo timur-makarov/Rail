@@ -72,14 +72,62 @@ def added(project, ref, cwd=None):
     return lines, new_files
 
 
+# Characters a person reading a diff does not see, and a compiler, a shell or a model does: the controls that
+# reorder text on screen, the zero-width ones, the invisible operators and the tag block, which spells ASCII nobody
+# sees. A zero-width joiner or non-joiner counts only between ASCII characters or at a line's edge: inside an emoji
+# sequence or a word of Persian or Hindi it is ordinary text. A tag character counts unless its line holds the black
+# flag it spells a region for.
+INVISIBLE_ID = "no-invisible-characters"
+INVISIBLE = {"id": INVISIBLE_ID,
+             "fix": "Delete the character, or write it as an escape the language has (such as \\u202e) so that a reader"
+                    " sees it. Text that needs such characters as they are (a translation): add the file's path to"
+                    f" `allow` of a rule with the id {INVISIBLE_ID} in .rail/config.toml."}
+_ALWAYS = re.compile("[\u202a-\u202e\u2066-\u2069\u200b\u2060-\u2064\U000e0000-\U000e007f]")
+_JOINERS = "\u200c\u200d"
+_FLAG = "\U0001f3f4"
+
+
+def invisible(text):
+    """The first invisible character of a line that counts, and the line with every such character spelled out; None
+    when it has none. A byte-order mark counts anywhere but at the start of a line, where a file's first line has it."""
+    hits = []
+    for i, ch in enumerate(text):
+        if _ALWAYS.match(ch):
+            if 0xE0000 <= ord(ch) <= 0xE007F and _FLAG in text:
+                continue
+            hits.append(i)
+        elif ch == "\ufeff" and i:
+            hits.append(i)
+        elif ch in _JOINERS:
+            before, after = text[i - 1] if i else "", text[i + 1] if i + 1 < len(text) else ""
+            if (not before or before.isascii()) and (not after or after.isascii()):
+                hits.append(i)
+    if not hits:
+        return None
+    shown = "".join(f"<U+{ord(ch):04X}>" if i in set(hits) else ch for i, ch in enumerate(text))
+    return f"U+{ord(text[hits[0]]):04X}", shown
+
+
+def _invisible(project, lines):
+    """The built-in rule's findings. A rule of the same id in the config names the paths it leaves alone."""
+    allow = [glob for rule in project.config["rules"] if rule.get("id") == INVISIBLE_ID for glob in rule.get("allow", [])]
+    found = []
+    for path, added_lines in lines.items():
+        if match_any(allow, path):
+            continue
+        for text in added_lines:
+            hit = invisible(text)
+            if hit:
+                found.append((INVISIBLE, path, f"adds the invisible character {hit[0]}: {hit[1].strip()[:120]}"))
+    return found
+
+
 def violations(project, ref, cwd=None):
     """[(rule, path, what)] for every structure rule an added line or file breaks. Old code never fails."""
-    found = []
-    if not project.config["rules"]:
-        return found
     lines, new_files = added(project, ref, cwd)
+    found = _invisible(project, lines)
     for rule in project.config["rules"]:
-        if rule.get("flag"):
+        if rule.get("flag") or rule.get("id") == INVISIBLE_ID:
             continue  # a flag rule fails nothing: its matches go on the pull request's "Read these" list
         files, allow = rule.get("files", "**"), rule.get("allow", [])
         within = rule.get("within")  # a language profile's rule: the paths of the projects of that language

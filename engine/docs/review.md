@@ -71,6 +71,14 @@ changed test can be undone. The section's wording has not been tested with a mod
 the work began (the `base_checks` event, `rail docs loop`), the review run's brief says so, and asks the
 reviewer to look at whether the change is tested.
 
+**The ticket as accepted.** The brief holds the ticket's text from the commit that recorded its acceptance.
+When the ticket's text has changed since, each section that is new or changed follows under "What the author
+wrote in the ticket since", as it is now, with a line saying that it is the author's account and not the request:
+`## Look at`, a `VERIFIED:` row, a rewritten `## Request`, a note addressed to the reviewer. The project's
+conventions in the brief (`AGENTS.md` without its `## Rail` section) are the base branch's, as the `REVIEW.md`
+guidance is. A change to `AGENTS.md`, `CLAUDE.md` or a `REVIEW.md` is of the kind `controls`, so a person merges it
+(`rail docs kinds`). What a change can still address to its reviewer is in the diff itself: a comment in the code.
+
 **After an amend nobody approved.** When `rail amend` changed the Done Contract or the scope after the ticket was
 first accepted, and no person approved it (any ticket but one whose kind `approve_contract` names), the review run's brief also holds the contract as first
 accepted: its `Check:` lines and its scope. The reviewer blocks when the amend dropped or weakened a check so that a

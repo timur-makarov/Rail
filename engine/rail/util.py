@@ -116,6 +116,25 @@ def match_any(patterns, path):
     return any(globmatch(p, path) for p in patterns)
 
 
+def tokens_of(data):
+    """{in, out, cache_read, cache_write}: the tokens a model run used, from the JSON object its command printed
+    (`claude -p --output-format json`), summed over the models the run billed. None when the object gives none."""
+    if not isinstance(data, dict):
+        return None
+    billed = data.get("modelUsage")
+    if isinstance(billed, dict) and billed:
+        rows = [row for row in billed.values() if isinstance(row, dict)]
+        keys = (("in", "inputTokens"), ("out", "outputTokens"), ("cache_read", "cacheReadInputTokens"),
+                ("cache_write", "cacheCreationInputTokens"))
+    else:
+        rows = [data["usage"]] if isinstance(data.get("usage"), dict) else []
+        keys = (("in", "input_tokens"), ("out", "output_tokens"), ("cache_read", "cache_read_input_tokens"),
+                ("cache_write", "cache_creation_input_tokens"))
+    found = {name: sum(row.get(key) or 0 for row in rows if isinstance(row.get(key), (int, float)))
+             for name, key in keys}
+    return found if any(found.values()) else None
+
+
 def globs_overlap(a, b):
     """Whether two globs can name the same path, judged by matching each against the other's text."""
     return globmatch(a, b) or globmatch(b, a)
@@ -221,6 +240,7 @@ def run_shell(command, cwd, env_extra=None, timeout=None, stdin=None):
     proc = subprocess.Popen(
         shell(command), cwd=cwd, env=env, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE if stdin is not None else subprocess.STDOUT, text=True,
+        encoding="utf-8", errors="replace",  # a command's output may hold a byte that is not UTF-8
         start_new_session=True,
     )
     try:

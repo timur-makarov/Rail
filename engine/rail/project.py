@@ -297,11 +297,7 @@ class Project:
         return [path for path in changed.splitlines() if path != ticket_path(nn)]
 
     def patch_id(self, ref):
-        diff = gitx.git(["diff", "-U0", f"{self.base_ref}...{ref}", *PRODUCT_SPEC], self.root).stdout
-        if not diff:
-            return ""
-        result = gitx.git(["patch-id", "--stable"], self.root, input=diff).stdout.split()
-        return result[0] if result else ""
+        return gitx.patch_id(["-U0", f"{self.base_ref}...{ref}", *PRODUCT_SPEC], self.root)
 
     def tools_missing(self):
         """{tool: [names]} for the declared tools whose names are not set on this machine; read once per command."""

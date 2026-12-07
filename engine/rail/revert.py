@@ -37,15 +37,10 @@ def files(project, sha):
     return _diff(project, sha, "--name-only", "--no-renames").splitlines()
 
 
-def _patch_id(project, diff):
-    found = gitx.git(["patch-id", "--stable"], project.root, input=diff).stdout.split() if diff else []
-    return found[0] if found else ""
-
-
 def exact(project, sha):
     """The patch id of the commit's change reversed, as Project.patch_id counts a branch's change."""
     # From the commit back to its parent, not `diff -R`: -R swaps the a/ and b/ of the file names, and with them the id.
-    return _patch_id(project, gitx.git(["diff", "-U0", sha, f"{sha}^", *PRODUCT_SPEC], project.root).stdout)
+    return gitx.patch_id(["-U0", sha, f"{sha}^", *PRODUCT_SPEC], project.root)
 
 
 def in_worktree(project, cwd):
@@ -54,7 +49,7 @@ def in_worktree(project, cwd):
     if not base:
         return ""
     gitx.forget()  # the files may have changed since this command last asked
-    return _patch_id(project, gitx.git(["diff", "-U0", base, *PRODUCT_SPEC], cwd).stdout)
+    return gitx.patch_id(["-U0", base, *PRODUCT_SPEC], cwd)
 
 
 def applies(project, sha, ref):

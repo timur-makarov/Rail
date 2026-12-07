@@ -52,9 +52,9 @@ class Run:
         self.fixed = []      # the files the fix step changed and committed
 
     def record(self, step, passed, patch_id=None, detail=None, duration_ms=None, output="", status="ran",
-               counted=True, cost_usd=None, signed=None, **more):
+               counted=True, cost_usd=None, signed=None, tokens=None, **more):
         """`signed`: the text a failure's signature is made of, where the output holds words that change from run to
-        run. `more`: other fields of the step's event."""
+        run. `tokens`: what a model run used (util.tokens_of). `more`: other fields of the step's event."""
         receipt = {"step": step, "status": status}
         if status in TRIED:
             receipt["result"] = "pass" if passed else "fail"
@@ -69,6 +69,8 @@ class Run:
                 fields["duration_ms"] = duration_ms
             if cost_usd is not None:
                 fields["cost_usd"] = cost_usd
+            if tokens:
+                fields["tokens"] = tokens
             if not passed:
                 fields["signature"] = signature(step, signed or output or detail or "")
             self.events.append(event(self.t.id, "step", **fields, **more))
@@ -639,7 +641,7 @@ def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, off
         return _stop(run, "scope")
 
     broken = rules.violations(project, ref, cwd)
-    if not project.config["rules"]:
+    if not project.config["rules"] and not broken:   # the built-in rule runs with no rule in the config
         run.not_run("rules")
     elif not run.record("rules", not broken, patch_id,
                       f"{len(broken)} broken: {broken[0][0]['id']}" if broken else None,
@@ -806,7 +808,7 @@ def _ship(project, f, run):
         return run
     patch_id = project.patch_id(ref)
     text = gitx.read_blobs([f"{ref}:{ticket_path(t.id)}"], project.root)[f"{ref}:{ticket_path(t.id)}"]
-    tier = check(project, t.id, Ticket(text or ""), ref, wt, f.tier, run, patch_id, accepted=f.accepted,
+    tier = check(project, t.id, Ticket(text or ""), ref, wt, f.recorded_tier or f.tier, run, patch_id, accepted=f.accepted,
                  offer=not t.last("split_offered"), again=True)
     last = run.events[-1] if run.events and run.events[-1].get("event") == "step" else {}
     if tier is None and run.failure and last.get("result") == "fail":

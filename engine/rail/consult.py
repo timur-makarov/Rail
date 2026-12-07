@@ -45,7 +45,10 @@ def ask(project, f, trigger, step, question, output, receipt):
         answer = {"verdict": "stop", "advice": f"The consult pack failed: {tail(out, 5, 500)}", "same_model": False}
     verdict = answer.get("verdict") if answer.get("verdict") in ("proceed", "change", "stop") else "change"
     same_model = bool(answer.get("same_model"))
-    receipt.events.append(event(t.id, "consulted", trigger=trigger, step=step, verdict=verdict, same_model=same_model))
+    spent = {key: answer[key] for key in ("cost_usd", "tokens")
+             if isinstance(answer.get(key), (int, float) if key == "cost_usd" else dict)}
+    receipt.events.append(event(t.id, "consulted", trigger=trigger, step=step, verdict=verdict, same_model=same_model,
+                                **spent))
     label = " (same-model)" if same_model else ""
     section = (f"## {now_iso()}: {trigger} at '{step}', {verdict}{label}\n\nQuestion: {question}\n\n"
                f"{answer.get('advice', '').strip()}\n\n")

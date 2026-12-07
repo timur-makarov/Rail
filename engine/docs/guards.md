@@ -96,7 +96,7 @@ backticks in a here-document with a quoted delimiter (`<<'EOF'`), which is how a
 repository.** For a cloud session with several repositories, or a project thread, `rail provision` writes
 the same hooks into the machine's own settings: the guard then finds the project each command runs in, and
 steps aside where the repository's own hooks loaded. The permission rules don't travel that way, and the
-ruleset on GitHub is the guard nothing gets around (`rail docs cloud`).
+ruleset on GitHub is the guard that depends on no session's settings (`rail docs cloud`).
 
 **Two more hooks save the work in flight** (`rail docs loop`): Stop, at the end of each turn, and
 PostToolUse, at most every ten minutes. They never block and never ask.

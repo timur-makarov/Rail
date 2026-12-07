@@ -43,8 +43,12 @@ class Work(RailTest):
         told = p.rail("next")
         self.assertEqual(told["reason"]["code"], "IMPLEMENT")
         p.queue_work({"write": {"src/calc.py": FIXED}, "session": "s-1",
-                      "result": {"total_cost_usd": 0.42, "num_turns": 7, "result": "Fixed add."}})
+                      "result": {"total_cost_usd": 0.42, "num_turns": 7, "result": "Fixed add.",
+                                 "usage": {"input_tokens": 120, "output_tokens": 30, "cache_read_input_tokens": 5000,
+                                           "cache_creation_input_tokens": 800}}})
         done = p.rail("work", "1")
+        self.assertEqual(events(p, name="worked")[0]["tokens"],
+                         {"in": 120, "out": 30, "cache_read": 5000, "cache_write": 800})
         self.assertEqual((done["reason"]["code"], done["owner"], done["action"]["kind"], done["action"]["command"]),
                          ("WORKED", "agent", "script", "rail advance 1"))
         self.assertEqual(done["reply"], "Fixed add.")

@@ -13,7 +13,7 @@ import threading
 import time
 
 from .project import event, parse_events
-from .util import shell, shell_ended
+from .util import shell, shell_ended, tokens_of
 
 # The answers whose brief a worker does: a ticket's agent work, after which the runner runs rail advance NN.
 CODES = ("TICKET_LINT", "VERIFY_ASSUMPTIONS", "IMPLEMENT", "REVERT", "STEP_FAILED", "RED_CHECK", "ANSWER_FINDINGS", "CONFLICT",
@@ -55,7 +55,7 @@ def _start(command, cwd, env, brief):
     """Start the command in its own process group, with the brief on stdin. Returns (process, stdout lines, stderr
     lines, the threads that read them)."""
     proc = subprocess.Popen(shell(command), cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     out, err = [], []
 
     def feed():
@@ -309,6 +309,8 @@ def run(project, f, result, save, minutes=None, mends=None):
         fields["mends"] = mends
     if found and exit_code is not None and isinstance(found.get("total_cost_usd"), (int, float)):
         fields["cost_usd"] = found["total_cost_usd"]
+    if found and tokens_of(found):
+        fields["tokens"] = tokens_of(found)
     if isinstance(turns, int):
         fields["turns"] = turns
     if session:

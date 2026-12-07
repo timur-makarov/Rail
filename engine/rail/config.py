@@ -25,7 +25,8 @@ WORKER_COMMAND = (
 
 DEFAULTS = {
     "base_branch": "main",
-    "person_paths": [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/sensors/**"],  # the kind `controls`
+    "person_paths": [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/sensors/**", "AGENTS.md", "CLAUDE.md",
+                     "**/REVIEW.md"],  # the kind `controls`
     "migration_paths": ["**/migrations/**"],  # the kind `data-loss`
     # Kinds whose tickets wait for a person's approval of the contract before the build. Empty: a person acts once
     # on a PERSON ticket, at the merge.
@@ -38,7 +39,8 @@ DEFAULTS = {
     "review": {"command": REVIEW_COMMAND, "model": "", "skip_paths": []},
     "triage": {"command": "", "model": ""},
     "retry": {"budget": 2, "cap": 5},
-    "consult": {"command": "claude -p --safe-mode --effort high --autocompact 400000 --tools Read,Grep,Glob", "model": ""},
+    "consult": {"command": "claude -p --safe-mode --effort high --autocompact 400000 --tools Read,Grep,Glob"
+                           " --output-format json", "model": ""},
     "claim": {"stale_minutes": 30, "save_minutes": 10},
     "worker": {"ladder": ["claude-sonnet-5-5:medium", "claude-sonnet-5-5:high", "claude-opus-5-5:medium"],
                "person_ladder": ["claude-opus-5-5:medium", "claude-opus-5-5:high"],

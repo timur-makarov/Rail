@@ -22,7 +22,7 @@ def environment_script():
 
 def _run(args, cwd):
     try:
-        result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
         return result.returncode, (result.stdout or result.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return None, str(e)

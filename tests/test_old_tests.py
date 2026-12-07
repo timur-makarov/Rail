@@ -91,7 +91,7 @@ class OldTests(RailTest):
                      "AssertionError", "## The ticket's Why\nadd subtracts instead of adding.",
                      f"## The ticket's Done Contract\n- Check: `{CHECK_ADD}`",
                      "- `contract`: the contract asks for this change in behaviour. Evidence: the Done Contract line or the"
-                     " sentence of ## Why that asks for it, word for word.",
+                     " sentence of ## Why or ## Request that asks for it, word for word.",
                      "- `moved`: the behaviour is kept;", "- `lost`: behaviour is lost that the contract does not ask for."):
             self.assertIn(text, run["brief"])
         self.assertNotIn("return a + b", run["brief"])
@@ -222,6 +222,23 @@ class OldTests(RailTest):
         self.assertEqual((events(off, "base_tests"), events(off, "question")), ([], []))
         self.assertNotIn("## Changes to what checks this change", off.briefs()[-1]["brief"])
 
+    def test_the_brief_holds_the_request_and_reads_it_and_the_why_as_accepted(self):
+        p = self.project(body="\n## Request\nKeep negate; only add is wrong.\n")
+        path = os.path.join(p.worktree("1"), ".rail", "tickets", "1.md")
+        with open(path) as f:
+            text = f.read()
+        text = text.replace("add subtracts instead of adding.", "negate must return its argument unchanged.")
+        p.write(".rail/tickets/1.md", text.replace("Keep negate; only add is wrong.", "Change negate too."),
+                base=p.worktree("1"))
+        self.change(p, tests__test_calc=WEAKER)
+        p.queue_reviews(said("lost"))
+        p.rail("advance", "1", expect=None)
+        brief = p.briefs()[0]["brief"]
+        self.assertIn("## The ticket's Why\nadd subtracts instead of adding.", brief)
+        self.assertIn("## The ticket's Request\nKeep negate; only add is wrong.", brief)
+        self.assertNotIn("Change negate too.", brief)
+        self.assertNotIn("negate must return its argument unchanged.", brief)
+
     def test_a_clean_rebase_does_not_run_it_again(self):
         p = self.project(body=f"{ASKS}\n")
         self.change(p, tests__test_calc=WEAKER)
@@ -230,6 +247,11 @@ class OldTests(RailTest):
         self.assertEqual(self.verifies(), 2)
         p.write("api/handlers.py", "def handle():\n    return 204\n")
         p.git("commit", "--quiet", "-am", "a change on the base that touches nothing of the ticket's")
+        # REVIEW.md is in the ticket's scope, which is of the kind controls, so a person merges it: the approval
+        # starts the rebase and the ship, and the rebased head is approved again.
+        p.rail("accept", "1")
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        p.rail("accept", "1")
         self.assertEqual(p.rail("advance", "1")["state"], "merged")
         self.assertEqual((len(events(p, "base_tests", "main")), len(events(p, "question", "main"))), (1, 1))
         self.assertEqual(self.verifies(), 3)  # the ship after the rebase ran verify once, and not with the old test

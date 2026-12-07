@@ -33,8 +33,17 @@ def floor(project, scope):
     both match, or else the scope glob. Matched at add and amend."""
     if not hasattr(project, "_tracked"):
         listing = gitx.git(["ls-tree", "-r", "--name-only", project.base_ref], project.root, check=False)
-        project._tracked = listing.stdout.splitlines()
+        project._tracked, project._floors = listing.stdout.splitlines(), {}
+    # Kept for the command: most tickets of a project share a few scopes, and each answer costs a match of every
+    # tracked file. The kinds' paths are part of the key, because a profile's globs join them while a command runs.
+    paths = kind_paths(project.config)
+    key = (tuple(scope), repr(paths), repr(getattr(project, "origins", {})))
+    if key not in project._floors:
+        project._floors[key] = _floor(project, scope, paths)
+    return project._floors[key]
 
+
+def _floor(project, scope, paths):
     inside = [f for f in project._tracked if match_any(scope, f)]
     origins = getattr(project, "origins", {})
 
@@ -51,7 +60,7 @@ def floor(project, scope):
         path = next((f for f in inside if match_any(globs, f)), None)
         return path or next((s for s in scope for g in globs if could(s, g)), None)
 
-    found = [(kind, path, key) for kind, globs, key in kind_paths(project.config) if (path := hit(globs))]
+    found = [(kind, path, key) for kind, globs, key in paths if (path := hit(globs))]
     return ("PERSON" if found else "AUTO"), found
 
 
@@ -89,6 +98,7 @@ class Facts:
         self.drop_pending = bool(t.last("dropped")) and not t.dropped_mark
         self.contract_merged = False
         self.patch_id = None
+        self.recorded_tier = None
         self.dirty = []
         self.shipped = None
         self.last_fail = None
@@ -121,9 +131,15 @@ class Facts:
         self.sweep_empty = bool(harvest) and harvest[-1].get("detail") == "nothing to file"
 
         author = self.ticket.tier if self.ticket and self.ticket.tier in TIERS else "AUTO"
+        # What the change's own files need, whatever the journal says: the `tier_raised` event is written on the
+        # ticket's branch, and a branch that lost it must not merge as AUTO here while the check on GitHub, which
+        # reads the files, says PERSON.
+        held = raised_tier(project, project.changed_files(t.ref)) if t.ref and not t.merged else ("AUTO", [])
         if self.accepted:
             raises = [e.get("to") for e in t.events if e.get("event") == "tier_raised"]
-            self.tier = highest(self.accepted.get("tier"), author, *raises)
+            # What the journal holds, which the ship compares with what the files need to record a raise once.
+            self.recorded_tier = highest(self.accepted.get("tier"), author, *raises)
+            self.tier = highest(self.recorded_tier, held[0])
         elif self.ticket and not self.lint_errors:
             self.tier = highest(author, floor(project, self.ticket.scope)[0])
         else:
@@ -133,7 +149,8 @@ class Facts:
         self.kinds = list(dict.fromkeys(
             (ticket_kinds(project, self.ticket) if self.ticket and not self.ticket.errors else [])
             + list((self.accepted or {}).get("kinds") or [])
-            + [k for e in t.events if e.get("event") == "tier_raised" for k in (e.get("kinds") or [e.get("kind")]) if k]))
+            + [k for e in t.events if e.get("event") == "tier_raised" for k in (e.get("kinds") or [e.get("kind")]) if k]
+            + [k for k, _, _ in held[1]]))
         self.approve_first = not self.auto and any(k in project.config["approve_contract"] for k in self.kinds)
         # A pull request is opened at the claim, or at add for a PERSON ticket's contract: only then is one that the
         # list of the newest pull requests lacks worth a call of its own.
@@ -163,7 +180,11 @@ class Facts:
         the worktree holds exactly the reverse of that change, whether the reverse still applies to the base, and
         whether verify has failed on it."""
         from . import revert
-        found = revert.target(project, self.ticket, project.tickets()) if self.ticket else None
+        # Only a revert ticket reads the other tickets: asking for them first made every command read every ticket
+        # once for each ticket it derived.
+        if not self.ticket or self.ticket.get("kind") != "revert":
+            return None
+        found = revert.target(project, self.ticket, project.tickets())
         if not found:
             return None
         nn, sha = found
@@ -234,9 +255,9 @@ class Facts:
         spent = {}  # what the ticket's runs reported they cost since a person last acted, by what ran
         for i, e in enumerate(events):
             kind = e.get("event")
-            if e.get("cost_usd") and kind in ("worked", "step"):
+            if e.get("cost_usd") and kind in ("worked", "step", "consulted"):
                 what = (f"worker {e.get('model') or '(model not reported)'}" if kind == "worked"
-                        else e.get("step") or "?")
+                        else "consult" if kind == "consulted" else e.get("step") or "?")
                 spent[what] = spent.get(what, 0.0) + e["cost_usd"]
             if passed is not None and not (kind == "step" and e.get("step") == passed):
                 settle()

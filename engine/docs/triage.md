@@ -94,12 +94,13 @@ paths with it (`rail docs languages`). Add the files that hold the runner's sett
 
 A command that was green with the change's tests and is `red` with the base's raises one `old-test` question
 for the patch. The run is shown the diff of those test files, where to read the old version whole, each such
-command with the end of its output, and the ticket's `## Why` and Done Contract. It is not shown the rest of
-the change.
+command with the end of its output, and the ticket's `## Why`, `## Request` and Done Contract. `## Why` and
+`## Request` are read as the ticket was accepted, in every triage brief: nothing freezes them, so a ticket's own
+branch could otherwise rewrite the reason it is held to. It is not shown the rest of the change.
 
 | Answer | Means | Evidence the engine checks | What the engine does |
 |---|---|---|---|
-| `contract` | The contract asks for this change in behaviour | The quoted Done Contract line or `## Why` sentence is in the ticket | Records it; the ticket goes on |
+| `contract` | The contract asks for this change in behaviour | The quoted Done Contract line or sentence of `## Why` or `## Request` is in the ticket | Records it; the ticket goes on |
 | `moved` | The behaviour is kept; the test was moved, renamed or rewritten | The named file is in the change and matches `[tests] paths` | Records it; the ticket goes on |
 | `lost` | Behaviour is lost that the contract does not ask for | None | Fails `triage`; the worker keeps the behaviour, or amends the contract so that it asks for the change |
 
@@ -150,11 +151,11 @@ neither does a change with no test file, a revert, or a project with no `[tests]
 
 When every command is `green`, no test of the change fails without the change, and one `new-test` question is
 raised for the patch. The run is shown the diff of the change's test files, the names of the files that were put
-back, the commands that passed, and the ticket's `## Why` and Done Contract.
+back, the commands that passed, and the ticket's `## Why`, `## Request` and Done Contract.
 
 | Answer | Means | Evidence the engine checks | What the engine does |
 |---|---|---|---|
-| `kept` | The contract asks for nothing a test could tell from the base branch: tests of behaviour the base already has, or a change that keeps behaviour | The quoted Done Contract line or `## Why` sentence is in the ticket | Records it; the ticket goes on |
+| `kept` | The contract asks for nothing a test could tell from the base branch: tests of behaviour the base already has, or a change that keeps behaviour | The quoted Done Contract line or sentence of `## Why` or `## Request` is in the ticket | Records it; the ticket goes on |
 | `unproven` | The contract asks for behaviour the base branch does not have, and no test fails without it: the tests are too weak, or no command runs them | None | Fails `triage`; the worker writes or strengthens a test so that it fails on the base's code, and sees that a command runs it |
 
 With a real worker and a real triage run, on cases built for one answer:
@@ -218,11 +219,11 @@ every `verify` (`rail docs languages`), and the step's event holds the count (`t
   and this question is not raised: old tests that fail on the new code are asked about already.
 
 The run is shown both counts, the command, the test files the change touches, the names of the other files it
-touches, and the ticket's `## Why` and Done Contract. It can run the command itself.
+touches, and the ticket's `## Why`, `## Request` and Done Contract. It can run the command itself.
 
 | Answer | Means | Evidence the engine checks | What the engine does |
 |---|---|---|---|
-| `asked` | The contract asks for those tests to be removed, moved to another command or switched off | The quoted Done Contract line or `## Why` sentence is in the ticket | Records it; the ticket goes on |
+| `asked` | The contract asks for those tests to be removed, moved to another command or switched off | The quoted Done Contract line or sentence of `## Why` or `## Request` is in the ticket | Records it; the ticket goes on |
 | `lost` | The change stops tests from running, and the contract does not ask for that | None | Fails `triage`; the worker makes the tests run again, or amends the contract |
 
 With a real worker and a real triage run (Rail's Python sample, planted work): a change whose `conftest.py`
@@ -245,7 +246,7 @@ now raises a question, and each is asked once for the line (see "A line the auth
 the line below (`rail docs sensors`). The `sensors` step records what each comment excused, and a comment the
 change adds that excused something raises one question. A comment the base branch already had raises nothing,
 and neither does one that excuses nothing. The run is shown the sensor's lines, what the sensor asks for, the
-file around the comment, and the ticket's `## Why` and Done Contract.
+file around the comment, and the ticket's `## Why`, `## Request` and Done Contract.
 
 | Answer | Means | Evidence the engine checks | What the engine does |
 |---|---|---|---|
@@ -254,7 +255,7 @@ file around the comment, and the ticket's `## Why` and Done Contract.
 
 **`decided`.** A `VERIFIED: decided, not checked:` row says that nobody could check an assumption, so its
 author chose (`rail docs tickets`). Each such row the ticket has at ship, and the base branch's copy of the
-ticket lacks, raises one question. The run is shown the row, the ticket's `## Why` and Done Contract, and the
+ticket lacks, raises one question. The run is shown the row, the ticket's `## Why`, `## Request` and Done Contract, and the
 ticket's scope.
 
 | Answer | Means | Evidence | What the engine does |

@@ -56,9 +56,10 @@ machine is at fault (a person mends it). When the diagnosis can't tell, a stuck 
 ticket is dropped with a record (nothing merged, so nothing needs undoing), and its issue says why; label the issue
 again to retry. A stuck PERSON ticket waits for a person.
 
-**A fresh agent reviews every change, and the author can't steer it.** The engine starts the reviewer
-itself, in the ticket's worktree, with a brief built from the ticket and the diff, and binds the result to
-the exact patch. A blocking finding holds the merge. The author answers every blocking finding. When it disputes a
+**A fresh agent reviews every change.** The engine starts the reviewer itself, in the ticket's worktree, and
+binds the result to the exact patch, whitespace included. The brief holds the ticket as it was accepted and the
+diff. What the author wrote in the ticket afterwards is marked as the author's, and the conventions and review
+guidance in the brief are the base branch's, so a change does not write what its own reviewer is told. A blocking finding holds the merge. The author answers every blocking finding. When it disputes a
 blocking one, a second fresh agent, the refuter, decides: it sees the finding and its evidence, not the
 author's argument. The only changes that skip the reviewer are those to paths you list in
 `[review] skip_paths`, such as docs, and a sweep reads those afterwards.
@@ -78,21 +79,24 @@ A person is asked only about what a revert doesn't undo: deleted data, a data sh
 with secrets, Rail's own gates, money and the rest of the kinds in `rail docs kinds`. A ticket is PERSON when its
 author names such a kind in `person_reason`, when it touches the paths `[kinds]` lists for one (the paths you
 name, such as auth, schemas and infrastructure, plus the CI workflows and agent settings), `person_paths` (Rail's
-own files) or a migration, or when the reviewer finds something of a kind in the change. Size raises no tier: a change past `[size] cap`
+own files, and `AGENTS.md`, `CLAUDE.md` and `REVIEW.md`, which every agent and reviewer is told) or a migration, or when the reviewer finds something of a kind in the change. Size raises no tier: a change past `[size] cap`
 (600 changed lines) is offered a split once, because a reviewer checks a small change better. The engine raises a
 tier and never lowers one.
 
 **GitHub is the wall.** Every ticket is a pull request. The `rail` workflow runs `rail ci`, which repeats
 every ship check on the pull request's head and fails when the patch has no complete review. A ruleset makes
-that check required, so nothing reaches the base branch without it, whatever an agent does on its machine.
+that check required, so a change reaches the base branch only with a green run of it. The check runs the engine
+and reads the journal as the pull request's head has them: it holds against mistakes and shortcuts on a machine,
+and not against a branch written to defeat it (`proposals/team.md`).
 Hooks and permission rules in Claude Code catch mistakes earlier: no force push, no push to the base
 branch, no merge outside the engine, no edit to the journal, no `.env` file.
 
 **State lives in git and nowhere else.** The engine keeps a journal for each ticket in `.rail/journal/`:
 every step it ran, every decision, every review finding. The journal is committed on the ticket's branch and
-merges with the code. So any session on any machine can take up any ticket, two sessions never take the
-same one (a claim is a push to the remote), and a machine that goes away costs minutes: hooks save the work
-in flight at the end of each turn and every ten minutes.
+merges with the code. So any session on any machine can take up any ticket, two sessions don't claim the
+same one (a claim is a push to the remote, and the second push is refused; work that has gone quiet is taken
+over), and a machine that goes away costs minutes: hooks save the work in flight at the end of each turn and
+every ten minutes.
 
 **Work starts from a conversation.** Before a ticket exists, an agent questions the person who wants the
 work: it reads the code first, then asks only what changes the contract, each question with its own

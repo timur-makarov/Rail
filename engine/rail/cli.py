@@ -2123,7 +2123,7 @@ def finish_drop(project, f, receipts, closed=None):
         dropped["at"] = event(f.id, "dropped")["at"]
     if not f.auto:
         dropped.update(tier=f.tier, kinds=f.kinds)
-    cost = round(sum(e.get("cost_usd") or 0 for e in f.t.events if e.get("event") in ("worked", "step")), 4)
+    cost = round(sum(e.get("cost_usd") or 0 for e in f.t.events if e.get("event") in ("worked", "step", "consulted")), 4)
     if cost:
         dropped["cost_usd"] = cost  # the journal goes with the branch: this is all that is left of what it cost
     note = dict(kept or {}, dropped=dropped) if kept or dropped else None

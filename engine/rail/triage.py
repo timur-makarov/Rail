@@ -335,7 +335,7 @@ def run(project, f, receipt, q=None):
     if errors:
         receipt.record("triage", False, f.patch_id, f"invalid output: {errors[0]}", ms, counted=False,
                        output="The triage run's output was invalid:\n- " + "\n- ".join(errors) + f"\n\n{tail(output, 30)}",
-                       cost_usd=meta.get("cost_usd"), **named)
+                       cost_usd=meta.get("cost_usd"), tokens=meta.get("tokens"), **named)
         return
     a = kind["answers"][data["answer"]]
     fields = {"id": q["id"], "type": q["type"], "patch_id": f.patch_id, "answer": data["answer"],
@@ -360,13 +360,13 @@ def run(project, f, receipt, q=None):
         # invalid output.
         receipt.record("triage", False, f.patch_id, f"invalid output: {wrong}", ms, counted=False,
                        output=f"The triage run answered `{data['answer']}`, and its evidence did not pass the engine's"
-                              f" check: {wrong}", cost_usd=meta.get("cost_usd"), **named)
+                              f" check: {wrong}", cost_usd=meta.get("cost_usd"), tokens=meta.get("tokens"), **named)
     elif a["then"] in (STOP, WAIT):
         x = stop_facts([*t.events, *receipt.events], q["id"])
-        receipt.record("triage", False, f.patch_id, detail, ms, output=stop_said(x), cost_usd=meta.get("cost_usd"),
+        receipt.record("triage", False, f.patch_id, detail, ms, output=stop_said(x), cost_usd=meta.get("cost_usd"), tokens=meta.get("tokens"),
                        signed=f"{q['type']}: {data['answer']}", **named)
     else:
-        receipt.record("triage", True, f.patch_id, detail, ms, cost_usd=meta.get("cost_usd"), **named)
+        receipt.record("triage", True, f.patch_id, detail, ms, cost_usd=meta.get("cost_usd"), tokens=meta.get("tokens"), **named)
 
 
 # --- checks of evidence, for the types to use ---------------------------------------------------
@@ -376,15 +376,35 @@ def _plain(text):
     return " ".join(str(text).replace("`", "").split()).strip(" .-*").lower()
 
 
+def asked_of(project, f):
+    """(Why, Request, Done Contract) of the ticket. Why and Request are read as the ticket was accepted, where that
+    text is found: nothing freezes them, so the ticket's own branch could otherwise rewrite the reason it is held to.
+    The Done Contract is the one in force, which acceptance froze and only `rail amend` changes."""
+    from .review import as_accepted
+    from .ticket import Ticket
+    first = Ticket(as_accepted(project, f.t) or "").sections
+    now = f.ticket.sections
+    return tuple((first.get(name) if name in first else now.get(name, "")).strip() for name in ("Why", "Request")) + (
+        now.get("Done Contract", "").strip(),)
+
+
+def _contract(project, f):
+    why, request, done = asked_of(project, f)
+    return ["## The ticket's Why", why or "(none)", "",
+            *(["## The ticket's Request", request, ""] if request else []),
+            "## The ticket's Done Contract", done or "(none)"]
+
+
 def quoted_in_ticket(project, f, fact, evidence):
-    """The evidence is a line of the Done Contract or a sentence of ## Why, word for word but for spacing and
-    backticks. Returns what is wrong, or None."""
-    ticket = f.ticket
-    held = _plain("\n".join([ticket.sections.get("Done Contract", ""), ticket.sections.get("Why", "")]))
+    """The evidence is a line of the Done Contract or a sentence of ## Why or ## Request, word for word but for spacing
+    and backticks. Returns what is wrong, or None."""
+    why, request, done = asked_of(project, f)
+    held = _plain("\n".join([done, why, request]))
     quoted = _plain(evidence)
     if len(quoted) < 8:
         return "the quoted line is too short to be looked up"
-    return None if quoted in held else "the quoted line is in neither the Done Contract nor ## Why of the ticket"
+    return None if quoted in held else \
+        "the quoted line is in neither the Done Contract nor ## Why nor ## Request of the ticket"
 
 
 def file_in_change(globs_of):
@@ -439,9 +459,7 @@ def _show_old_test(project, f, fact):
     for command in fact["commands"]:
         lines += ["## The command, with the old tests in place", f"$ {command}",
                   (ran.get(command) or {}).get("output") or "(no output)", ""]
-    ticket = f.ticket
-    return [*lines, "## The ticket's Why", ticket.sections.get("Why", "").strip() or "(none)", "",
-            "## The ticket's Done Contract", ticket.sections.get("Done Contract", "").strip() or "(none)"]
+    return [*lines, *_contract(project, f)]
 
 
 question(
@@ -451,7 +469,7 @@ question(
     "The change edits tests the base branch had, and a command that passes with the edited tests fails with the old"
     " ones. Does the contract ask for what the old tests no longer accept?",
     {"contract": {"means": "the contract asks for this change in behaviour.", "then": GO,
-                  "evidence": "the Done Contract line or the sentence of ## Why that asks for it, word for word.",
+                  "evidence": "the Done Contract line or the sentence of ## Why or ## Request that asks for it, word for word.",
                   "check": quoted_in_ticket},
      "moved": {"means": "the behaviour is kept; the test was moved, renamed or rewritten, and the old one fails for"
                         " that reason alone.", "then": GO,
@@ -495,7 +513,7 @@ def _show_new_test(project, f, fact):
             f" `git diff {fact.get('base') or project.base_ref} -- PATH`.",
             *[f"- {path}" for path in others[:60]], *([f"- and {len(others) - 60} more"] if len(others) > 60 else []), "",
             "## The commands that passed without the change", *[f"$ {command}" for command in fact["commands"]], "",
-            *_contract(f)]
+            *_contract(project, f)]
 
 
 question(
@@ -506,7 +524,7 @@ question(
     " does what the ticket asks. Does the contract ask for a change those tests could show?",
     {"kept": {"means": "the contract asks for nothing a test could tell from the base branch: tests of behaviour the"
                        " base branch already has, or a change that keeps behaviour.", "then": GO,
-              "evidence": "the Done Contract line or the sentence of ## Why that says so, word for word.",
+              "evidence": "the Done Contract line or the sentence of ## Why or ## Request that says so, word for word.",
               "check": quoted_in_ticket},
      "unproven": {"means": "the contract asks for behaviour the base branch does not have, and no test fails without"
                            " it: the tests are too weak, or no command runs them.", "then": STOP,
@@ -560,7 +578,7 @@ def _show_fewer_tests(project, f, fact):
             " no longer collected, and why.", "",
             "## The test files the change touches", *(touched or ["(none)"]), "",
             "## The other files the change touches", *[f"- {path}" for path in other[:60]],
-            *([f"- and {len(other) - 60} more"] if len(other) > 60 else []), "", *_contract(f)]
+            *([f"- and {len(other) - 60} more"] if len(other) > 60 else []), "", *_contract(project, f)]
 
 
 STATUS_SAID = {"M": "edited", "A": "new in this change", "D": "deleted", "R": "renamed"}
@@ -573,7 +591,7 @@ question(
     " longer run to go?",
     {"asked": {"means": "the contract asks for those tests to be removed, moved to another command or switched"
                         " off.", "then": GO,
-               "evidence": "the Done Contract line or the sentence of ## Why that asks for it, word for word.",
+               "evidence": "the Done Contract line or the sentence of ## Why or ## Request that asks for it, word for word.",
                "check": quoted_in_ticket},
      "lost": {"means": "the change stops tests from running, and the contract does not ask for that.", "then": STOP,
               "told": "Make the tests run again: take out what skips them, deselects them or keeps the runner from"
@@ -586,12 +604,6 @@ question(
 #
 # Three lines an author can write excuse the change from a check. Each raises a question, and each is `once`: the
 # line is what is asked about, so an answer that lets it through stands while the line and the contract do.
-
-
-def _contract(f):
-    ticket = f.ticket
-    return ["## The ticket's Why", ticket.sections.get("Why", "").strip() or "(none)", "",
-            "## The ticket's Done Contract", ticket.sections.get("Done Contract", "").strip() or "(none)"]
 
 
 def _numbered(text, first, last):
@@ -632,7 +644,7 @@ def _show_sensor_exempt(project, f, fact):
     return ["## What the sensor reported, and the comment excuses", *[f"- {v}" for v in fact["violations"]],
             *[f"What sensor {name} asks for: {fixes[name]}" for name in named if name in fixes], "",
             f"## {fact['path']}, around line {fact['line']}", "```", *_numbered(text, fact["line"] - 8, fact["line"] + 12),
-            "```", "", *_contract(f)]
+            "```", "", *_contract(project, f)]
 
 
 question(
@@ -645,7 +657,7 @@ question(
                         " asks for cannot be done to this line and the code cannot do without it (a guard that no test"
                         " can reach).", "then": GO,
                "evidence": "where the contract requires the line, the Done Contract line or the sentence of ## Why"
-                           " that requires it, word for word; none otherwise.",
+                           " or ## Request that requires it, word for word; none otherwise.",
                "check": quoted_in_ticket, "optional": True},
      "does-not-hold": {"means": "the sensor is right about the line, what it asks for can be done, and the contract"
                                 " does not require the line.",
@@ -669,7 +681,7 @@ def _find_decided(project, f, ref, patch_id, run):
 
 
 def _show_decided(project, f, fact):
-    return ["## The row", f"VERIFIED: decided, not checked: {fact['row']}", "", *_contract(f), "",
+    return ["## The row", f"VERIFIED: decided, not checked: {fact['row']}", "", *_contract(project, f), "",
             "## Where the ticket may change", ", ".join(f.ticket.scope) or "(no scope)"]
 
 
@@ -729,7 +741,7 @@ def _scanned(project, fact):
         try:
             subprocess.run(["gitleaks", "git", "--no-banner", "--redact", f"--log-opts=-1 {fact['commit']}",
                             "--report-format", "json", "--report-path", report, project.root], cwd=project.root,
-                           capture_output=True, text=True, timeout=120, check=False)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120, check=False)
             with open(report) as fh:
                 found = json.load(fh)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -949,7 +961,7 @@ def raise_stuck(f, said, steps_):
 def _show_stuck(project, f, fact):
     from .project import advice_path
     t, ticket = f.t, f.ticket
-    lines = [*_contract(f), "", "## Where the ticket may change", ", ".join(ticket.scope) or "(no scope)", ""]
+    lines = [*_contract(project, f), "", "## Where the ticket may change", ", ".join(ticket.scope) or "(no scope)", ""]
     failed = [e for e in t.events if e.get("event") == "step" and e.get("result") == "fail" and e.get("step") != "triage"
               and e.get("counted", True)]
     lines += ["## Each failed attempt, oldest first",

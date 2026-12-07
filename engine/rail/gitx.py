@@ -78,15 +78,36 @@ def git(args, cwd, check=True, input=None, env=None):
     full_env.update(_ENV)
     full_env.update(env or {})
     # core.quotePath=false: git would print a non-ASCII path such as café/x as "caf\303\251/x".
+    # errors="replace": a diff, a file name or a commit message may hold a byte that is not UTF-8, and no command
+    # stops for it. What must tell such bytes apart reads bytes (patch_id below).
     result = subprocess.run(
         ["git", "-c", "core.quotePath=false", *args], cwd=cwd, input=input, capture_output=True, text=True,
-        env=full_env,
+        encoding="utf-8", errors="replace", env=full_env,
     )
     if key is not None:
         _answers[key] = result
     if check and result.returncode != 0:
         raise GitError(args, result)
     return result
+
+
+def patch_id(diff_args, cwd):
+    """The patch id of what `git diff DIFF_ARGS` prints, whitespace kept: in Python and YAML it is behaviour. The diff
+    reaches `git patch-id` as bytes, because decoded text gives two changes that differ only in a byte that is not
+    UTF-8 the same id. "" for an empty diff."""
+    key = ("patch-id", tuple(diff_args), cwd)
+    kept = _reads_only(["diff", *diff_args])
+    if kept and key in _answers:
+        return _answers[key]
+    env = {**os.environ, **_ENV}
+    diff = subprocess.run(["git", "-c", "core.quotePath=false", "diff", *diff_args], cwd=cwd, capture_output=True,
+                          env=env).stdout
+    found = subprocess.run(["git", "patch-id", "--verbatim"], cwd=cwd, input=diff, capture_output=True,
+                           env=env).stdout.split() if diff else []
+    answer = found[0].decode() if found else ""
+    if kept:
+        _answers[key] = answer
+    return answer
 
 
 def out(args, cwd):

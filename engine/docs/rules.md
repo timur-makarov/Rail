@@ -34,6 +34,13 @@ fix = "Create migrations with make migration."
   ticket that will do the work (`rail docs tickets`). `SHORTCUT` is how an agent says "I cut
   this corner on purpose": `SHORTCUT(41): linear scan, fine under 1,000 rows; index it past that`. A rule is a
   text match, so it refuses the marker without a number; it can't find a shortcut nobody marked.
+- One rule is built in and in no config, `no-invisible-characters`: an added line may not hold a character a
+  reader of the diff does not see and a compiler, a shell or a model does. These are the controls that reorder text
+  on screen (U+202A to U+202E, U+2066 to U+2069), the zero-width space and the word joiner, the invisible operators
+  (U+2061 to U+2064), the tag block (U+E0000 to U+E007F), a byte-order mark anywhere but at the start of a line, and
+  a zero-width joiner or non-joiner between ASCII characters. A joiner inside an emoji or a word of Persian or
+  Hindi passes, and so does a flag's tag sequence. For text that needs such characters as they are, name its paths:
+  `[[rules]]` with `id = "no-invisible-characters"` and `allow = ["locales/**"]`.
 - Each project of Python, TypeScript, Rust or Go that Rail finds has one more rule, forbidding that language's
   suppression markers in its own files inside the project's paths. The rule is in no config: it comes with the
   language's profile (`rail docs languages`).

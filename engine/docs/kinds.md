@@ -19,7 +19,7 @@ Each kind has an id. The engine holds the ids as one list, and `[kinds]`, `perso
 | `external-effect` | An effect outside the system: a message to a real person, a payment, charge or refund, a call that changes a third party's state, text published outside the repository | It happened | release; at merge when dev is wired to real recipients or real money |
 | `access` | Credentials, secrets, authentication and permissions | Access granted meanwhile was usable; a leaked secret stays leaked | merge, release |
 | `runs-with-secrets` | Code that runs where secrets are: CI workflows, agent settings and hooks, a dependency's install and build scripts | A secret it read is out, and the revert doesn't take it back | push, for what a ticket branch reaches (below); release, for the prod build and deploy |
-| `controls` | Rail's own gates, and the files that set an agent's permissions, tools or spend limits | A weakened gate lets later changes through before anyone looks | merge |
+| `controls` | Rail's own gates, the files that set an agent's permissions, tools or spend limits, and the text every agent and reviewer is told (`AGENTS.md`, `CLAUDE.md`, each `REVIEW.md`) | A weakened gate lets later changes through before anyone looks | merge |
 | `infrastructure` | Infrastructure a change can delete or replace | The resource and its data are gone | merge or release, by where it is applied |
 | `money` | Money committed: a new paid service or plan, a higher tier of one, spend past the caps | The money is spent and the contract signed | merge |
 | `licence` | Licence terms the project takes on: a new dependency, copied code | The terms bind what was shipped under them | merge |
@@ -90,7 +90,7 @@ private = ["@acme/*"]
 ```
 
 The package managers have a cooldown setting of their own, which also holds for what a dependency brings
-with it: Rail does not write it (`proposals/features.md` in Rail's own repository).
+with it: Rail does not write it.
 
 The `accepted` event records the ticket's kinds: its `person_reason`'s, in the order written, and those its
 scope's paths reach (`rail docs journal`).

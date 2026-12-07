@@ -189,7 +189,7 @@ class Triage(RailTest):
         waits = p.rail("advance", "1", expect=3)
         self.assertEqual((waits["state"], waits["owner"], waits["reason"]["code"]), ("reviewing", "person", "STUCK_REVIEW"))
         self.assertEqual([(s["detail"], s["counted"]) for s in steps(p)], [
-            ("invalid output: the quoted line is in neither the Done Contract nor ## Why of the ticket", False),
+            ("invalid output: the quoted line is in neither the Done Contract nor ## Why nor ## Request of the ticket", False),
             ("invalid output: the answer names no evidence", False)])
         self.assertEqual([a.get("evidence_ok") for a in events(p, "answered")], [False, False])
         self.assertEqual(len(p.briefs()), 2)  # two triage runs, and no review

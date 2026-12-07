@@ -196,7 +196,8 @@ So a change a person merged fails the sensor about once in ten in Python and Go 
 Rust, on lines that no test runs: an error branch, a deprecation warning, a new match arm. In TypeScript and
 JavaScript the two runs give 11 failed commits, all in the two small libraries of the first table. cobra's
 tests cannot run as root (a test makes a file it then expects to be refused), so on a machine where the agent
-is root the sensor could not run on any of its commits: `proposals/features.md` has the entry.
+is root the sensor could not run on any of its commits. Rail does not run a project's checks as another user
+when it finds itself root.
 
 ## A project that has code already
 
@@ -436,8 +437,8 @@ mended, and five of the mends were then seen on the runners: a workspace's lockf
 ran that project's checks and sensors, and so did the files of a project the change adds; an npm
 project's `verify` found no oxlint on a machine with only Rail's; a workspace member named by its package
 name was looked up on npm; fallow named a member's file from the wrong folder; and vitest and cargo passed
-`verify` with no test run. Each job spent 35 to 85 seconds installing all of Rail's tools, whatever the change
-(`proposals/features.md`).
+`verify` with no test run. Each job spent 35 to 85 seconds installing all of Rail's tools, whatever the change;
+Rail installs the tools of every project in the repository, not only those the change reaches.
 
 ## A project's own sensor
 

@@ -30,7 +30,11 @@ if log:
                             "model": os.environ.get("ANTHROPIC_MODEL"), "prompt": held("RAIL_REVIEW_PROMPT"),
                             "schema": held("RAIL_REVIEW_SCHEMA")}) + "\n")
 if "--consult" in sys.argv:
-    print("The check expects a + b. Change the operator.\nVERDICT: change")
+    advice = "The check expects a + b. Change the operator.\nVERDICT: change"
+    # With --json, as the CLI prints with --output-format json: the advice, and what the run cost.
+    print(json.dumps({"type": "result", "result": advice, "total_cost_usd": 0.07,
+                      "modelUsage": {"fake-model": {"inputTokens": 900, "outputTokens": 80, "costUSD": 0.07}}})
+          if "--json" in sys.argv else advice)
     sys.exit(0)
 response = {"summary": "Read the diff and the ticket.", "findings": []}
 queue_path = os.environ.get("RAIL_FAKE_REVIEWS")
@@ -54,6 +58,8 @@ if isinstance(response, dict) and "touch" in response:
 if isinstance(response, dict) and "sleep" in response:
     time.sleep(response.pop("sleep"))  # a review that takes a while, after its scratch files are written
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "total_cost_usd": 0.01,
-                  "modelUsage": {"a-small-helper": {"costUSD": 0.001},
-                                 os.environ.get("ANTHROPIC_MODEL") or "fake-model": {"costUSD": 0.009}},
+                  "modelUsage": {"a-small-helper": {"costUSD": 0.001, "inputTokens": 10, "outputTokens": 5},
+                                 os.environ.get("ANTHROPIC_MODEL") or "fake-model": {
+                                     "costUSD": 0.009, "inputTokens": 1000, "outputTokens": 200,
+                                     "cacheReadInputTokens": 3000, "cacheCreationInputTokens": 400}},
                   "structured_output": response}))

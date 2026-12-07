@@ -385,6 +385,7 @@ def collect(project, tickets, since=None, states=None, now=None):
              for tier in TIERS}
     base = {"tickets": 0, "all_green": 0}  # tickets whose Check: lines ran on the base before the work
     raised, consults, adopted, steps, roles, models = Counter(), 0, 0, {}, {}, {}
+    consult_usd = 0.0
     split = {"offered": 0, "auto": 0, "person": 0}  # AUTO changes over [size] cap offered a split, and what came of it
     # Merged AUTO tickets over [size] cap and under it, by the size they last shipped with, and how many of each were
     # reverted afterwards or named in a later ticket's caused_by: size raises no tier, so this shows what it costs.
@@ -523,6 +524,7 @@ def collect(project, tickets, since=None, states=None, now=None):
                 raised[e.get("reason") or "?"] += 1
             elif e.get("event") == "consulted":
                 consults += 1
+                consult_usd += e.get("cost_usd") or 0
             elif e.get("event") == "step" and e.get("status") in ("ran", "could_not_run"):
                 step = steps.setdefault(e.get("step"), {"runs": 0, "failed": 0, "could_not_run": 0})
                 step["runs"] += 1
@@ -596,7 +598,7 @@ def collect(project, tickets, since=None, states=None, now=None):
         "guides": {"situations": dict(sorted(situations.items()))},
         "grilling": grilling(tickets, states or {}, merged_at, start),
         "sources": by_source(project, tickets, states or {}, merged_at, reverted, start),
-        "consults": consults, "steps": {name: steps[name] for name in sorted(steps, key=_step_rank)},
+        "consults": consults, "consult_usd": round(consult_usd, 4), "steps": {name: steps[name] for name in sorted(steps, key=_step_rank)},
         # Per reason a ticket was PERSON: its merged tickets, and those where the person changed nothing.
         "person_changed_nothing": dict(sorted(by_reason.items())),
         "review": {
@@ -896,7 +898,8 @@ def render(data):
     else:
         lines.append("No step failed.")
     if data["consults"]:
-        lines.append(f"Consult ran {data['consults']} times.")
+        lines.append(f"Consult ran {data['consults']} times"
+                     + (f", and its runs reported ${data['consult_usd']:.2f}." if data.get("consult_usd") else "."))
     lines += render_github(data)
     lines += render_guides(data)
     lines += timing.render(data["time"], _table)

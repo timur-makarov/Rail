@@ -46,10 +46,27 @@ try:
     text = result.stdout.strip() or result.stderr.strip()
 except subprocess.TimeoutExpired:
     text = "The consult timed out."
+# A command that prints the CLI's JSON (`--output-format json`) also says what the run cost.
+spent = {}
+try:
+    told = json.loads(text)
+except ValueError:
+    told = None
+if isinstance(told, dict) and isinstance(told.get("result"), str):
+    text = told["result"].strip()
+    if isinstance(told.get("total_cost_usd"), (int, float)):
+        spent["cost_usd"] = told["total_cost_usd"]
+    billed = told.get("modelUsage") if isinstance(told.get("modelUsage"), dict) else {}
+    names = (("in", "inputTokens"), ("out", "outputTokens"), ("cache_read", "cacheReadInputTokens"),
+             ("cache_write", "cacheCreationInputTokens"))
+    tokens = {name: sum(row.get(key) or 0 for row in billed.values() if isinstance(row, dict)) for name, key in names}
+    if any(tokens.values()):
+        spent["tokens"] = tokens
 verdicts = re.findall(r"VERDICT:\s*(proceed|change|stop)", text, re.I)
 advice = "\n".join(l for l in text.splitlines() if not re.match(r"\s*VERDICT:", l, re.I)).strip()
 print(json.dumps({
     "verdict": verdicts[-1].lower() if verdicts else "change",
     "advice": advice,
     "same_model": os.path.basename(command.split()[0]) == "claude",
+    **spent,
 }))

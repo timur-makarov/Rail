@@ -6,7 +6,8 @@ base_branch = "main"                      # reader: claim, ship, CI, merge
 # merges it. PERSON, only for a change a revert doesn't undo (rail docs kinds): the engine accepts its contract too,
 # the same reviewer checks the change, and a person merges it. That merge is the one act a PERSON ticket takes.
 # reader: add and amend (matched against scope_paths) and ship (changed files). A ticket that touches one is PERSON
-person_paths = [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/sensors/**"]   # the kind controls: Rail's own gates
+person_paths = [".rail/bin/**", ".rail/engine/**", ".rail/config.toml", ".rail/sensors/**", "AGENTS.md", "CLAUDE.md", "**/REVIEW.md"]
+                                          # the kind controls: Rail's own gates, and the text every agent and reviewer is told
 migration_paths = ["**/migrations/**"]    # the kind data-loss; tickets touching them need reversibility and rollback
 approve_contract = []                     # reader: add, next and amend. Kind ids (rail docs kinds): a PERSON ticket of one
                                           # waits for a person to approve its contract before the build. Empty: none does
@@ -119,7 +120,7 @@ save_minutes = 10                         # reader: advance, rail save and rail 
                                           # .claude/settings.json; keep the two the same
 
 [consult]                                 # reader: the consult pack; read-only, with the brief on stdin
-command = "claude -p --safe-mode --effort high --autocompact 400000 --tools Read,Grep,Glob"
+command = "claude -p --safe-mode --effort high --autocompact 400000 --tools Read,Grep,Glob --output-format json"
 model = "claude-fable-5-2"                # the model consult runs on; empty is the CLI's default. The effort is
                                           # --effort in the command
                                           # point it at another vendor's CLI when you have one; claude is labelled same-model
