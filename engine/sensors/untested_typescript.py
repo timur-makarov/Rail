@@ -389,6 +389,7 @@ def supplied(vitest):
 def run_tests(command, env):
     done = subprocess.run(command, shell=True, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True, errors="replace")
+    untested.ran(done.returncode, done.stdout)
     if done.returncode != 0:
         print(f"The tests failed under coverage (`{command}` exited {done.returncode}), so nothing was measured:\n"
               f"{done.stdout[-SHOWN:]}", file=sys.stderr)
@@ -712,6 +713,29 @@ def lcov_run(m, command, env, script, name, folder, files, direct=False):
     return hits
 
 
+GATES = ("vitest.config.", "vite.config.", "vitest.workspace.", "jest.config.", "package.json", "bunfig.toml")
+
+
+def own_gate():
+    """Whether the project may fail its tests by a coverage threshold of its own: a file that holds a runner's
+    settings, here or in a folder above up to the repository's root, says `threshold` (vitest's
+    `coverage.thresholds`, jest's `coverageThreshold`, bun's `coverageThreshold`). The sensor's flags set every
+    threshold to nothing, so its run would pass where the project's own fails."""
+    here, root = os.path.realpath("."), top()
+    while True:
+        for name in os.listdir(here):
+            if name.startswith(GATES) and os.path.isfile(os.path.join(here, name)):
+                try:
+                    with open(os.path.join(here, name), encoding="utf-8", errors="replace") as f:
+                        if "hreshold" in f.read():
+                            return True
+                except OSError:
+                    pass
+        if here == root or os.path.dirname(here) == here:
+            return False
+        here = os.path.dirname(here)
+
+
 def main():
     data = profile()
     files = sources(data["tests"])
@@ -732,6 +756,8 @@ def main():
     m = manager(data["managers"])
     command, env = test_command(m), dict(os.environ)
     name, part = runner(script)
+    if untested.serving() and (part or (name != "node" and own_gate())):
+        return None  # the run with coverage on would not be the project's own test run: verify runs that
     if part:
         command, env = part, dict(env, PATH=bins())
     try:
@@ -762,4 +788,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(untested.serve("typescript-untested", main))

@@ -5,7 +5,8 @@ run.
 
 It runs pytest once under coverage.py, in the project's folder, and reads coverage's JSON report. Run in a project's
 folder; prints `path:line: no test ran this line`, exits 0 for none, 1 for some, and 2 when the tests failed under
-coverage or the report could not be read, 127 when uv is missing.
+coverage or the report could not be read, 127 when uv is missing. With `--tests` it is the run of the tests `verify`
+asks for (untested.serve).
 
 - **Which coverage.** The project's environment need not hold coverage, and adding it there would change the
   project. So uv lays a pinned coverage over the environment for this run only (`uv run --with`), which leaves the
@@ -65,8 +66,11 @@ EXCLUDE = [
 
 # Run in the project's interpreter with coverage laid over it, so it holds to what Python 3.8 reads. It runs the tests
 # under coverage, then writes the report. argv: the settings file, the report, the file that says how it ended.
+# pytest starts as the project's own test command starts it: as a module (`python -m pytest`, which puts the folder
+# the run starts in on the import path) where RAIL_PYTEST_FILE is not set, and else from the file it names, which
+# puts nothing of the project there, as the `pytest` program does.
 INSIDE = r"""
-import importlib.util, json, subprocess, sys
+import importlib.util, json, os, subprocess, sys
 rc, out, status = sys.argv[1:4]
 def end(**said):
     with open(status, "w") as f:
@@ -79,7 +83,8 @@ if importlib.util.find_spec("pytest_cov"):
     args.append("--no-cov")
 if importlib.util.find_spec("xdist"):
     args += ["-n", "0"]
-code = subprocess.call([sys.executable, "-m", "coverage", "run", "--rcfile=" + rc, "-m", "pytest"] + args)
+start = [os.environ["RAIL_PYTEST_FILE"]] if os.environ.get("RAIL_PYTEST_FILE") else ["-m", "pytest"]
+code = subprocess.call([sys.executable, "-m", "coverage", "run", "--rcfile=" + rc] + start + args)
 if code:
     end(pytest=True, code=code)
 import coverage
@@ -89,7 +94,6 @@ cov.save()
 cov.json_report(outfile=out)
 # A changed file in a folder of which nothing ran, whose module this environment finds in another file: the tests
 # ran a copy. The folder the run started in is left out of the search, as the copy is what an import finds without it.
-import os
 data = cov.get_data()
 ran = {os.path.dirname(os.path.realpath(name)) for name in data.measured_files() if data.lines(name)}
 here = os.path.realpath(os.getcwd())
@@ -230,10 +234,32 @@ def ended(status):
         return {}
 
 
+GATES = ("pyproject.toml", "pytest.ini", "setup.cfg", "tox.ini", ".pytest.ini")
+
+
+def own_coverage():
+    """Whether the project's pytest settings start a coverage of their own (`--cov` in a settings file here or in a
+    folder above). The sensor switches pytest-cov off for its run, and with it a `--cov-fail-under` the project
+    set, so its run would pass where the project's own fails."""
+    if "--cov" in os.environ.get("PYTEST_ADDOPTS", ""):
+        return True
+    for folder in ruff_check.folders():
+        for name in GATES:
+            try:
+                with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                    if "--cov" in f.read():
+                        return True
+            except OSError:
+                pass
+    return False
+
+
 def main():
     files = sources()
     if not files:
         return 0
+    if untested.serving() and own_coverage():
+        return None  # the run with coverage on would not be the project's own test run: verify runs that
     if not shutil.which("uv"):
         print("uv is not on PATH; it lays coverage over the project's environment (rail provision installs it).",
               file=sys.stderr)
@@ -257,6 +283,12 @@ def main():
     env.setdefault("PYTHONHASHSEED", "0")
     with tempfile.TemporaryDirectory(prefix="rail-untested-") as tmp:
         rc, out, status = settings(tmp, files), os.path.join(tmp, "coverage.json"), os.path.join(tmp, "status.json")
+        if kind != "pip":  # uv and poetry run the `pytest` program; a pip project's verify runs `python -m pytest`
+            start = os.path.join(tmp, "start", "rail_pytest.py")
+            os.makedirs(os.path.dirname(start))
+            with open(start, "w", encoding="utf-8") as f:
+                f.write("import sys\n\nimport pytest\n\nsys.exit(pytest.main())\n")
+            env["RAIL_PYTEST_FILE"] = start
         command = [*base, "python", "-c", INSIDE, rc, out, status, *files]
         ran = subprocess.run(command, capture_output=True, text=True, errors="replace", env=env)
         said = ended(status)
@@ -268,6 +300,8 @@ def main():
             ran = subprocess.run([*base[:3], "--with", extra, *command[3:]], capture_output=True, text=True,
                                  errors="replace", env=env)
             said = ended(status)
+        if "code" in said:
+            untested.ran(said["code"], ran.stdout + ran.stderr)
         if ran.returncode or said.get("code") != 0:
             why = (f"the tests failed under coverage (pytest ended with {said['code']})" if said.get("code")
                    else f"coverage did not run (uv ended with {ran.returncode})")
@@ -292,4 +326,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(untested.serve("python-untested", main))

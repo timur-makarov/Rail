@@ -51,6 +51,7 @@ class Run:
         self.size = None
         self.fixed = []      # the files the fix step changed and committed
         self.tests_failed = set()  # the projects whose tests failed in this run of the checks
+        self.kept = None     # a folder of this run of the checks: the report of a sensor that ran a verify's tests
 
     @property
     def failure(self):
@@ -159,14 +160,26 @@ def keep_alive(project, t):
         project.append_events(t, [event(t.id, "saved", via="advance", files=0)], "still at work [skip ci]")
 
 
-def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None, again=False, part=None):
+def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None, again=False, part=None, first=None):
     """Run one configured command in `cwd` and record it. With `again`, a command that fails is run once more at
     once: when that passes, the step still fails, and a `flake` event and the brief say that it did both on the same
     code. A race the change brought in looks exactly like a flake, so the second run proves nothing about the change.
-    `part`: the part of a project's verify the command is, which the step's event and its detail then name."""
+    `part`: the part of a project's verify the command is, which the step's event and its detail then name.
+
+    `first`: (command, environment) of a run that may stand for the command, which is how one run of a project's
+    tests serves its verify and its untested-line sensor (rail docs sensors). It runs first. When it passes, the
+    command has passed, with what that run printed. When it does not, the command itself runs and decides, as if
+    nothing had run before it; a failure is then not run once more for `again`, since two runs failed already."""
     keep_alive(project, run.t)
     env = {"RAIL_TICKET": nn, "RAIL_BASE": project.base_ref}
-    code, output, ms = run_shell(command, cwd, env, configmod.timeout(project.config, step))
+    code, output, ms, spent = 1, "", 0, 0
+    if first:
+        code, output, spent = run_shell(first[0], cwd, {**env, **first[1]}, configmod.timeout(project.config, step))
+        again = again and code == 0
+        keep_alive(project, run.t)
+    if code != 0:
+        code, output, ms = run_shell(command, cwd, env, configmod.timeout(project.config, step))
+    ms += spent
     missing = could_not_run(code)
     status = missing or ("timeout" if code is None else f"exit {code}")
     label = label or part
@@ -617,6 +630,17 @@ def _stop(run, step):
 
 
 def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, offer=False, again=False, drive=True):
+    """The checks ship and CI share (`_check`). Afterwards the folder is removed in which a sensor that ran the
+    tests of a verify kept its report for the `sensors` step of the same run."""
+    try:
+        return _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, again, drive)
+    finally:
+        if run.kept:
+            shutil.rmtree(run.kept, ignore_errors=True)
+            run.kept = None
+
+
+def _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, again, drive):
     """The checks ship and CI share, in order. One run gives every failure it can (rail docs loop): the steps that do
     not depend on each other all run, and each failure is in `run.failures` under its own step.
 
@@ -743,14 +767,19 @@ def verify_commands(p):
     return [(None, p["verify"])] if p["verify"] else []
 
 
-def verify(project, nn, ref, cwd, changed, run, patch_id=None, again=False):
+def verify(project, nn, ref, cwd, changed, run, patch_id=None, again=False, serve=True):
     """Each project the change reaches runs its own verify, in its folder, after its setup where this checkout has
     not set it up: every part of a profile's verify as an event of its own at the step `verify:NAME`, which names
     the part, and a project's own command as one event. Then [commands] verify, which holds what belongs to the
     whole repository. A part that fails ends nothing: the other parts, the other projects and [commands] verify
     still run, so one ship names each of them that fails. A setup that fails ends everything, since nothing of the
     project is installed. Returns True when every command passed, False when one failed, and None when a setup
-    failed; what was left is then recorded as not run."""
+    failed; what was left is then recorded as not run.
+
+    One run of a project's tests serves its verify and its untested-line sensor (rail docs sensors): where that
+    sensor is due for the change, its command runs first as the `tests` part, with `--tests`, and keeps its report
+    in `run.kept` for the `sensors` step. Without `serve` each part runs as it is: the caller runs no sensors."""
+    from . import sensors
     whole = project.config["commands"]["verify"]
     mine = reached(project, ref, changed)
     passed = True
@@ -761,8 +790,13 @@ def verify(project, nn, ref, cwd, changed, run, patch_id=None, again=False):
             return None
         kinds = {part["name"]: part["part"] for part in p["parts"]}
         for part, command in verify_commands(p):
+            first = None
+            sensor = sensors.serving(project, changed, p) if serve and kinds.get(part) == "tests" else None
+            if sensor:
+                run.kept = run.kept or tempfile.mkdtemp(prefix="rail-kept-")
+                first = (f"{sensor['command']} --tests", {"RAIL_KEPT": run.kept})
             if not run_command(project, folder_of(cwd, p), nn, f"verify:{p['name']}", command, run, patch_id,
-                               again=again, part=part):
+                               again=again, part=part, first=first):
                 passed = False
                 if kinds.get(part, "tests") == "tests":  # its tests, or the one command an entry gave it
                     run.tests_failed.add(p["name"])

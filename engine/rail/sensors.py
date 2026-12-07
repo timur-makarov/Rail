@@ -230,6 +230,12 @@ def due(project, changed):
                    for p in changed)]
 
 
+def serving(project, changed, p):
+    """The sensor whose run of the tests may stand for the `tests` part of this project's verify, or None: one of
+    the project's that says `runs_tests` and is due for the change. Its command takes `--tests` (rail docs sensors)."""
+    return next((s for s in due(project, changed) if s.get("runs_tests") and s.get("project") == p["name"]), None)
+
+
 def untracked(project, cwd):
     """{path: {line number: False}} for the files of a worktree that git does not track yet and does not ignore: a
     change that is not committed has them, and every line of one is new."""
@@ -244,14 +250,15 @@ def untracked(project, cwd):
     return found
 
 
-def check(project, nn, ref, cwd, changed, loose=False, failed_tests=()):
+def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=None):
     """Runs the sensors the change touches and keeps what fails it. Returns None with no sensor due, else a dict:
     `passed`; `detail` and `output` when it did not; `status` ("could_not_run" when a tool did not start or crashed);
     `ms`; `excused`, what a SENSOR(NN) comment answered. Every sensor runs, whatever another did: one that checked
     nothing is named in `detail` and `output` beside the violations of the others. With `loose` the change is the
     worktree as it stands, files git does not track yet included, and `ref` is None. `failed_tests`: the projects
     whose tests failed in this run of the checks. A sensor that runs a project's tests (`runs_tests`) is left out
-    for such a project and named in `left`: it measures what the tests ran, and tests that fail measure nothing."""
+    for such a project and named in `left`: it measures what the tests ran, and tests that fail measure nothing.
+    `reports`: the folder where a sensor that ran as the `tests` part of a verify kept what it has to report."""
     sensors = due(project, changed)
     if not sensors:
         return None
@@ -266,7 +273,8 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=()):
             there = os.path.join(cwd, folder) if folder else cwd
             if not os.path.isdir(there):
                 continue  # the change removes the project
-            env_all = dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref, RAIL_ENGINE=ENGINE)
+            env_all = dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref, RAIL_ENGINE=ENGINE,
+                           **({"RAIL_KEPT": reports} if reports else {}))
             code, output, ms = run_shell(sensor["command"], there, env_all, configmod.timeout(project.config, "sensors"))
             ms_all += ms
             ran.append({"id": sensor["id"], **({"folder": folder} if folder else {}), "ms": ms})
@@ -337,7 +345,7 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=()):
 
 def step(project, nn, ref, cwd, run, patch_id, changed):
     """The `sensors` step, last at ship and in CI. Returns whether it passed."""
-    found = check(project, nn, ref, cwd, changed, failed_tests=run.tests_failed)
+    found = check(project, nn, ref, cwd, changed, failed_tests=run.tests_failed, reports=run.kept)
     if found is None:
         run.not_run("sensors")  # no receipt at all in a project with no sensor
         return True

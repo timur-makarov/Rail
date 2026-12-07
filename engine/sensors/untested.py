@@ -4,8 +4,14 @@ project's tests did not run. A language's script runs the tests with coverage on
 
 A line counts as run when any part of it ran. A line the tool does not list is no code (a comment, a blank line,
 a declaration) and is never reported.
+
+A language's script ends with `serve`, so that one run of the tests can serve the project's verify and the sensor.
 """
 
+import contextlib
+import hashlib
+import io
+import json
 import os
 import sys
 
@@ -68,3 +74,67 @@ def report(hits, files, unmeasured=None):
 def changed(ends):
     """The files the change adds or edits whose names end in one of `ends`."""
     return [name for name in common.changed(common.base()) if name.endswith(tuple(ends))]
+
+
+# ---- one run of the tests for the `tests` part of verify and for the sensor (rail docs sensors)
+#
+# With `--tests` a language's script runs as the `tests` part of the project's verify, before the part's own command:
+# it runs the tests once with coverage on. When they pass, it prints what the test runner printed, keeps what the
+# sensor would report of that run in the folder $RAIL_KEPT names, and exits 0: the part has passed, and the sensor's
+# own step prints what was kept and runs no test. The engine makes that folder for one run of the checks. Any other
+# exit says that this run does not stand for the part's own command, which the engine then runs: the tests failed,
+# there was nothing to measure, or the run with coverage on would not be the project's own test run.
+
+SERVED = {"on": False, "ran": None}
+
+
+def serving():
+    """Whether this run is the `tests` part of verify (`--tests`)."""
+    return SERVED["on"]
+
+
+def ran(code, printed):
+    """A language's script says how its run of the tests ended and what the runner printed."""
+    SERVED["ran"] = (code, printed)
+
+
+def _kept(name):
+    folder = os.environ.get("RAIL_KEPT")
+    if not folder or not os.path.isdir(folder):
+        return None
+    here = hashlib.sha256(os.path.realpath(".").encode()).hexdigest()[:16]
+    return os.path.join(folder, f"{name}-{here}.json")
+
+
+def serve(name, main):
+    """Run a language's `main` as the sensor `name`, or with `--tests` as the `tests` part of verify. Returns the
+    exit code."""
+    path = _kept(name)
+    if "--tests" not in sys.argv[1:]:
+        if path and os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                found = json.load(f)
+            sys.stdout.write(found["out"])
+            sys.stderr.write(found["err"])
+            return found["code"]
+        return main()
+    if not path:
+        print("--tests needs RAIL_KEPT, a folder to keep the sensor's report in", file=sys.stderr)
+        return 2
+    SERVED["on"] = True
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main()
+    except SystemExit:
+        code = None  # the sensor could not start, and its own step says why
+    if code is None or SERVED["ran"] is None:
+        print("not measured in this run: the project's own test command decides", file=sys.stderr)
+        return 3
+    tests, printed = SERVED["ran"]
+    sys.stdout.write(printed)
+    if tests != 0:
+        return 1
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"code": code, "out": out.getvalue(), "err": err.getvalue()}, f)
+    return 0

@@ -78,7 +78,8 @@ second run passes, the step still fails and counts like any failure: a race the 
 like an old flake, so a pass on the second try proves nothing about the change. The engine writes a `flake`
 event, and the failure's brief says to find why the command is not deterministic and to add no retry, sleep or
 skip. A command that fails on a patch where another ship passed it, or the other way round, is a flake too.
-A command that could not run is not run again, and `rail ci` runs nothing twice. The reviewer's brief
+A command that could not run is not run again, and `rail ci` runs nothing twice. Nor is a project's tests
+part run a third time where the untested-line sensor's run of the tests came first (`rail docs sensors`). The reviewer's brief
 names each flake on the patch it reviews; the sweep opens a ticket for a command that was flaky in two or more
 merged tickets (`rail docs sweep`); `rail stats` has a FLAKES table.
 

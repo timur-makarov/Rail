@@ -129,7 +129,9 @@ also takes in issues labelled `rail`, and every command that meets a wait labels
 In the ticket's worktree, `advance` commits your in-scope changes and ships: it rebases onto a moved base,
 then runs ticket lint, the ASSUMED rows, scope, structure rules, the migration fields, size, doc-lint, the
 lookup of each dependency the change adds (`rail docs kinds`),
-`verify` (each project's that the change reaches, as a step `verify:NAME` with one result for each part of it,
+`verify` (each project's that the change reaches, as a step `verify:NAME` with one result for each part of it;
+where the project's untested-line sensor is due, its run of the tests with coverage on is the `tests` part too,
+`rail docs sensors`;
 then `[commands] verify`; `rail docs languages`), each `Check:` line, the sensors the change touches (`rail docs sensors`), and, when the change
 reaches a surface of the product, the product step: it starts the product, drives each such surface and stops
 it (`rail docs product`). When all pass and the

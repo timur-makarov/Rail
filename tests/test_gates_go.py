@@ -554,8 +554,51 @@ def append(work, path, text):
         return f.read()
 
 
+# Writes one line for each run of the package's tests into the file RUNS names: the coverage mode of the run.
+COUNTED = """package notes
+
+import (
+	"os"
+	"testing"
+)
+
+// TestMain counts the runs of the tests.
+func TestMain(m *testing.M) {
+	if log := os.Getenv("RUNS"); log != "" {
+		mode := testing.CoverMode()
+		if mode == "" {
+			mode = "plain"
+		}
+		if f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			_, _ = f.WriteString(mode + "\\n")
+			_ = f.Close()
+		}
+	}
+	os.Exit(m.Run())
+}
+"""
+
+
 class Untested(GoGate):
     config = CONFIG.replace(f'[{OFF}, "go-untested"]', f'[{OFF}, "go-lint", "go-semgrep"]')
+
+    def test_one_run_of_the_tests_serves_verify_and_the_sensor_at_a_ship(self):
+        p = self.claimed(files={"internal/notes/counted_test.go": COUNTED})
+        work, runs = p.worktree("1"), os.path.join(self.tmp, "runs")
+        text = append(work, "internal/notes/store.go", OPEN)
+        failed = p.rail("advance", "1", expect=3, env_extra={"RUNS": runs})
+        # One run, with the race detector as verify runs the tests and with coverage on for the sensor, which
+        # reports the lines it reports when it runs the tests itself.
+        with open(runs) as f:
+            self.assertEqual(f.read().splitlines(), ["atomic"])
+        self.assertEqual([(s["step"], s["detail"]) for s in failed["steps"] if s.get("result") == "fail"],
+                         [("sensors", "8 violations: go-untested")], failed["steps"])
+        tests = [s for s in failed["steps"] if s["step"] == "verify:root" and s["detail"] == "tests"]
+        self.assertEqual([(s["result"], s["tests"]["ran"] > 0) for s in tests], [("pass", True)], failed["steps"])
+        body = numbers(text, OPEN.count("\n"), "func (s *Store) Open() int {", "s.mu.Lock()", "defer s.mu.Unlock()",
+                       "open := 0", "for _, note := range s.items {", "if !note.Done {", "open++", "return open")
+        self.assertEqual(self.found(failed["action"]["brief"]), [("internal/notes/store.go", n) for n in body])
+        self.assertEqual(self.found(self.sensors(p, 3)), self.found(failed["action"]["brief"]))
 
     def found(self, brief):
         """[(path, line)] of go-untested's findings in a brief."""

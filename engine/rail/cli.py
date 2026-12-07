@@ -2698,7 +2698,7 @@ def cmd_ci(project, args):
         # A PR with no ticket: the rail init PR, Dependabot, a person's own PR.
         tier, _ = raised_tier(project, changed)
         if ci_lookup(project, run, head, project.patch_id(head)) and ci_setup(project, "", head, changed, run):
-            steps.verify(project, "", head, project.root, changed, run)
+            steps.verify(project, "", head, project.root, changed, run, serve=False)
         brief = f"No ticket on branch {branch}. Its paths would make it {tier}."
         if not run.ok:  # the run's log is all a person has of this failure: no ticket's journal records it
             brief += f"\n{ci_failed(project, run)}"

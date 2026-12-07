@@ -140,12 +140,15 @@ class EveryFailure(ShopTest):
         self.assertEqual(failed_steps(failed), [("verify:api", "tests: exit 1")])
         self.assertEqual([(s["result"], s.get("detail")) for s in failed["steps"] if s["step"] == "sensors"],
                          [("pass", "left out, since the tests failed: python-untested")])
-        self.assertEqual([c for c in self.calls() if "--with coverage==" in c], [])
-        # With tests that pass, the sensor runs them. (The stand-in for uv measures nothing, so it can't report.)
+        # The one run with coverage on is the sensor's as the `tests` part of verify (rail docs sensors), before the
+        # project's own command: the sensors step ran none.
+        self.assertEqual(len([c for c in self.calls() if "--with coverage==" in c]), 1)
+        # With tests that pass, the sensors step runs the sensor: the stand-in for uv measures nothing, so the run
+        # in verify kept no report, and the sensor's own run can't report either.
         p.write("api/api.py", "def handle():\n    return 201\n", base=work)
         shipped = p.rail("advance", nn, expect=3)
         self.assertEqual(failed_steps(shipped), [("sensors", "python-untested: exit 2, which the sensor does not declare")])
-        self.assertEqual(len([c for c in self.calls() if "--with coverage==" in c]), 1)
+        self.assertEqual(len([c for c in self.calls() if "--with coverage==" in c]), 2)
 
 
 class RedBase(RailTest):

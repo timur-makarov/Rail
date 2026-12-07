@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from railtest import ENGINE, Fixture, RailTest  # noqa: E402
@@ -203,6 +204,59 @@ class Untested(Sample):
         edit(work, "crates/notes/src/checks.rs", "", "fn spare() -> u32 {\n    1\n}\n\n#[test]\n"
              "fn halving_two_gives_one() {\n    assert_eq!(crate::halved(2), 1);\n}\n")
         self.assertEqual(self.sensed(p, 0), "")
+
+    def test_one_run_of_the_tests_serves_verify_and_the_sensor_at_a_ship(self):
+        # A test that writes one line for each run of the tests into the file RUNS names: whether coverage was on.
+        counted = ("use std::io::Write;\n\n#[test]\nfn a_run_is_counted() {\n"
+                   "    if let Ok(log) = std::env::var(\"RUNS\") {\n"
+                   "        let covered = std::env::var(\"LLVM_PROFILE_FILE\").is_ok();\n"
+                   "        let how = if covered { \"with coverage\" } else { \"plain\" };\n"
+                   "        let mut options = std::fs::OpenOptions::new();\n"
+                   "        let mut file = options.create(true).append(true).open(log).unwrap();\n"
+                   "        writeln!(file, \"{how}\").unwrap();\n    }\n}\n")
+        p, work = self.claimed(base={"crates/notes/tests/counted.rs": counted})
+        runs = os.path.join(self.tmp, "runs")
+        edit(work, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(work, LIB, UNIT, HALVED_TEST + UNIT)
+        failed = p.rail("advance", "1", expect=3, env_extra={"RUNS": runs})
+        # verify's tests ran once, with coverage on; the second run is the ticket's own Check: line.
+        self.assertEqual(read(runs).splitlines(), ["with coverage", "plain"])
+        self.assertEqual([(s["step"], s["detail"]) for s in failed["steps"] if s.get("result") == "fail"],
+                         [("sensors", "1 violations: rust-untested")], failed["steps"])
+        tests = [s for s in failed["steps"] if s["step"] == "verify:crates/notes" and s["detail"] == "tests"]
+        self.assertEqual([(s["result"], s["tests"]["ran"] > 0) for s in tests], [("pass", True)], failed["steps"])
+        odd = line_of(work, LIB, "        return x / 2 + 1;")
+        self.assertIn(f"{LIB}:{odd}: no test ran this line. Sensor rust-untested: Write a test", failed["action"]["brief"])
+        self.assertIn(f"{LIB}:{odd}: no test ran this line. Sensor rust-untested: Write a test", self.sensed(p, 3))
+
+    def test_a_package_at_a_workspaces_root_keeps_its_own_test_run_where_cargo_tests_more_than_it_there(self):
+        # `cargo test` at the root of a workspace with a package of its own tests that package alone, unless the
+        # workspace names more default members. The sensor measures one package, so it stands for that run alone.
+        script = os.path.join(ENGINE, "sensors", "untested_rust.py")
+
+        def served(default_members):
+            folder = tempfile.mkdtemp(dir=self.tmp)
+            files = {"Cargo.toml": '[package]\nname = "top"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n'
+                                   f'members = ["below"]\n{default_members}',
+                     "src/lib.rs": "pub fn one() -> u32 {\n    1\n}\n\n#[test]\nfn one_is_one() {\n    assert_eq!(one(), 1);\n}\n",
+                     "below/Cargo.toml": '[package]\nname = "below"\nversion = "0.1.0"\nedition = "2021"\n',
+                     "below/src/lib.rs": "", ".gitignore": "target/\n"}
+            for path, text in files.items():
+                edit(folder, path, "", text)
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=folder, check=True, capture_output=True)
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            for command in (["git", "init", "--quiet", "-b", "main"], ["git", "add", "-A"],
+                            [*git, "commit", "--quiet", "-m", "start"]):
+                subprocess.run(command, cwd=folder, check=True, capture_output=True)
+            edit(folder, "src/lib.rs", "", "\npub fn two() -> u32 {\n    2\n}\n")
+            kept = tempfile.mkdtemp(dir=self.tmp)
+            done = subprocess.run([sys.executable, script, "--tests"], cwd=folder, capture_output=True, text=True,
+                                  env=dict(os.environ, RAIL_BASE="main", RAIL_KEPT=kept))
+            return done.returncode, len(os.listdir(kept)), "test result: ok. 1 passed" in done.stdout
+
+        # (the exit code, the reports kept, whether the tests ran)
+        self.assertEqual(served('default-members = [".", "below"]\n'), (3, 0, False))
+        self.assertEqual(served(""), (0, 1, True))
 
     def test_a_line_that_is_only_a_closing_brace_is_no_code(self):
         p, work = self.claimed()
