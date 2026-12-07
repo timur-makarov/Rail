@@ -203,6 +203,15 @@ class DecidedRow(RailTest):
         p.queue_reviews(clean())
         self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
         self.assertEqual(len(triage_briefs(p)), 1)
+        # The amend changed the ticket and no line of the code, so the patch is the one the answer stopped: the
+        # check on the pull request reads the answer as settled, as the ship did.
+        folder = os.path.join(self.tmp, "ci")
+        subprocess.run(["git", "clone", "--quiet", p.root, folder], check=True)
+        subprocess.run(["git", "checkout", "--quiet", "--detach", p.git("rev-parse", "1-fix-add").strip()],
+                       cwd=folder, check=True)
+        done = subprocess.run([os.path.join(folder, ".rail", "bin", "rail"), "ci", "--json"], cwd=folder,
+                              capture_output=True, text=True, env=dict(os.environ, RAIL_BRANCH="1-fix-add"))
+        self.assertEqual(done.returncode, 0, [s for s in json.loads(done.stdout)["steps"] if s.get("result") == "fail"])
 
 
 class IgnoredSecret(RailTest):
