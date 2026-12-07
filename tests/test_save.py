@@ -99,6 +99,23 @@ class Save(RailTest):
         self.assertEqual(sorted(p for p in pushed if p), sorted(names + ["src/calc.py"]))
         self.assertEqual(events(a)[-1]["event"], "saved")
 
+    def test_only_a_commit_on_a_shipped_patch_starts_the_pull_requests_check(self):
+        # The check passes only on a patch that has shipped, so a commit before the ship would start a run that can
+        # only fail: the claim, the setup, a ship that failed.
+        a, b, github = self.github_pair()
+        a.add(ticket())
+        a.rail("next")
+        a.rail("advance", "1", expect=3)  # nothing built yet: the ship fails
+        a.git("fetch", "--quiet")
+        before = [s for s in a.git("log", "--format=%s", "origin/main..origin/1-fix-add").splitlines()
+                  if s.startswith("1: ") and not s.startswith("1: add ticket")]  # added before any pull request
+        self.assertGreaterEqual(len(before), 2)
+        self.assertEqual([s for s in before if not s.endswith("[skip ci]")], [])
+        a.fix_calc("1")
+        a.rail("advance", "1")
+        a.git("fetch", "--quiet")
+        self.assertNotIn("[skip ci]", a.git("log", "-1", "--format=%s", "origin/1-fix-add"))
+
     def test_a_save_with_nothing_to_save_leaves_a_shipped_tickets_head_alone(self):
         # The check that counts ran on the commit the ship pushed. A [skip ci] commit on top would never get one,
         # so the ticket would wait for CI for good and its red check would be forgotten.
