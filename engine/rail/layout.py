@@ -345,7 +345,7 @@ def _manager(profile, names, folder, space, in_folder):
 
 
 def _commands(manager, member, type_check):
-    """(setup, the parts of verify, the fix steps) for a project: a part is {part, tool, run}, a fix step
+    """(setup, the parts of verify, the fix steps) for a project: a part is {part, tool, run, name}, a fix step
     {tool, files, run}. A member of a workspace runs the commands that name it. A part named `types` is left out
     where type checking is off, and an `audit` runs only when the change touches the lockfile."""
     if not manager:
@@ -360,7 +360,11 @@ def _commands(manager, member, type_check):
         if part["part"] == "audit":
             run = f'{{ git diff --quiet "$RAIL_BASE"...HEAD -- {shlex.quote(":(top)" + manager["lock"])} || {run}; }}'
         parts.append({"part": part["part"], "tool": part["tool"], "run": run})
-    fixes = [{"tool": step["tool"], "files": list(step.get("files") or ["*"]),
+    for part in parts:
+        # What a step's event calls the part: its kind, with its tool where the project has two parts of the kind.
+        twice = sum(other["part"] == part["part"] for other in parts) > 1
+        part["name"] = f"{part['part']} ({part['tool']})" if twice else part["part"]
+    fixes =[{"tool": step["tool"], "files": list(step.get("files") or ["*"]),
               "run": ((step.get("member") if member else None) or step["run"]).replace("{name}", named)}
              for step in manager.get("fix") or []]
     return setup.replace("{name}", named), parts, fixes

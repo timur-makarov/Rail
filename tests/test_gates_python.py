@@ -465,10 +465,49 @@ RECTANGLE = "\n\ndef rectangle(width: int, height: int) -> int:\n    return widt
 TEST_RECTANGLE = "\n    def test_a_rectangle_of_two_by_three_is_six(self) -> None:\n        self.assertEqual(rectangle(2, 3), 6)\n"
 
 
+# Writes one line for each run of the tests into the file RUNS names: whether coverage was on in that run, the
+# arguments pytest was given, and the folder it ran in (`1` is the ticket's worktree).
+COUNTED = '''"""Counts the runs of the tests."""
+
+import os
+import sys
+
+
+def pytest_sessionstart(session: object) -> None:
+    """One line for each run."""
+    log = os.environ.get("RUNS")
+    if log:
+        how = "with coverage" if "coverage" in sys.modules else "plain"
+        with open(log, "a") as f:
+            f.write(" ".join([how, *sys.argv[1:], "in", os.path.basename(os.getcwd())]) + "\\n")
+'''
+
+
+COVERED, PLAIN = "with coverage -q -p no:cacheprovider in 1", "plain -q in 1"
+
+
 def untested(brief):
     """[(path, line)] of the sensor `python-untested`'s lines in a brief."""
     return [(m.group(1), int(m.group(2))) for m in re.finditer(r"^(\S+?):(\d+): no test (?:ran this line|loads this"
                                                                  r" file)\. Sensor python-untested", brief, re.M)]
+
+
+def untested_python_own(files):
+    """Whether the sensor's script finds a coverage of the project's own in a folder with these files."""
+    import tempfile
+    sys.path.insert(0, os.path.join(ENGINE, "sensors"))
+    import untested_python
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in files.items():
+            with open(os.path.join(folder, name), "w") as f:
+                f.write(text)
+        subprocess.run(["git", "init", "--quiet"], cwd=folder, check=True)
+        here = os.getcwd()
+        os.chdir(folder)
+        try:
+            return untested_python.own_coverage()
+        finally:
+            os.chdir(here)
 
 
 class Untested(Shapes):
@@ -490,6 +529,70 @@ class Untested(Shapes):
         p.write("tests/test_area.py", TEST_AREA.replace("import square", "import rectangle, square") + TEST_RECTANGLE,
                 base=work)
         self.sensors(p, 0)
+
+    def test_one_run_of_the_tests_serves_verify_and_the_sensor_at_a_ship(self):
+        p, work = self.claimed(files={"tests/conftest.py": COUNTED}, check="test -f src/shapes/area.py")
+        runs = os.path.join(self.tmp, "runs")
+
+        def ship(**expect):
+            """(the answer, the runs of the tests in the ticket's worktree, the receipts of verify and the sensors).
+            A run in another folder is the engine's look at the base branch, which is not counted here."""
+            if os.path.exists(runs):
+                os.unlink(runs)
+            answer = p.rail("advance", "1", env_extra={"RUNS": runs}, **expect)
+            return answer, [r for r in read(runs).splitlines() if r.endswith(" in 1")], {
+                s.get("detail"): s for s in answer["steps"] if s["step"] in ("verify:root", "sensors")}
+
+        # An added line no test runs: the tests ran once, with coverage on. verify's `tests` part passed by that
+        # run, with its count of tests, and the sensor reports the line it reports when it runs the tests itself.
+        p.write("src/shapes/area.py", AREA + RECTANGLE, base=work)
+        failed, ran, steps = ship(expect=3)
+        self.assertEqual(ran, [COVERED])
+        self.assertEqual((steps["tests"]["result"], steps["tests"]["tests"]), ("pass", {"ran": 1, "skipped": 0}))
+        self.assertEqual([(s["step"], s["detail"]) for s in failed["steps"] if s.get("result") == "fail"],
+                         [("sensors", "1 violations: python-untested")])
+        self.assertEqual(untested(failed["action"]["brief"]), [("src/shapes/area.py", 10)])
+        self.assertEqual(untested(self.sensors(p, 3)), [("src/shapes/area.py", 10)])  # on its own: the same line
+
+        # Tests that fail: the project's own command decides, and the brief shows what it printed. Rail does not
+        # run it a third time to see whether it fails each time, and the sensor is left out.
+        p.write("src/shapes/area.py", AREA.replace("side * side", "side + side") + RECTANGLE, base=work)
+        failed, ran, steps = ship(expect=3)
+        self.assertEqual(ran, [COVERED, PLAIN])
+        self.assertEqual([(s["step"], s["detail"]) for s in failed["steps"] if s.get("result") == "fail"],
+                         [("verify:root", "tests: exit 1")])
+        self.assertIn("Ship of ticket 1 failed at 'verify:root'.\n$ uv run pytest -q\n", failed["action"]["brief"])
+        self.assertEqual(steps["left out, since the tests failed: python-untested"]["result"], "pass")
+
+        # A change whose lines the tests run: the ship passes on one run.
+        p.write("src/shapes/area.py", AREA.replace("side * side", "side**2"), base=work)
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped, ran, steps = ship()
+        self.assertEqual((shipped["state"], ran), ("merge-ready", [COVERED]), shipped["steps"])
+        self.assertEqual((steps["tests"]["result"], steps[None]["result"]), ("pass", "pass"))
+
+    def test_a_change_the_sensor_does_not_measure_runs_the_projects_own_test_command(self):
+        # A change to test files only: the sensor has nothing to measure, so verify's `tests` part is the project's
+        # own command, as it is with the sensor off. (The runs after it are the ship's checks of a changed test
+        # file: rail docs triage.)
+        p, work = self.claimed(files={"tests/conftest.py": COUNTED}, check="test -f src/shapes/area.py")
+        runs = os.path.join(self.tmp, "runs")
+        p.write("tests/test_area.py", TEST_AREA + "\n    def test_a_square_of_two_is_four(self) -> None:\n"
+                "        self.assertEqual(square(2), 4)\n", base=work)
+        p.queue_reviews({"summary": "Clean.", "findings": []})
+        shipped = p.rail("advance", "1", env_extra={"RUNS": runs})
+        ran = read(runs).splitlines()
+        self.assertEqual((shipped["state"], ran[0]), ("merge-ready", PLAIN), ran)
+        self.assertEqual([r for r in ran if not r.startswith("plain -q in ")], [])
+        (tests,) = [s for s in shipped["steps"] if s["step"] == "verify:root" and s.get("detail") == "tests"]
+        self.assertEqual(tests["tests"], {"ran": 2, "skipped": 0})
+
+    def test_a_project_whose_tests_start_a_coverage_of_their_own_keeps_its_own_test_run(self):
+        # pytest-cov with a share the project asks for: the sensor switches pytest-cov off for its run, so that run
+        # can't stand for the project's own command, which fails where the share is not met.
+        self.assertTrue(untested_python_own({"pyproject.toml": "[tool.pytest.ini_options]\naddopts = '--cov=src'\n"}))
+        self.assertTrue(untested_python_own({"pytest.ini": "[pytest]\naddopts = --cov --cov-fail-under=90\n"}))
+        self.assertFalse(untested_python_own({"pyproject.toml": PYPROJECT}))
 
     def test_an_old_line_no_test_runs_fails_nothing(self):
         p, work = self.claimed(files={"src/shapes/area.py": AREA + RECTANGLE})

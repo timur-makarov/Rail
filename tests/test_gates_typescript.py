@@ -8,6 +8,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -318,7 +319,7 @@ exec {shutil.which("tsc")} "$@"
         fixed = [s for s in shipped["steps"] if s["step"] == "fix"]
         self.assertEqual(fixed[0]["detail"], "changed and committed src/main.ts", shipped["steps"])
         verified = [s["result"] for s in shipped["steps"] if s["step"].startswith("verify:")]
-        self.assertEqual(verified, ["pass"], shipped["steps"])
+        self.assertEqual(set(verified), {"pass"}, shipped["steps"])  # one receipt for each part of verify
         with open(os.path.join(work, "src/main.ts")) as f:
             text = f.read()
         self.assertIn('import { area, perimeter } from "./shapes.ts";', text)
@@ -362,6 +363,60 @@ class Untested(Planted):
         # fails nothing.
         self.edit(work, "src/legacy.ts", "return a == b;", "return a === b;")
         self.sensors(p)
+
+    def test_one_run_of_the_tests_serves_verify_and_the_sensor_at_a_ship(self):
+        # A test that writes one line for each run of the tests into the file RUNS names: whether Node wrote its
+        # coverage, which is how the sensor measures this project.
+        counted = ('import { appendFileSync } from "node:fs";\nimport { test } from "node:test";\n\n'
+                   'test("a run is counted", () => {\n  const log = process.env.RUNS;\n  if (log !== undefined) {\n'
+                   '    const how = process.env.NODE_V8_COVERAGE === undefined ? "plain" : "with coverage";\n'
+                   "    appendFileSync(log, `${how}\\n`);\n  }\n});\n")
+        p, work = self.claimed(**{"test/counted.test.ts": counted})
+        runs = os.path.join(self.tmp, "runs")
+        self.append(work, "src/shapes.ts", self.VOLUME)
+        failed = p.rail("advance", "1", expect=3, env_extra={"RUNS": runs, "XDG_CACHE_HOME": os.path.join(self.tmp, "cache")})
+        with open(runs) as f:
+            self.assertEqual(f.read().splitlines(), ["with coverage"])
+        self.assertEqual([(s["step"], s["detail"]) for s in failed["steps"] if s.get("result") == "fail"],
+                         [("sensors", "3 violations: typescript-untested")], failed["steps"])
+        tests = [s for s in failed["steps"] if s["step"] == "verify:root" and s["detail"] == "tests"]
+        self.assertEqual([(s["result"], s["tests"]["ran"] > 0) for s in tests], [("pass", True)], failed["steps"])
+        lines = ["src/shapes.ts:10: no test ran this line", "src/shapes.ts:11: no test ran this line",
+                 "src/shapes.ts:13: no test ran this line"]
+        for line in lines:
+            self.assertIn(line, failed["action"]["brief"])
+        self.sensors(p, *lines)  # on its own, the sensor reports the same lines
+
+    def test_a_threshold_of_the_projects_own_and_a_script_cut_short_keep_the_projects_own_test_run(self):
+        # The script asked to run as verify's tests (`--tests`), in a project whose runner is a stand-in for jest
+        # that says when it ran. The sensor's flags set every coverage threshold to nothing, and it cuts a script
+        # short after the runner: neither run would be the project's own, so neither is made.
+        runner = 'require("node:fs").writeFileSync("ran", process.argv.slice(2).join(" "));\n'
+
+        def served(script, config):
+            folder = tempfile.mkdtemp(dir=self.tmp)
+            files = {"package.json": json.dumps({"name": "shapes", "scripts": {"test": script}}), "jest": runner,
+                     "jest.config.js": config, "src/shapes.ts": "export const side = 1;\n", ".gitignore": "ran\n"}
+            for path, text in files.items():
+                self.write(folder, path, text)
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            for command in (["git", "init", "--quiet", "-b", "main"], ["git", "add", "-A"],
+                            [*git, "commit", "--quiet", "-m", "start"]):
+                subprocess.run(command, cwd=folder, check=True, capture_output=True)
+            self.append(folder, "src/shapes.ts", "export const other = 2;\n")
+            kept = tempfile.mkdtemp(dir=self.tmp)
+            done = subprocess.run([sys.executable, os.path.join(SENSORS, "untested_typescript.py"), "--tests"],
+                                  cwd=folder, env=dict(os.environ, RAIL_BASE="main", RAIL_KEPT=kept),
+                                  capture_output=True, text=True)
+            return done.returncode, os.path.exists(os.path.join(folder, "ran")), len(os.listdir(kept))
+
+        plain = "export default {};\n"
+        # (the exit code, whether the tests ran, the reports kept)
+        self.assertEqual(served("node ./jest", "export default { coverageThreshold: { global: { lines: 90 } } };\n"),
+                         (3, False, 0))
+        self.assertEqual(served("node ./jest && node -e 0", plain), (3, False, 0))
+        # With neither, the tests run with the coverage flags, and what the sensor has to say of that run is kept.
+        self.assertEqual(served("node ./jest", plain), (0, True, 1))
 
     def test_types_comments_and_a_types_only_file_are_never_reported(self):
         p, work = self.claimed()

@@ -18,11 +18,13 @@ def read(path):
         return f.read()
 
 
-def failed_step(answer):
-    """(step, detail) of the step that failed. The steps after it are listed as not_run."""
+def failed_step(answer, ends=True):
+    """(step, detail) of the one step that failed. With `ends` it is a step that ends the ship (rail docs loop): the
+    steps after it are listed as not_run."""
     failed = [s for s in answer["steps"] if s.get("result") == "fail"]
     assert len(failed) == 1, answer["steps"]
-    assert all(s["status"] == "not_run" for s in answer["steps"][answer["steps"].index(failed[0]) + 1:])
+    if ends:
+        assert all(s["status"] == "not_run" for s in answer["steps"][answer["steps"].index(failed[0]) + 1:])
     return failed[0]["step"], failed[0].get("detail")
 
 
@@ -214,7 +216,8 @@ class Ship(RailTest):
         p.fix_calc("1")
         p.write("db/migrations/002.sql", "alter table t add column c int;\n", base=p.worktree("1"))
         failed = p.rail("advance", "1", expect=3)
-        self.assertEqual(failed_step(failed), ("migration", "missing reversibility, rollback"))
+        self.assertEqual(failed_step(failed, ends=False), ("migration", "missing reversibility, rollback"))
+        self.assertEqual([s["result"] for s in failed["steps"] if s["step"] in ("verify", "checks")], ["pass", "pass"])
         path = os.path.join(p.worktree("1"), ".rail", "tickets", "1.md")
         text = read(path).replace('tier = "PERSON"', 'tier = "PERSON"\nreversibility = "expand-contract"\nrollback = "drop column c"')
         p.write(".rail/tickets/1.md", text, base=p.worktree("1"))

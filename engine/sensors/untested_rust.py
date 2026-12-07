@@ -307,6 +307,9 @@ def main():
     if package is None:
         return failed("no Cargo package in this folder")
     root = meta["workspace_root"]
+    if untested.serving() and os.path.realpath(root) == here and \
+            meta.get("workspace_default_members", meta["workspace_members"]) != [package["id"]]:
+        return None  # `cargo test` at a workspace's root tests more packages than this one: verify runs that
     target = shared(root, os.path.join(meta["target_directory"], "rail-untested"))
     os.makedirs(target, exist_ok=True)
     with alone(target):
@@ -338,6 +341,7 @@ def measured(files, package, root, target, here, tools):
         spec = ["--locked", "-p", f"{package['name']}@{package['version']}"]
         built = run(["cargo", "test", "--no-run", "--message-format=json-render-diagnostics", *spec], env=env)
         if built.returncode != 0:
+            untested.ran(built.returncode, built.stdout + built.stderr)
             return failed(f"the tests did not build with coverage on:\n{built.stderr[-4000:]}")
         objects, compiled = [], set()
         for line in built.stdout.splitlines():
@@ -353,6 +357,7 @@ def measured(files, package, root, target, here, tools):
         if not objects:
             return failed("cargo built no test of this package")
         tested = run(["cargo", "test", *spec], env=env)
+        untested.ran(tested.returncode, tested.stdout + tested.stderr)
         if tested.returncode != 0:
             return failed(f"the tests failed with coverage on, so nothing was measured:\n"
                           f"{(tested.stdout + tested.stderr)[-4000:]}")
@@ -396,4 +401,4 @@ def measured(files, package, root, target, here, tools):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(untested.serve("rust-untested", main))

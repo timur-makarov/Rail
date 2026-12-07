@@ -526,7 +526,9 @@ def collect(project, tickets, since=None, states=None, now=None):
                 consults += 1
                 consult_usd += e.get("cost_usd") or 0
             elif e.get("event") == "step" and e.get("status") in ("ran", "could_not_run"):
-                step = steps.setdefault(e.get("step"), {"runs": 0, "failed": 0, "could_not_run": 0})
+                # A part of a project's verify is a row of its own: `verify:api (tests)`.
+                named = f"{e.get('step')} ({e['part']})" if e.get("part") else e.get("step")
+                step = steps.setdefault(named, {"runs": 0, "failed": 0, "could_not_run": 0})
                 step["runs"] += 1
                 step["could_not_run" if e["status"] == "could_not_run" else "failed"] += e.get("result") == "fail"
                 if e.get("step") in REVIEW_STEPS:

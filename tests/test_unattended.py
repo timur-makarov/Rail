@@ -130,8 +130,12 @@ class RedBase(RailTest):
         verify = [s for s in failed["steps"] if s["step"] == "verify"][0]
         self.assertEqual(verify["detail"], "red base")
         self.assertIn("verify fails on the base branch too", failed["action"]["brief"])
-        event = [json.loads(l) for l in p.git("show", "1-fix-add:.rail/journal/1-events.jsonl").splitlines()][-1]
-        self.assertEqual((event["step"], event["counted"]), ("verify", False))
+        journal = [json.loads(l) for l in p.git("show", "1-fix-add:.rail/journal/1-events.jsonl").splitlines()]
+        (event,) = [e for e in journal if e.get("step") == "verify" and e.get("result") == "fail"]
+        self.assertIs(event["counted"], False)
+        # The ship went on after the red verify, and nothing else in it failed.
+        self.assertEqual([e["step"] for e in journal if e.get("ship") == event["ship"] and e.get("result") == "fail"],
+                         ["verify"])
         fix = p.rail("next")
         self.assertEqual((fix["ticket"], fix["reason"]["code"]), ("2", "TICKET_LINT"))
         self.assertIn("broken.py", p.git("show", "2-red-base-" + p.git("rev-parse", "main").strip()[:12]

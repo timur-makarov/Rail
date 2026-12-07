@@ -122,7 +122,9 @@ class Todo(RailTest):
         p.rail("next")
         work = p.worktree("1")
         bad = ("# TODO: floats", "# FIXME: floats", "# TODO floats", "// FIXME floats", "# TODO(): floats")
-        p.write("src/calc.py", "def add(a, b):\n    return a + b\n" + "".join(f"{line}\n" for line in bad), base=work)
+        # Inside a string, so that the file still compiles: the ship runs verify whether a rule is broken or not.
+        p.write("src/calc.py", "def add(a, b):\n    return a + b\n\n\nNOTES = \"\"\"\n"
+                + "".join(f"{line}\n" for line in bad) + "\"\"\"\n", base=work)
         failed = p.rail("advance", "1", expect=3)
         step = [s for s in failed["steps"] if s.get("result") == "fail"][0]
         self.assertEqual((step["step"], step["detail"]), ("rules", "5 broken: todo-names-its-ticket"))

@@ -51,11 +51,12 @@ SHOP = {
 }
 
 # A stand-in for a package manager, a formatter or an audit tool: one line for each call, `TOOL FOLDER: ARGUMENTS`,
-# the folder from the checkout's root. A test run fails where a file of the folder says BROKEN, and a format check
-# where a line of a file ends in a space. A formatter that writes, which is what the fix step runs, takes those
-# spaces out of the files it is given, and its calls are written down apart, in $SHOP_LOG.fix. oxfmt's check is not
-# written down. The linters whose safe fixes the fix step runs first (ruff, oxlint) change nothing here and are
-# not written down: the real ones would mend what these tests plant for the formatter.
+# the folder from the checkout's root. A test run fails where a file of the folder says BROKEN, a format check
+# where a line of a file ends in a space, and a setup in the folder $SHOP_SETUP_FAILS names. A formatter that
+# writes, which is what the fix step runs, takes those spaces out of the files it is given, and its calls are
+# written down apart, in $SHOP_LOG.fix. oxfmt's check is not written down. The linters whose safe fixes the fix
+# step runs first (ruff, oxlint) change nothing here and are not written down: the real ones would mend what these
+# tests plant for the formatter.
 with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "engine", "tools.toml"), "rb") as _f:
     PINNED = {name: entry.get("version", "") for name, entry in tomllib.load(_f).items()}
 TOOL = """\
@@ -76,6 +77,7 @@ case "$(basename "$0") $*" in
   "oxfmt --check "*) ! grep -rqs --include="$kind" '[[:space:]]$' . || exit 1; exit 0 ;;
 esac
 echo "$(basename "$0") $at: $*" >> "$SHOP_LOG"
+case " $* " in *" sync "*|*" install "*) [ "$SHOP_SETUP_FAILS" != "$at" ] || exit 1 ;; esac
 case " $* " in
   *" pytest "*|*" test "*) ! grep -rqs --include="$kind" BROKEN . || exit 1 ;;
   *" format --check "*) ! grep -rqs --include="$kind" '[[:space:]]$' . || exit 1 ;;
@@ -93,9 +95,9 @@ def card(title, scope, tier="AUTO", front=()):
 
 
 def ran(answer, family):
-    """The projects a step of this family ran for, in order."""
-    return [s["step"].split(":", 1)[1] for s in answer["steps"]
-            if s["step"].startswith(family + ":") and s["status"] == "ran"]
+    """The projects a step of this family ran for, in order. A project's verify has a receipt for each of its parts."""
+    return list(dict.fromkeys(s["step"].split(":", 1)[1] for s in answer["steps"]
+                              if s["step"].startswith(family + ":") and s["status"] == "ran"))
 
 
 def triage_briefs(p):
@@ -332,14 +334,14 @@ class Reach(ShopTest):
             self.assertIn(line, called)
         self.assertEqual([line for line in called if line.startswith("pnpm")], [])
 
-    def test_a_failed_check_names_its_project_and_the_later_projects_do_not_run(self):
+    def test_a_failed_check_names_its_project_and_its_part_and_the_later_projects_still_run(self):
         p = self.shop()
         nn, _ = self.claim(p, "Double the price", ["lib/**"])
         p.write("lib/shop.ts", "export const price = (n: number) => n * 3  // BROKEN\n", base=p.worktree(nn))
         failed = p.rail("advance", nn, expect=3)
-        self.assertEqual(ran(failed, "verify"), ["lib-python", "api", "lib-typescript"])
-        (step,) = [s for s in failed["steps"] if s["step"] == "verify:lib-typescript"]
-        self.assertEqual(step["result"], "fail")
+        self.assertEqual(ran(failed, "verify"), ALL)  # one ship says of every project whether its verify fails
+        self.assertEqual([(s["step"], s["detail"]) for s in failed["steps"] if s.get("result") == "fail"],
+                         [("verify:lib-typescript", "tests: exit 1")])
         self.assertIn("Ship of ticket 1 failed at 'verify:lib-typescript'.", failed["action"]["brief"])
         self.assertEqual(p.rail("next", "--ticket", nn)["reason"]["code"], "STEP_FAILED")
         p.write("lib/shop.ts", "export const price = (n: number) => n * 3\n", base=p.worktree(nn))

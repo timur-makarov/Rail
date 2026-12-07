@@ -463,9 +463,11 @@ class Stats(ProductTest):
             for path in ("server/server.py", "cli/calc.py"):
                 with open(os.path.join(p.worktree(nn), path), "a") as f:
                     f.write(f"# part {n}\n")
-            if n == 1:  # one ship with the fault switched on: the server's check fails, and nothing before it did
+            if n == 1:  # one ship with the fault switched on: nothing before the product step fails, and then
+                # both surfaces are driven and both checks fail, since the ship gives every failure it can
                 failed = p.rail("advance", nn, expect=3, env_extra={"CALC_FAULT": "1"})
-                self.assertEqual(steps(failed)[-2][:2], ("product:api", "fail"))
+                self.assertEqual([s[:2] for s in steps(failed) if s[1] == "fail"],
+                                 [("product:api", "fail"), ("product:cli", "fail")])
             p.queue_reviews(CLEAN)
             p.rail("advance", nn)
             self.assertEqual(p.rail("advance", nn)["state"], "merged")
@@ -477,7 +479,7 @@ class Stats(ProductTest):
         out = p.rail("stats")["stats"]
         self.assertEqual(out["driving"], {
             "api": {"tickets": 5, "runs": 6, "failed": 1, "share": 0.167},
-            "cli": {"tickets": 5, "runs": 5, "failed": 0, "share": 0.0},
+            "cli": {"tickets": 5, "runs": 6, "failed": 1, "share": 0.167},
             "guide": {"tickets": 1, "runs": 1, "failed": 0, "share": 0.0}})
         # Two surfaces with five tickets each, and the small one summed into `other`.
         self.assertEqual({name: row["merged"] for name, row in out["outcomes"]["by_surface"].items()},

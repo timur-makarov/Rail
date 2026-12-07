@@ -8,7 +8,9 @@ measures every package of the module in every test binary, so a function that on
 counts as run: the question is whether a test ran the line, not whose test. It costs a build of each test binary
 with all the module's packages instrumented, and the profile names a block once for each binary, which is read as
 run when any of them ran it. `-race` is left out: `verify` ran the same tests with it and they passed, and it
-would double the time and force the slower atomic counters.
+would double the time and force the slower atomic counters. With `--tests` the script is the run of the tests
+`verify` asks for (untested.serve): then it runs them as `verify` does, counted and with `-race`, and so with the
+atomic counters.
 
 The profile names blocks of statements, `import/path/file.go:startLine.startCol,endLine.endCol statements count`.
 A line counts as run when any block that touches it ran. A block's range also holds the blank lines, comments and
@@ -280,8 +282,15 @@ def main():
         return 2
     with tempfile.TemporaryDirectory(prefix="rail-cover-") as scratch:
         out = os.path.join(scratch, "cover.out")
-        ran = subprocess.run(["go", "test", "-covermode=set", "-coverpkg=./...", f"-coverprofile={out}", "./..."],
-                             capture_output=True, text=True, errors="replace")
+        if untested.serving():
+            # The tests as verify runs them: counted, and with the race detector, which needs the atomic counters.
+            ran = subprocess.run([sys.executable, os.path.join(HERE, "go_tests.py"), "-race", "-covermode=atomic",
+                                  "-coverpkg=./...", f"-coverprofile={out}", "./..."],
+                                 capture_output=True, text=True, errors="replace")
+            untested.ran(ran.returncode, ran.stdout + ran.stderr)
+        else:
+            ran = subprocess.run(["go", "test", "-covermode=set", "-coverpkg=./...", f"-coverprofile={out}", "./..."],
+                                 capture_output=True, text=True, errors="replace")
         if ran.returncode != 0:
             print("The tests failed, or did not build, with coverage on, so nothing was measured:", file=sys.stderr)
             print((ran.stdout + ran.stderr)[-4000:], file=sys.stderr)
@@ -300,4 +309,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(untested.serve("go-untested", main))
