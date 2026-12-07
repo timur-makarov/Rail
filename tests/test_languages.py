@@ -846,13 +846,16 @@ def said(answer, reason="Read the ticket and the change.", **more):
 
 
 def ran(answer, family):
-    """The names behind a family's steps that passed: `verify:root` gives `root`."""
-    return [s["step"].split(":", 1)[1] for s in answer["steps"]
-            if s["step"].startswith(family + ":") and s.get("result") == "pass"]
+    """The names behind a family's steps that passed: `verify:root` gives `root`. A project's verify has a receipt
+    for each of its parts, and passed when none of them failed."""
+    named = [s for s in answer["steps"] if s["step"].startswith(family + ":") and s.get("result")]
+    lost = {s["step"] for s in named if s["result"] != "pass"}
+    return list(dict.fromkeys(s["step"].split(":", 1)[1] for s in named if s["step"] not in lost))
 
 
 def failed(answer):
-    return [s["step"] for s in answer["steps"] if s.get("result") == "fail"]
+    """The steps that failed, each once: a step with several receipts, such as a verify's parts, is one step."""
+    return list(dict.fromkeys(s["step"] for s in answer["steps"] if s.get("result") == "fail"))
 
 
 def area(root, name, holds):
@@ -1081,8 +1084,10 @@ class Projects(RailTest):
         edit(work, change["test"][0], "", change["test"][1])
         failed = p.rail("advance", "1", expect=3)
         self.assertEqual(failed["reason"]["code"], "STEP_FAILED", failed)
-        self.assertEqual([(s["step"].split(":")[0], s["result"]) for s in failed["steps"] if s.get("result") == "fail"],
-                         [("verify", "fail")], failed["steps"])
+        # The ship goes on after verify: the Check: line runs the same tests, and fails with them.
+        self.assertEqual([s["step"].split(":")[0] for s in failed["steps"]
+                          if s.get("result") == "fail" and s["step"] != "checks"], ["verify"], failed["steps"])
+        self.assertEqual([s["step"] for s in failed["steps"] if s.get("result") == "fail"][-1], "checks")
         for key in ("fix", "fix_too"):
             if key in change:
                 edit(work, *change[key])
@@ -1320,8 +1325,6 @@ class Projects(RailTest):
         p.git("commit", "--quiet", "-m", "set up Rail")
 
         everyone = ["lib-python", "api", "lib-typescript", "web"]
-        ran = lambda answer, family: [s["step"].split(":")[1] for s in answer["steps"]  # noqa: E731
-                                      if s["step"].startswith(family + ":") and s.get("result") == "pass"]
         p.add('+++\ntitle = "Refuse a negative price"\ntier = "AUTO"\nscope_paths = ["lib/src/**", "lib/tests/**"]\n+++\n\n'
               "## Why\nA negative price lowers the total of a cart, and nothing refuses it.\n\n"
               "## Done Contract\n- Check: `cd lib && uv run pytest -q tests/test_negative.py`\n")
@@ -1333,8 +1336,8 @@ class Projects(RailTest):
              "class NegativeTest(unittest.TestCase):\n    def test_a_negative_price_is_refused(self) -> None:\n"
              "        with self.assertRaises(ValueError):\n            total([250, -100])\n")
         failed = p.rail("advance", "1", expect=3)
-        self.assertEqual([(s["step"], s["result"]) for s in failed["steps"] if s.get("result") == "fail"],
-                         [("verify:lib-python", "fail")], failed["steps"])
+        self.assertEqual([(s["step"], s.get("detail", "").split(":")[0]) for s in failed["steps"]
+                          if s.get("result") == "fail"][0], ("verify:lib-python", "tests"), failed["steps"])
         edit(work, "lib/src/shop_lib/money.py", "    return sum(prices)\n",
              '    if any(price < 0 for price in prices):\n        raise ValueError("a price is negative")\n    return sum(prices)\n')
         p.queue_reviews({"summary": "Clean.", "findings": []})
@@ -1402,7 +1405,7 @@ class Projects(RailTest):
              'import { test } from "node:test";\n\nimport { total } from "../src/money.ts";\n\n'
              'test("a negative price is refused", () => {\n  assert.throws(() => total([250, -100]));\n});\n')
         stopped = p.rail("advance", nn, expect=3)
-        self.assertEqual(failed(stopped), ["verify:packages/lib"], stopped["steps"])
+        self.assertEqual(failed(stopped), ["verify:packages/lib", "checks"], stopped["steps"])  # the Check: runs them too
         edit(work, "packages/lib/src/money.ts", "  return prices.reduce",
              '  if (prices.some((price) => price < 0)) {\n    throw new Error("a price is negative");\n  }\n'
              "  return prices.reduce")

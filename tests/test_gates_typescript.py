@@ -318,7 +318,7 @@ exec {shutil.which("tsc")} "$@"
         fixed = [s for s in shipped["steps"] if s["step"] == "fix"]
         self.assertEqual(fixed[0]["detail"], "changed and committed src/main.ts", shipped["steps"])
         verified = [s["result"] for s in shipped["steps"] if s["step"].startswith("verify:")]
-        self.assertEqual(verified, ["pass"], shipped["steps"])
+        self.assertEqual(set(verified), {"pass"}, shipped["steps"])  # one receipt for each part of verify
         with open(os.path.join(work, "src/main.ts")) as f:
             text = f.read()
         self.assertIn('import { area, perimeter } from "./shapes.ts";', text)

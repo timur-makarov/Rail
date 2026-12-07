@@ -58,8 +58,9 @@ rail next --json -> do action.brief -> rail advance --json -> repeat
   and `ticket_file`. The other keys go by code: `IMPLEMENT` has `why`, `decided`, `done_contract` (its `text`
   and the command of each `Check:` line), `scope_paths`, `out_of_scope`, `size` (`count`, `cap`),
   `migration`, `base_green`, `tools`, `tried`, `history`, `save_note`, `findings` and `person_note`;
-  `STEP_FAILED` has `failed` (`step`, `status`, `detail`, `signature`), `output`, `advice` and `findings`,
-  and `triage` when a triage answer stopped the change;
+  `STEP_FAILED` has `failures` (one for each failed step of the last ship: `step`, `status`, `detail`,
+  `signature`, `output`), `advice` and `findings`, and `triage` (one for each answer) when triage answers
+  stopped the change;
   `ANSWER_FINDINGS` has `findings`, each with its id, severity, file, line, claim, check and evidence as the
   journal holds them; `REBASING` and `CONFLICT` have `conflicted`, the files git names. A person's wait has
   `wait`: its `kind` (`approval` of something a revert doesn't undo or of money, `grant` of something the
@@ -128,8 +129,8 @@ also takes in issues labelled `rail`, and every command that meets a wait labels
 In the ticket's worktree, `advance` commits your in-scope changes and ships: it rebases onto a moved base,
 then runs ticket lint, the ASSUMED rows, scope, structure rules, the migration fields, size, doc-lint, the
 lookup of each dependency the change adds (`rail docs kinds`),
-`verify` (each project's that the change reaches, as a step `verify:NAME`, then `[commands] verify`; `rail docs
-languages`), each `Check:` line, the sensors the change touches (`rail docs sensors`), and, when the change
+`verify` (each project's that the change reaches, as a step `verify:NAME` with one result for each part of it,
+then `[commands] verify`; `rail docs languages`), each `Check:` line, the sensors the change touches (`rail docs sensors`), and, when the change
 reaches a surface of the product, the product step: it starts the product, drives each such surface and stops
 it (`rail docs product`). When all pass and the
 change edits test files the base branch has, it runs `verify` and the `Check:` lines once more with the base's
@@ -137,6 +138,32 @@ version of those files; when it adds or edits test files and touches other files
 version of those other files. Then it has a fresh run answer each question that these or another fact of the
 patch raise (`rail docs triage`). Then it runs the review, unless every changed file is in
 `[review] skip_paths` (see [review](review.md)).
+
+**One ship gives every failure it can.** A failed step ends the ship only when the steps after it could say
+nothing true about the change. Every other step runs whether an earlier one failed or not, and the brief holds
+each failure under the name of its step, with what that step printed. So a change that breaks a rule, fails a
+test and misses a `Check:` line gets all three in one brief, and the ship is one attempt, however many of its
+steps failed (`rail docs retries`).
+
+These steps end the ship, and the steps after them are `not_run`:
+
+| Step | Why nothing runs after it |
+|---|---|
+| The rebase, on a conflict | The change is not on the base branch yet, so every check would read code that is not what merges |
+| The setup of a project (`setup:NAME`), whether the fix step or `verify` runs it | Nothing of the project is installed, so its commands, the `Check:` lines and the sensors would fail for that alone. What failed before the setup in the same ship is still in the brief |
+| `ticket-lint` | The ticket is wrong, or its contract differs from the accepted one: the checks would hold the change against a contract that does not stand |
+| `assumptions` | An open ASSUMED row is work that comes before the build, and it has a brief of its own |
+| `scope` | A file outside `scope_paths` has to leave the change, and every later result would be about a change that still holds it |
+| `size`, when it offers the split | Nothing failed, and the agent decides about the split first (below). Only a ship with no failure so far offers it |
+| `dependencies` | A dependency that failed its lookup must not be installed, and every step after this one runs the project's commands, which install it |
+
+These steps end nothing: `rules`, `migration`, `doc-lint`, each part of each project's `verify`, `[commands]
+verify`, the check of a revert, each `Check:` line, and `sensors`, where each sensor runs even when another
+could not. One kind of sensor is left out: a sensor that measures what the tests ran has nothing to measure
+after tests that failed, so it waits for a ship whose tests pass (`rail docs sensors`). The product step runs only when every step before it passed: starting the product is the dearest
+check, and a product built from code that fails `verify` would mostly fail for the reason `verify` named. Once
+it runs, it drives every surface, also after one of them failed. The triage and the review wait for a ship
+with no failure. `rail ci` runs the same steps the same way, and its answer lists every failure.
 
 **Over the size cap, a split is offered.** When an AUTO ticket's change is over `[size] cap` and no file on a
 kind's paths made it PERSON, its first such ship stops at `size` with a `SPLIT` task and
@@ -195,15 +222,15 @@ local cache, and the next `rail work` or `rail advance` writes it once the rebas
 `RED_CHECK`, `ANSWER_FINDINGS`), when the run ended `done`, `rail work` commits the work as `advance` would and
 runs the ship's checks on it itself: every step from `ticket-lint` to `sensors`. It leaves out the rebase, the
 split offer, the second run that names a flake, the product step and the triage. It writes no `step` event, so
-nothing it finds is an attempt. When a step fails, the same worker session goes on with a brief that holds the
-step and its output, and the checks run again after it, at most `[worker] mend_rounds` times (2). With 0,
+nothing it finds is an attempt. When steps fail, the same worker session goes on with a brief that holds each
+failed step and its output, and the checks run again after it, at most `[worker] mend_rounds` times (2). With 0,
 `rail work` runs no check.
 
-No further run starts when the failure is not the worker's to mend (the machine could not start the command,
+No further run starts when no failure is the worker's to mend (the machine could not start the command,
 a declared tool is out of reach, or `verify` fails on the base branch too), when the ticket or the day is over
 its budget, or when under a minute of `[worker] timeout_minutes` is left: the runs of one `rail work` share
 that wall clock, and the time of the checks comes on top of it. Each run has its own `worked` event. Its
-`checked` is `pass` or the step that failed after the run, and `mends` is the step a further run was started
+`checked` is `pass` or the steps that failed after the run, and `mends` is the steps a further run was started
 on. `rail stats` counts both.
 
 Why the engine runs them: the build guide asks the worker to run the checks before it stops, and in 30 model

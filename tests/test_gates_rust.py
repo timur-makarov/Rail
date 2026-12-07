@@ -160,7 +160,8 @@ class RustGates(Sample):
         self.assertIn("    items.sort();\n", text)
         self.assertIn("    return x as u64;\n", text)
         # verify fails for the `return` the change wrote, which clippy's lint part reports
-        self.assertEqual([s["step"] for s in shipped["steps"] if s.get("result") == "fail"], ["verify:crates/notes"])
+        self.assertEqual([(s["step"], s["detail"]) for s in shipped["steps"] if s.get("result") == "fail"][0],
+                         ("verify:crates/notes", "lint: exit 101"))
 
 
 

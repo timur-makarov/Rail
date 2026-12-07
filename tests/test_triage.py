@@ -132,12 +132,12 @@ class Triage(RailTest):
                      "Remove the marked line, or amend the contract so that it asks for it.",
                      "then run: rail advance 1"):
             self.assertIn(line, brief)
-        self.assertEqual(stopped["action"]["facts"]["triage"], {
+        self.assertEqual(stopped["action"]["facts"]["triage"], [{
             "question": "Q1", "type": "marked", "ask": "Does the contract ask for the marked line?",
             "fact": "src/calc.py:2 says return a + b  # ASK", "answer": "not-asked",
             "means": "nothing in the contract asks for the line.",
             "reason": "The contract has one check, and it does not read the comment.",
-            "told": "Remove the marked line, or amend the contract so that it asks for it."})
+            "told": "Remove the marked line, or amend the contract so that it asks for it."}])
         self.assertEqual(p.rail("next")["action"]["brief"], brief)  # a fresh worker reads the same from the journal
 
         # Shipped again with nothing changed, the answer stands: the step fails with no second run.
@@ -219,7 +219,7 @@ class Triage(RailTest):
         stopped = p.rail("advance", "1", expect=3)
         self.assertEqual([(s["detail"], s["result"]) for s in steps(p)],
                          [("Q1 marked: harmless", "pass"), ("Q2 marked: not-asked", "fail")])
-        self.assertEqual(stopped["action"]["facts"]["triage"]["question"], "Q2")
+        self.assertEqual([x["question"] for x in stopped["action"]["facts"]["triage"]], ["Q2"])
 
     def test_triage_has_a_command_and_a_model_of_its_own_when_the_config_names_them(self):
         from railtest import CONFIG, FAKE

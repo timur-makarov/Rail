@@ -97,6 +97,13 @@ nothing.
 - **A line no test can reach** is deleted. Where the code cannot do without it (a guard the compiler or the
   linter asks for), it stays with a `SENSOR(NN): why` comment on it, as for any sensor, and a triage run judges
   the reason against the ticket (`rail docs triage`).
+- **After tests that failed, the sensor is left out of that ship.** It measures which lines the tests ran,
+  and tests that fail measure nothing; `verify` has put their failure in the brief already. The `sensors` step
+  then says `left out, since the tests failed: python-untested`, and the sensor runs at the next ship whose
+  tests pass. The engine knows that a project's tests failed from the `tests` part of the project's verify, or
+  from the one command a `[[projects]]` entry gives it. In its profile such a sensor says `runs_tests = true`.
+  Where only `[commands] verify` runs the tests, the engine can't tell which of its commands failed, and the
+  sensor runs.
 - **Tests that fail with coverage on** are "could not run", not a pass: `verify` passed the same tests
   without it, so the cause is the measuring, and the sensor prints the tests' output.
 - **A line counts as run when any part of it ran.** A condition on one line with its body is run when the
@@ -348,9 +355,10 @@ The same was then done on two more projects, six tickets each, twice (2026-11-29
   - In two, the change edited an old test. The triage run answered `lost`, the worker added the changed
     behaviour to its own Done Contract, and the next answer was `contract`. A contract the worker amends is
     on the pull request's "Read these" (`rail docs triage`).
-  - One run excused five findings at once. A triage run answers one question, and a stopping answer sends
-    the change back, so the five were answered over four ships: five rounds, a stuck diagnosis and 1.50
-    dollars, against 0.25 to 0.70 for the six others.
+  - One run excused five findings at once. A triage run answers one question, and at the time a stopping
+    answer sent the change back at once, so the five were answered over four ships: five rounds, a stuck
+    diagnosis and 1.50 dollars, against 0.25 to 0.70 for the six others. Since then every open question about
+    a patch is answered before the change goes back (`rail docs triage`); that has not been run with a model.
 - The engine changed while these ran. Ten of the toolz runs had the run of the new tests against the old
   code (`rail docs triage`): the tests failed there in every one, as they should, so `new-test` was not
   raised. Six had `python-untested` and `python-undeclared`: neither reported a line.
@@ -456,8 +464,10 @@ fix = "Say it another way."
 ## How the step works
 
 **One step, last.** `sensors` runs after `checks`, at ship and in CI, so `verify` and the Done Contract speak
-first. Each sensor whose `paths` the change touches runs in the ticket's worktree, through the same shell and
-within the same `timeout_secs` as a check. A failure counts toward the retry budget like any step
+first. It runs whether they passed or not: one ship gives every failure it can (`rail docs loop`). Each sensor
+whose `paths` the change touches runs in the ticket's worktree, through the same shell and within the same
+`timeout_secs` as a check. A sensor that could not run, ran out of time or printed nothing the engine can read
+does not end the step: the others still run, and the step's output names it beside their violations. A failure counts toward the retry budget like any step
 (`rail docs retries`). With no sensor due, the step is not run, and a project with every sensor off has no
 such step. A language's sensor runs in each project of that language the change touches, in the project's folder.
 
