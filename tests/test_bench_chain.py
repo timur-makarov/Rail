@@ -15,8 +15,10 @@ class Prove(BenchTest):
         self.assertIn("calc: ok", out)
         with open(os.path.join(self.results, "prove", "calc", "prove.json")) as f:
             proof = json.load(f)
-        self.assertEqual([(p["this"]["passed"], p["this"]["total"]) for p in proof["parts"]], [(2, 2), (2, 2)])
-        self.assertEqual(proof["parts"][1]["regression"]["passed"], 2)
+        self.assertEqual([(p["this"]["passed"], p["this"]["total"]) for p in proof["parts"]], [(3, 3), (2, 2)])
+        # the test that skips itself after checkpoint 1 counts neither way in the regression
+        self.assertEqual(proof["parts"][1]["regression"], {"passed": 2, "total": 2, "score": 1.0, "files": [1]})
+        self.assertEqual(proof["parts"][1]["files"]["1"]["skipped"], 1)
 
     def test_a_reference_that_fails_its_tests_is_not_proved_and_not_picked(self):
         path = os.path.join(self.problems, "calc", "solutions", "checkpoint_2", "calc.py")
@@ -42,7 +44,7 @@ class Chain(BenchTest):
         self.bench("run", "--problems", "calc", "--arms", "fake-plain", "--fake-plan", self.plan())
         one, two = self.part(1), self.part(2)
         self.assertEqual((one["status"], one["grade"]["this"]["passed"], one["grade"]["this"]["total"]),
-                         ("done", 2, 2))
+                         ("done", 3, 3))
         self.assertEqual(two["grade"]["files"]["1"]["passed"], 2)
         self.assertEqual((two["grade"]["this"]["score"], two["grade"]["regression"]["score"]), (1.0, 1.0))
         self.assertFalse(two["tainted"])

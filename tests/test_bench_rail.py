@@ -30,7 +30,7 @@ class Rail(BenchTest):
         self.bench("run", "--problems", "calc", "--arms", "fake-rail", "--fake-plan", plan, timeout=1800)
         for n in (1, 2):
             p = self.part(n, arm="fake-rail")
-            self.assertEqual((p["status"], p["agent"]["merged"], p["grade"]["this"]["passed"]), ("done", True, 2))
+            self.assertEqual((p["status"], p["agent"]["merged"], p["grade"]["this"]["passed"]), ("done", True, (3, 2)[n - 1]))
             self.assertEqual(p["agent"]["tickets"], [n])
             self.assertEqual({k: v["usd"] for k, v in p["agent"]["seats"].items()}, {"worker": 0.5, "review": 0.02})
             self.assertEqual(p["agent"]["usd"], 0.52)

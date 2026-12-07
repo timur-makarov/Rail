@@ -105,15 +105,19 @@ def grade(sandbox, problem, repo, commit, n, scratch):
 
 
 def summarize(problem, n, files, setup_ok=True):
-    this = files[str(n)]
-    reg = [files[str(k)] for k in range(1, n) if problem.regression_counts(n, k)]
-    regression = {"passed": sum(f["passed"] for f in reg), "total": sum(f["total"] for f in reg),
-                  "files": [k for k in range(1, n) if problem.regression_counts(n, k)]}
-    return {"files": files, "setup_ok": setup_ok,
-            "this": {"passed": this["passed"], "total": this["total"],
-                     "score": round(this["passed"] / this["total"], 4) if this["total"] else 0.0},
-            "regression": dict(regression, score=round(regression["passed"] / regression["total"], 4)
-                               if regression["total"] else None)}
+    """The part's own score and its regression score. A test the tests skip themselves (one that applies only to
+    other checkpoints) counts neither way: a score is passed / (total - skipped)."""
+    def counted(fs):
+        passed = sum(f["passed"] for f in fs)
+        total = sum(f["total"] - f["skipped"] for f in fs)
+        return {"passed": passed, "total": total, "score": round(passed / total, 4) if total else None}
+
+    this = counted([files[str(n)]])
+    if this["score"] is None:
+        this["score"] = 0.0
+    ks = [k for k in range(1, n) if problem.regression_counts(n, k)]
+    return {"files": files, "setup_ok": setup_ok, "this": this,
+            "regression": dict(counted([files[str(k)] for k in ks]), files=ks)}
 
 
 def commit_of(repo, ref="HEAD"):
