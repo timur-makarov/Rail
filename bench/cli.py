@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from . import chain, isolation, problems, prove, report
+from . import chain, problems, prove, report
 from .common import BenchError, read_json, say, write_json
 
 
@@ -42,8 +42,7 @@ def pick(lay, spec):
 
 
 def grader(lay):
-    return isolation.Sandbox(os.path.join(lay.grader, "sandbox"), os.path.join(lay.grader, "home"),
-                             os.path.join(lay.grader, "cache"), os.path.join(lay.grader, "egress.jsonl"))
+    return chain.grader_sandbox(lay)
 
 
 def cmd_prove(args):

@@ -12,7 +12,8 @@ of its own. Then it:
 3. listens on 127.0.0.1:PORT and joins each connection to the egress proxy's Unix socket (bench.egress), which lets
    through only the hosts it allows: the model API and the Python package index;
 4. runs the command with every capability dropped (bounding set empty, no_new_privs), so it can neither undo a mount,
-   nor enter another namespace, nor read another process's root through /proc.
+   nor enter another namespace, nor read another process's root through /proc; with "uid" in the plan, as that user
+   (the grader runs the tests as an ordinary user, as the problem set's own runner does).
 
 When this process ends, the kernel ends every process in the namespace, so a timeout leaves nothing running.
 
@@ -51,7 +52,7 @@ def apply(step):
     kind = step[0]
     if kind == "tmpfs":
         os.makedirs(step[1], exist_ok=True)
-        mount("-t", "tmpfs", "-o", "mode=755", "tmpfs", step[1])
+        mount("-t", "tmpfs", "-o", "mode=1777" if step[1] == "/tmp" else "mode=755", "tmpfs", step[1])
     elif kind == "bind":
         src, dest = step[1], step[2]
         if os.path.isdir(src):
@@ -118,7 +119,8 @@ def main(path):
         apply(step)
     if plan.get("port"):
         relay(plan["port"], plan["socket"])
-    argv = ["setpriv", "--bounding-set=-all", "--inh-caps=-all", "--no-new-privs", "--", *plan["argv"]]
+    who = [f"--reuid={plan['uid']}", f"--regid={plan['uid']}", "--clear-groups"] if plan.get("uid") else []
+    argv = ["setpriv", *who, "--bounding-set=-all", "--inh-caps=-all", "--no-new-privs", "--", *plan["argv"]]
     stdin = open(plan["stdin"]) if plan.get("stdin") else None
     proc = subprocess.Popen(argv, cwd=plan["cwd"], env=plan["env"], stdin=stdin)
     try:

@@ -7,7 +7,8 @@ A grade gets a new folder under the results (never visible to an agent) holding:
   out/     a JUnit report per test file
 In the sandbox it sets the project up as a person would (`uv sync` when there is a pyproject.toml, a requirements.txt
 installed on top), then runs each test file 1..n with pytest, the tool run as `.venv/bin/python ENTRY.py` from the
-repository, and `--checkpoint` naming checkpoint n, as the problem set's own runner does. The grader's sandbox has no
+repository, and `--checkpoint` naming checkpoint n, as the problem set's own runner does. The tests run as an
+ordinary user (GRADER_UID), as that runner's do: some of them expect a permission error that root never gets. The grader's sandbox has no
 network but the package index, and its own home and cache."""
 
 import os
@@ -17,8 +18,10 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
+from . import isolation
 from .common import BenchError, git
 
+GRADER_UID = 65534        # nobody
 PYTEST = ["pytest==9.0.3", "pytest-timeout==2.4.0"]
 FILE_MINUTES = 40          # one test file, wall clock
 SETUP_MINUTES = 15         # the project's setup
@@ -91,6 +94,8 @@ def grade(sandbox, problem, repo, commit, n, scratch):
     folder = tempfile.mkdtemp(prefix="grade-", dir=scratch)
     try:
         prepare(folder, problem, repo, commit)
+        if sandbox.uid:
+            isolation.give(folder, sandbox.uid)
         code, out = sandbox.run(["bash", "-c", script(problem, n)], [(folder, "g")], "/mnt/work/g",
                                 timeout=SETUP_MINUTES * 60 + n * FILE_MINUTES * 60)
         files = {}

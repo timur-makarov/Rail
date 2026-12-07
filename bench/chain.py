@@ -222,13 +222,19 @@ class Chain:
                 "seats": {"agent": cost}}
 
 
+def grader_sandbox(layout):
+    """The grader's sandbox: its own home and cache, the tests run as an ordinary user."""
+    return isolation.Sandbox(os.path.join(layout.grader, "sandbox"), os.path.join(layout.grader, "home"),
+                             os.path.join(layout.grader, "cache"), os.path.join(layout.grader, "egress.jsonl"),
+                             uid=grademod.GRADER_UID)
+
+
 def run_all(layout, problems, arm_specs, runs, jobs, limit=0, limits=None, fake_plan=None):
     """Every (problem, arm, run) chain, `jobs` at a time. Returns the reason the driver stopped early, or None."""
     import concurrent.futures
 
     stop = threading.Event()
-    grader = isolation.Sandbox(os.path.join(layout.grader, "sandbox"), os.path.join(layout.grader, "home"),
-                               os.path.join(layout.grader, "cache"), os.path.join(layout.grader, "egress.jsonl"))
+    grader = grader_sandbox(layout)
     todo = [(p, armsmod.Arm(a), r) for r in range(1, runs + 1) for p in problems for a in arm_specs]
     for p in {t[0].name: t[0] for t in todo}.values():
         project.start(layout.starts, p)

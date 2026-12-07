@@ -47,12 +47,16 @@ def ca_bundle():
 class Sandbox:
     """One egress proxy and the settings every command of one chain runs with."""
 
-    def __init__(self, folder, home, cache, log_path, allowed=egress.ALLOWED):
+    def __init__(self, folder, home, cache, log_path, allowed=egress.ALLOWED, uid=None):
         if not available():
             raise BenchError("the sandbox needs Linux, root, unshare, setpriv and mount")
         self.folder, self.home, self.cache = folder, home, cache
+        self.uid = uid
         for d in (folder, home, cache):
             os.makedirs(d, exist_ok=True)
+        if uid:
+            give(home, uid)
+            give(cache, uid)
         # The socket's folder is short and outside /tmp, which the sandbox hides: a Unix socket path has 107 bytes.
         self.sock_dir = tempfile.mkdtemp(prefix="rb-", dir="/run" if os.access("/run", os.W_OK) else None)
         os.chmod(self.sock_dir, 0o700)
@@ -99,7 +103,7 @@ class Sandbox:
             full[TOKEN_ENV] = token
         full.update(env or {})
         return {"mounts": mounts, "port": PORT, "socket": "/mnt/egress/egress.sock", "env": full, "cwd": cwd,
-                "argv": argv}
+                "argv": argv, "uid": self.uid}
 
     def run(self, argv, binds, cwd, env=None, stdin=None, stdout=None, timeout=None):
         """Run argv in the sandbox. binds: [(folder, NAME[, "ro"])], each seen at /mnt/work/NAME, or at NAME when it
@@ -126,3 +130,13 @@ class Sandbox:
         finally:
             os.unlink(plan_path)
         return code, out or ""
+
+
+def give(folder, uid):
+    """Make a folder and everything in it the user's, so a sandbox that runs as that user can write there."""
+    for base, dirs, files in os.walk(folder):
+        for name in [base, *(os.path.join(base, x) for x in dirs + files)]:
+            try:
+                os.lchown(name, uid, uid)
+            except FileNotFoundError:
+                pass
