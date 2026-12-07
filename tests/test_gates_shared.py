@@ -111,6 +111,9 @@ class Semgrep(Gate):
         folder = os.path.join(self.tmp, "repo")
         os.makedirs(folder)
         subprocess.run(["git", "init", "--quiet"], cwd=folder, check=True)
+        # A sensor compares with a commit, so the folder has one: without it the scan says it can check nothing.
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet",
+                        "--allow-empty", "-m", "start"], cwd=folder, check=True)
         with open(os.path.join(folder, "run.py"), "w") as f:
             f.write('import os\n\nos.system("ls")\n')
         env = {k: v for k, v in os.environ.items() if k != "RAIL_SEMGREP_RULES"}
