@@ -24,6 +24,8 @@ from . import grade as grademod
 from . import isolation, project, railarm, taint, usage
 from .common import BENCH, BenchError, now_iso, read_json, rmtree, say, write, write_json
 
+# Grades at once: some hidden tests time a process, and a machine busy with many grades makes them fail by chance.
+GRADING = threading.Semaphore(2)
 BUILD = {".venv", "__pycache__", ".pytest_cache", ".ruff_cache", "node_modules", ".mypy_cache"}
 
 
@@ -161,8 +163,9 @@ class Chain:
             self.save_state(n)
             write_json(self.part_path(n, ".agent"), agent)
         try:
-            g = grademod.grade(self.grader, self.problem, self.repo if os.path.isdir(self.repo) else
-                               self.unpacked(n), agent["commit"], n, self.layout.scratch)
+            with GRADING:
+                g = grademod.grade(self.grader, self.problem, self.repo if os.path.isdir(self.repo) else
+                                   self.unpacked(n), agent["commit"], n, self.layout.scratch)
         except BenchError as e:
             self.fail(n, f"grade: {e}")
             return False
@@ -256,3 +259,24 @@ def run_all(layout, problems, arm_specs, runs, jobs, limit=0, limits=None, fake_
     finally:
         grader.close()
     return stopped[0] if stopped else ("stopped" if stop.is_set() else None)
+
+
+def regrade(layout, problem, arm_label, run, n, grader):
+    """Grade part n of a finished run again from its saved state, with no agent: the grader's own noise. Returns
+    (the first grade, the new one)."""
+    import tempfile
+    folder = os.path.join(layout.runs, problem.name, arm_label, f"run-{run}")
+    first = read_json(os.path.join(folder, f"part-{n}.json"))
+    if not first or first.get("status") != "done":
+        return None
+    tmp = tempfile.mkdtemp(prefix="regrade-", dir=layout.scratch)
+    try:
+        with tarfile.open(os.path.join(folder, "state", f"part-{n}.tgz")) as tar:
+            tar.extractall(tmp, filter="tar")
+        with GRADING:
+            again = grademod.grade(grader, problem, os.path.join(tmp, "repo"), first["agent"]["commit"], n,
+                                   layout.scratch)
+    finally:
+        rmtree(tmp)
+    return first["grade"], again
+

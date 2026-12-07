@@ -104,6 +104,36 @@ def cmd_run(args):
     return 0
 
 
+def cmd_regrade(args):
+    """Grade finished parts again from their saved state, with no agent, and print both scores: how much of a spread
+    between runs is the grader's own."""
+    lay = layout(args)
+    sandbox = grader(lay)
+    jobs = []
+    for p in pick(lay, args.problems):
+        for run in range(1, args.runs + 1):
+            for n in range(1, len(p) + 1):
+                jobs.append((p, run, n))
+    try:
+        def one(job):
+            p, run, n = job
+            got = chain.regrade(lay, p, args.arm, run, n, sandbox)
+            if got:
+                a, b = got
+                print(f"{p.name} run-{run} cp{n}: {a['this']['passed']}/{a['this']['total']} then"
+                      f" {b['this']['passed']}/{b['this']['total']}; regression {a['regression']['passed']} then"
+                      f" {b['regression']['passed']}", flush=True)
+                return a["this"]["passed"] != b["this"]["passed"] or a["regression"]["passed"] != b["regression"]["passed"]
+            return False
+
+        with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+            changed = sum(pool.map(one, jobs))
+    finally:
+        sandbox.close()
+    print(f"{changed} parts graded differently")
+    return 0
+
+
 def cmd_report(args):
     lay = layout(args)
     results, left = report.load(lay.runs)
@@ -148,6 +178,11 @@ def parser():
     v.add_argument("--jobs", type=int, default=6)
     v.add_argument("--limit", type=int, default=0, help="only the first N parts of every problem")
     v.add_argument("--fake-plan", help="the fake agent's plan, for the fake arms")
+    v = sub.add_parser("regrade", help="grade finished parts again from their saved state: the grader's own noise")
+    v.add_argument("--problems", required=True)
+    v.add_argument("--arm", required=True, help="the arm's label, as the runs folder names it")
+    v.add_argument("--runs", type=int, default=1)
+    v.add_argument("--jobs", type=int, default=2)
     v = sub.add_parser("report", help="scores, spread, regression, cost; with two arms their paired difference")
     v.add_argument("--arms", help="the arms' labels, comma-separated, as the runs folder names them")
     v.add_argument("--json", action="store_true")

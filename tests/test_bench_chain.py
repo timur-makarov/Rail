@@ -140,3 +140,10 @@ class Chain(BenchTest):
         self.assertEqual(self.part(1)["status"], "done")
         self.assertIsNone(self.part(2))
         shutil.rmtree(os.path.join(self.results, "runs"))
+
+    def test_regrade_grades_a_finished_part_again_from_its_state(self):
+        self.bench("run", "--problems", "calc", "--arms", "fake-plain", "--fake-plan", self.plan(p2={}))
+        out = self.bench("regrade", "--problems", "calc", "--arm", "fake-plain")
+        self.assertIn("calc run-1 cp1: 3/3 then 3/3", out)
+        self.assertIn("calc run-1 cp2: 0/2 then 0/2; regression 2 then 2", out)
+        self.assertIn("0 parts graded differently", out)
