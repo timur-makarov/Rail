@@ -3,6 +3,7 @@
 import ast
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -209,6 +210,13 @@ class Terms(RailTest):
         self.assertEqual(misused(terms, text), [(2, "human", "person")])
         self.assertEqual(misused(terms, "Its acceptance criteria are the Definition of Done."),
                          [(1, "acceptance criteria", "Done Contract"), (1, "definition of done", "Done Contract")])
+
+    def test_a_page_piped_into_a_reader_that_stops_early_ends_quietly(self):
+        p = self.fixture()
+        done = subprocess.run(".rail/bin/rail docs languages | head -n 1", shell=True, cwd=p.root,
+                              capture_output=True, text=True, env=dict(os.environ, CLAUDE_CODE_REMOTE="true"))
+        self.assertEqual(done.stderr, "")
+        self.assertTrue(done.stdout.strip())
 
     def test_every_term_names_a_page_that_exists_and_rail_docs_prints_the_list(self):
         p = self.fixture()

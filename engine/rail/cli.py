@@ -2913,7 +2913,12 @@ def main(argv=None):
         result, code = github_limit(e), 0
     finally:
         _keep_calls()
-    print(json.dumps(result, indent=2) if as_json else render(result))
+    try:
+        print(json.dumps(result, indent=2) if as_json else render(result), flush=True)
+    except BrokenPipeError:
+        # The reader closed the pipe (`rail docs NAME | head`): what it wanted, it has. Python would complain once
+        # more when it closes its output, so the output goes nowhere from here.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return code
 
 

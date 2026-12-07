@@ -520,9 +520,11 @@ class DenyMore(RailTest):
                         "rm .rail/journal/1-events.jsonl", "sed -i s/fail/pass/ .rail/journal/1-events.jsonl",
                         "sed -Ei s/a/b/ .rail/journal/1-events.jsonl", "sed --in-place s/a/b/ .rail/journal/x",
                         "perl -pi -e 's/a/b/' .rail/journal/1-events.jsonl",
-                        "tee -a .rail/journal/1-events.jsonl < x"):
+                        "tee -a .rail/journal/1-events.jsonl < x", "cat .env, .env.example"):
             self.assertEqual(decide(p, command), "deny", command)
+        # A name in a list comes with the punctuation after it, and is the same name.
         for command in ("cat .env.example", "cp .env.example .env.sample", "cat .rail/journal/1-events.jsonl",
+                        "echo 'paths = [\".env.example\"]' >> x", "echo .env.example, .env.sample: >> x",
                         "grep shipped .rail/journal/*.jsonl", "git show HEAD:.rail/journal/1-review.json",
                         "echo environment > notes.txt", "echo x 2>&1 | tee -a log < .rail/journal/a"):
             self.assertIsNone(decide(p, command), command)
