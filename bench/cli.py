@@ -56,6 +56,8 @@ def cmd_prove(args):
                 return read_json(os.path.join(folder, "prove.json"))
             try:
                 return prove.prove(p, sandbox, folder, lay.starts, lay.scratch)
+            except BenchError as e:
+                return {"problem": p.name, "ok": None, "error": str(e)}
             except Exception as e:  # noqa: BLE001 - one problem's failure is recorded, the others go on
                 result = {"problem": p.name, "ok": False, "error": repr(e)[:2000]}
                 write_json(os.path.join(folder, "prove.json"), result)

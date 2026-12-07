@@ -55,8 +55,12 @@ them, else from the session files the part's runs wrote (`bench/usage.py`).
 After each part the driver, not the agent, runs that checkpoint's hidden tests and every earlier checkpoint's against
 the commit the part left on main, in a clean copy (`git archive`, a new `uv sync`, a `requirements.txt` installed on
 top), with the tool run as `.venv/bin/python ENTRY.py` and `--checkpoint` naming the current checkpoint, as the
-problem set's own runner does. It records passed, failed and total per checkpoint. The regression score counts an
-earlier checkpoint's tests only where the problem says they still hold (`include_prior_tests`).
+problem set's own runner does. As that runner does, the tests run as an ordinary user (some expect a permission
+error root never gets), on Python 3.12 (the start tree's `.python-version`; 3.13 dropped modules some references
+import), with pytest 9.0.3, pytest-timeout and the test dependencies the problem names or its tests import. It records
+passed, failed, skipped and total per checkpoint. A score is passed / (total - skipped): a test that skips itself
+applies to other checkpoints. The regression score counts an earlier checkpoint's tests only where the problem says
+they still hold (`include_prior_tests`).
 
 ## Isolation
 

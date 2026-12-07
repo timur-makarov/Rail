@@ -874,7 +874,7 @@ def stand_ins(text):
                             f'command = "python3 {FAKE_WORKER}"', text)
     text, reviewers = re.subn(r"(?m)^command = '''claude -p --safe-mode .*--json-schema.*$",
                               f'command = "python3 {FAKE}"', text)
-    text, consults = re.subn(r'(?m)^command = "claude -p --safe-mode --effort high .*--tools Read,Grep,Glob"$',
+    text, consults = re.subn(r'(?m)^command = "claude -p --safe-mode --effort high .*--tools Read,Grep,Glob --output-format json"$',
                              f'command = "python3 {FAKE} --consult"', text)
     assert (workers, reviewers, consults) == (1, 1, 1), (workers, reviewers, consults)
     assert "claude -p" not in "\n".join(line.split("#")[0] for line in text.splitlines()), "a model's CLI is left"

@@ -2,16 +2,27 @@
 the bench only when every checkpoint's reference passes all of its own hidden tests and every earlier checkpoint's
 that count (problems.Problem.regression_counts)."""
 
+import fcntl
 import os
 
 from . import grade as grademod
 from . import project
-from .common import commit_all, now_iso, rmtree, say, write_json
+from .common import BenchError, commit_all, now_iso, rmtree, say, write_json
 
 
 def prove(problem, sandbox, folder, starts, scratch):
     """Grade the reference of every checkpoint in a new repository under `folder`. Writes folder/prove.json and
     returns it."""
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "lock"), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise BenchError(f"another driver is proving {problem.name}")
+        return _prove(problem, sandbox, folder, starts, scratch)
+
+
+def _prove(problem, sandbox, folder, starts, scratch):
     repo = os.path.join(folder, "repo")
     rmtree(repo)
     project.create(repo, starts, problem)
