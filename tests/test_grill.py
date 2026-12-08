@@ -98,6 +98,40 @@ class InASession(RailTest):
         self.assertIn("Grilling: '- Channel:' is missing", brief)
         self.assertIn("Grilling Q3: a question with no recommendation was answered", brief)
 
+    def test_a_grilling_time_later_than_now_fails_ticket_lint(self):
+        # Seen on a real ticket: a Started time a quarter of an hour ahead, which makes every time rail stats counts
+        # from it wrong.
+        import datetime
+        p = self.fixture()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        ahead = (now + datetime.timedelta(minutes=15)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        failed = p.add(ticket(body=GRILLING.replace("Started: 2026-11-16T09:12:00Z", f"Started: {ahead}")), expect=None)
+        self.assertEqual(failed["reason"]["code"], "TICKET_LINT")
+        self.assertIn(f"Grilling: Started is {ahead}, which is later than now", failed["action"]["brief"])
+        # A time a moment ahead is another machine's clock, and passes.
+        close = (now + datetime.timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        added = p.add(ticket(body=GRILLING.replace("Confirmed: 2026-11-16T09:31:00Z", f"Confirmed: {close}")))
+        self.assertEqual(added["reason"]["code"], "CLAIM")
+
+    def test_a_row_under_assumptions_that_is_not_in_the_row_form_fails_ticket_lint(self):
+        # Seen on a real ticket: `- ASSUMED (decided for the person ...)`. Only `ASSUMED:` rows are listed in the
+        # brief, so the row was verified by nobody.
+        p = self.fixture()
+        rows = ("\n## Assumptions\n- ASSUMED: add takes two numbers.\n- ASSUMED (decided for the person): None is 0.\n"
+                "- Verified - the callers pass ints.\n- VERIFIED: nobody calls add with strings; grep found none.\n"
+                "The rows above came from the request.\n")
+        failed = p.add(ticket(body=rows), expect=None)
+        self.assertEqual(failed["reason"]["code"], "TICKET_LINT")
+        brief = failed["action"]["brief"]
+        self.assertIn("Assumptions: a row starts with 'ASSUMED:' or 'VERIFIED:', and this one does not:"
+                      " '- ASSUMED (decided for the person): None is 0.'", brief)
+        self.assertIn("'- Verified - the callers pass ints.'", brief)
+        self.assertNotIn("add takes two numbers", brief)
+        self.assertNotIn("The rows above", brief)
+        self.assertEqual(p.add(ticket(body=rows.replace("ASSUMED (decided for the person):", "ASSUMED: decided for the"
+                                                        " person:").replace("Verified -", "VERIFIED:")))["state"],
+                         "accepted")
+
     def test_stats_compare_grilled_tickets_with_the_rest(self):
         p = self.fixture()
         # 1: grilled in a session; the Done Contract changes after acceptance, then it merges.
