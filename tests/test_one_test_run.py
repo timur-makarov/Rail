@@ -147,7 +147,8 @@ class OwnVerify(StandIn):
                          [("pass", "left out, since the [[projects]] entry of api names no tests: python-untested")])
         # rail doctor says it of the project too, before any ship.
         (line,) = [s["detail"] for s in p.rail("doctor", expect=None)["steps"] if s["step"] == "project api"]
-        self.assertIn("; tests: (none named, so the -untested sensor is left out: rail docs sensors)", line)
+        self.assertIn("; tests: (none named, so the -untested sensor is left out: give the entry tests = the command"
+                      " that runs the tests of its verify)", line)
 
     def test_an_entry_that_names_its_tests_has_the_sensor_run_that_command(self):
         p, nn, answer, called = self.shipped('verify = "uv run pytest -q unit"\ntests = "uv run pytest -q unit"\n')

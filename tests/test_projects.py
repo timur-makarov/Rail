@@ -541,7 +541,9 @@ class Uncovered(ShopTest):
                          " requirements-txt | pip-audit --disable-pip --no-deps -r /dev/stdin; }")
         self.assertEqual(found["project web"]["detail"], "typescript, pnpm, a member of the workspace at the root, changed"
                          " by its [[projects]] entry; paths web/**; uses api, lib-typescript; setup: pnpm install"
-                         " --frozen-lockfile --ignore-scripts --filter shop-web... --fail-if-no-match; verify: pnpm test")
+                         " --frozen-lockfile --ignore-scripts --filter shop-web... --fail-if-no-match; verify: pnpm test;"
+                         " tests: (none named, so the -untested sensor is left out: give the entry tests = the command"
+                         " that runs the tests of its verify)")
         self.assertEqual(found["coverage"]["detail"], "inside no project, and not answered about yet: design/ (.svg,"
                          " README); infra/ (.tf). No check reads these files. The next ship, or rail next, asks what each"
                          " folder holds")
