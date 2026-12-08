@@ -325,12 +325,13 @@ class GitHub:
     def label(self, number, name):
         self.update(lambda s: next(p for p in s["pulls"] if p["number"] == number)["labels"].append(name))
 
-    def person_merges(self, number):
-        """A person presses the merge button: GitHub squashes with the PR title and description."""
+    def person_merges(self, number, message=None):
+        """A person presses the merge button: GitHub squashes with the PR title and description, or with `message`,
+        as a repository whose default squash message is the list of commits does."""
         pr = self.pr(number)
         env = dict(os.environ, RAIL_FAKE_GITHUB=self.state)
         payload = json.dumps({"merge_method": "squash", "commit_title": f"{pr['title']} (#{number})",
-                              "commit_message": pr["body"]})
+                              "commit_message": pr["body"] if message is None else message})
         subprocess.run([os.path.join(self.bin, "gh"), "api", "--method", "PUT",
                         f"repos/acme/app/pulls/{number}/merge-async", "--input", "-"], input=payload, env=env,
                        capture_output=True, text=True, check=True)

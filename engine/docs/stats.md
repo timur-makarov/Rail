@@ -10,7 +10,10 @@ rail stats --since 2026-01-01   tickets merged on or after that day (UTC)
 rail stats --json               the same numbers, under "stats"
 ```
 
-A ticket counts once its squash commit is on the base branch. It counts under the tier it merged with, so
+A ticket counts once its squash commit is on the base branch. The engine's own merge names the ticket in the
+commit (`Ticket: NN`). A person's merge with GitHub's button does too when the repository's squash message is
+the pull request's description, which `rail doctor` asks for; where it is not, the ticket still counts, and its
+merge is the last commit of the base branch that changed its journal. It counts under the tier it merged with, so
 a ticket that became PERSON at ship is a PERSON ticket. A revert takes a ticket's journal off the base branch
 with its code, so for a reverted ticket the journal is read from its squash commit.
 
@@ -87,7 +90,7 @@ PERSON tickets where the person changed nothing, by why they were PERSON: access
 | `the reviewer read it` | Tickets with at least one `review` run |
 | `merged with no review` | The rest: every changed file was in `[review] skip_paths`, or no product file changed. The sweep reads these afterwards |
 | `no person acted` | AUTO tickets with no approval by a person, no continued wait, and no finding a person decided |
-| `shipped on the first try` | Tickets where no ship step failed before the first ship. A red base doesn't count against a ticket |
+| `shipped on the first try` | Tickets where no ship step failed before the first ship, a step that could not run included: that ship did not ship either. A ship that failed for a red base alone doesn't count against a ticket |
 | `reverted afterwards` | Tickets whose squash commit a later commit on the base branch reverts: one whose message says `This reverts commit <sha>.` (what `git revert` writes), `Reverts owner/repo#N` (what GitHub's Revert button writes), where N is the ticket's pull request, or the trailer `Reverts: <sha>` (what a revert ticket's squash carries, `rail docs tickets`) |
 | `median claim to merge` | From the first claim to the squash commit |
 | `Every check already green on the base` | Of the tickets with a `base_checks` event, those where every `Check:` line passed on the base before any work (`rail docs loop`) |

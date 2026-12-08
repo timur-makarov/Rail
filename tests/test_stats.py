@@ -147,6 +147,42 @@ class Stats(RailTest):
         self.assertEqual((row["merged"], row["median_minutes"]), (1, None))
 
 
+class FirstTry(RailTest):
+    def test_a_ship_that_stopped_at_a_step_that_could_not_run_is_no_first_try(self):
+        stats = engine_stats()
+
+        def first_try(*steps):
+            events = [{"event": "step", "result": "fail", "ship": "1", **step} for step in steps]
+            shipped = {"event": "shipped", "ship": "2"}
+            return stats._first_try(SimpleNamespace(events=[*events, shipped]), [shipped])
+
+        self.assertTrue(first_try())
+        self.assertFalse(first_try({"step": "checks", "status": "ran"}))
+        # The first ship did not ship, whoever is at fault: the machine could not start a sensor.
+        self.assertFalse(first_try({"step": "sensors", "status": "could_not_run", "counted": False}))
+        # A ship that failed for a red base alone is not held against the ticket, nor is a `Check:` line of that ship.
+        self.assertTrue(first_try({"step": "verify", "status": "ran", "counted": False, "detail": "red base"},
+                                  {"step": "checks", "status": "ran", "counted": False}))
+        self.assertFalse(first_try({"step": "verify", "status": "ran", "counted": False, "detail": "red base"},
+                                   {"step": "rules", "status": "ran"}))
+
+    def test_a_ticket_a_person_merged_with_githubs_own_squash_message_is_counted(self):
+        # A repository whose default squash message is the list of commits: the person's merge names no ticket.
+        a, b, github = self.github_pair()
+        a.add(ticket())
+        a.rail("next")
+        a.fix_calc("1")
+        a.rail("advance", "1")
+        github.ci("1-fix-add", "success")
+        github.person_merges(1, message="* 1: add ticket: Fix add\n\n* 1: ship\n")
+        self.assertEqual(a.rail("next")["reason"]["code"], "NO_WORK")
+        self.assertEqual(a.rail("status")["tickets"][0]["state"], "merged")
+        answer = a.rail("stats")
+        found = answer["stats"]
+        self.assertEqual((found["merged"], found["left_out"], found["tiers"]["AUTO"]["merged"]), (1, 0, 1), answer["text"])
+        self.assertNotIn("Not counted", answer["text"])
+
+
 def engine_stats():
     """The stats module of the engine the launcher under test runs."""
     engine()
