@@ -116,7 +116,10 @@ def journal_tokens(event):
     for key in ("tokens", "usage"):
         value = event.get(key)
         if isinstance(value, dict):
-            if any(k in value for k in TOKENS):
+            if any(k in value for k in (*TOKENS, "in", "out")):
+                # the journal's names: in, out, cache_read, cache_write
+                value = dict(value, input=value.get("input", value.get("in")),
+                             output=value.get("output", value.get("out")))
                 return {k: int(value.get(k) or 0) for k in TOKENS}
             return tokens_of(value)
     return None

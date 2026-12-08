@@ -3,8 +3,9 @@ inside the network namespace) and speaks HTTP CONNECT. A CONNECT to an allowed h
 machine's own HTTPS proxy when it has one ($HTTPS_PROXY), else directly; anything else is answered 403. It never sees
 inside a tunnel. Each CONNECT is logged as one JSON line: host, port, allowed.
 
-The allowed hosts are the model API and the Python package index, so an agent can call its model and add a package,
-and cannot reach a forge, a web page or the problem set."""
+The allowed hosts are the model API, the Python package index and deps.dev (where Rail's ship looks up each dependency
+a change adds), so an agent can call its model and add a package, and cannot reach a forge, a web page or the problem
+set."""
 
 import json
 import os
@@ -14,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-ALLOWED = ("api.anthropic.com", "pypi.org", "files.pythonhosted.org")
+ALLOWED = ("api.anthropic.com", "pypi.org", "files.pythonhosted.org", "api.deps.dev")
 
 
 def upstream_proxy():

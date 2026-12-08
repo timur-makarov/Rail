@@ -1,5 +1,5 @@
 """The sandbox, probed by the fake agent from inside: the problem set, the results, other runs and this machine's
-sessions are not there; the network reaches the package index and nothing else; the agent cannot undo it."""
+sessions are not there; the network reaches the model API, the package index and deps.dev, and nothing else; the agent cannot undo it."""
 
 import json
 import os

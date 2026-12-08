@@ -244,6 +244,7 @@ def costs(repo, numbers, home, since, kept=None):
             t = usage.journal_tokens(e)
             if t is None:
                 journal_tokens = False
+                s["runs_without_tokens"] = s.get("runs_without_tokens", 0) + 1
             else:
                 s["tokens"] = usage.add(s["tokens"], t)
     sessions = usage.sessions_usage(home, since)

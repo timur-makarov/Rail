@@ -34,6 +34,12 @@ class Rail(BenchTest):
             self.assertEqual(p["agent"]["tickets"], [n])
             self.assertEqual({k: v["usd"] for k, v in p["agent"]["seats"].items()}, {"worker": 0.5, "review": 0.02})
             self.assertEqual(p["agent"]["usd"], 0.52)
+            # the journal records the worker's tokens; the fake reviewer reports none, so the part's total is read
+            # from the session files (the fake agent writes none)
+            self.assertEqual(p["agent"]["tokens_from"], "session files")
+            self.assertEqual(p["agent"]["seats"]["review"]["runs_without_tokens"], 1)
+            self.assertEqual(p["agent"]["seats"]["worker"]["tokens"],
+                             {"input": 100, "output": 20, "cache_read": 1000, "cache_write": 50})
         self.assertEqual(self.part(2, arm="fake-rail")["grade"]["regression"]["passed"], 2)
         with open(os.path.join(self.chain_dir("fake-rail"), "logs", "part-1", "ticket.md")) as f:
             self.assertIn("- Check: `uv run pytest -q`", f.read())

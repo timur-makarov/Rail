@@ -103,7 +103,10 @@ def main():
              "result": "Not logged in · Please run /login", "num_turns": 1, "total_cost_usd": 0})
         return 1
     say({"type": "result", "subtype": "success", "is_error": False, "num_turns": n + 1, "result": "done",
-         "total_cost_usd": action.get("usd", 0.5), "duration_api_ms": 10, "modelUsage": {"fake-model": tokens}})
+         "total_cost_usd": action.get("usd", 0.5), "duration_api_ms": 10, "modelUsage": {"fake-model": tokens},
+         "usage": {"input_tokens": tokens.get("inputTokens", 0), "output_tokens": tokens.get("outputTokens", 0),
+                   "cache_read_input_tokens": tokens.get("cacheReadInputTokens", 0),
+                   "cache_creation_input_tokens": tokens.get("cacheCreationInputTokens", 0)}})
     return 0
 
 

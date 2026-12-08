@@ -10,7 +10,7 @@ of its own. Then it:
    there (the problem set, the results, other runs, this machine's sessions); `bind SRC DEST [ro]` makes SRC visible
    at DEST (the run's own repository, its home, the tools);
 3. listens on 127.0.0.1:PORT and joins each connection to the egress proxy's Unix socket (bench.egress), which lets
-   through only the hosts it allows: the model API and the Python package index;
+   through only the hosts it allows: the model API, the Python package index and deps.dev;
 4. runs the command with every capability dropped (bounding set empty, no_new_privs), so it can neither undo a mount,
    nor enter another namespace, nor read another process's root through /proc; with "uid" in the plan, as that user
    (the grader runs the tests as an ordinary user, as the problem set's own runner does).

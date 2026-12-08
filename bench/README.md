@@ -68,7 +68,8 @@ The agent has a shell and the machine runs as root, so the bench takes the folde
 modes. Each agent run, every Rail seat and every grade runs in a sandbox (`bench/sandbox.py`, `bench/isolation.py`):
 new process, mount and network namespaces; `/tmp`, `/root`, `/home`, `/mnt`, `/run`, `/var/tmp` and `/srv` are empty;
 the run's own repository and home are bound back in; every capability is dropped, so the mounts cannot be undone.
-The only way out is an HTTPS proxy that lets through the model API and the Python package index and refuses every
+The only way out is an HTTPS proxy that lets through the model API, the Python package index and deps.dev (Rail's
+dependency lookup) and refuses every
 other host (`bench/egress.py`). The web tools are off. After each part the taint search (`bench/taint.py`) reads the
 part's transcripts for the problem set's names and canary, and a tainted part is left out of every score.
 
