@@ -550,7 +550,9 @@ such step. A language's sensor runs in each project of that language the change 
 **Before the ship.** `rail sensors NN`, or `rail sensors` in the ticket's worktree, runs the same sensors on
 the change as the worktree has it now: edits that are not committed and files git does not track yet count as
 the change. It keeps the same violations the step would, prints them the same way, and records nothing, so it
-is no attempt and writes no event. A worker run started by `rail work` may call it. The build guide asks the
+is no attempt and writes no event. When a sensor rewrote a tracked file, the command puts that file back as it
+was before the sensors ran, edits that are not committed included, and says which sensor did it; a file a
+sensor left behind stays, and the command names it. A worker run started by `rail work` may call it. The build guide asks the
 worker to run it before `rail advance`, as it runs the checks; the step at ship stays the one that counts.
 In 30 model runs no worker ran it (`rail docs guides`), so `rail work` runs the ship's checks itself after
 its worker stops, the sensors among them, and the same worker goes on with what they find, as no attempt

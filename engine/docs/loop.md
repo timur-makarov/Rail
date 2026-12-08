@@ -167,6 +167,16 @@ check, and a product built from code that fails `verify` would mostly fail for t
 it runs, it drives every surface, also after one of them failed. The triage and the review wait for a ship
 with no failure. `rail ci` runs the same steps the same way, and its answer lists every failure.
 
+**The steps leave the worktree as they found it.** `advance` commits the change before the steps run, so
+whatever differs from that commit afterwards was written by a command of `verify`, a `Check:` line, a sensor or
+the product step. When the steps end, the engine puts back each tracked file such a command rewrote and removes
+each file it left behind that git does not ignore, whether the ship passed or failed. The step's detail names
+the files (`rewrote tracked files, which Rail put back: ...`, `left files behind, which Rail removed: ...`), its
+event holds them as `rewrote` and `left_behind`, and the pull request's row of the step says so too. A check
+that changes files is a fault of the project's check: make it write to a temporary folder or to a path
+`.gitignore` names. What a project's `setup` writes is left alone. `rail work`'s own run of the checks and
+`rail ci` do the same.
+
 **Over the size cap, a split is offered.** When an AUTO ticket's change is over `[size] cap` and no file on a
 kind's paths made it PERSON, its first such ship stops at `size` with a `SPLIT` task and
 a `split_offered` event, and the ticket stays `implementing`. Nothing failed: it spends no attempt and doesn't

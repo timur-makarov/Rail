@@ -262,7 +262,19 @@ def untracked(project, cwd):
     return found
 
 
-def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=None):
+def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=None, watch=None):
+    """`_check`, and with `watch` (steps.Watch) what each sensor's command left changed in the worktree: `changed`,
+    [(sensor id, the tracked files it rewrote, the files it left behind)], and `changed_said`, the words for the
+    step's detail."""
+    changes = []
+    found = _check(project, nn, ref, cwd, changed, loose, failed_tests, reports, watch, changes)
+    if found is not None and changes:
+        found["changed"] = changes
+        found["changed_said"] = "; ".join(f"{name} {watch.said(tracked, left)}" for name, tracked, left in changes)
+    return found
+
+
+def _check(project, nn, ref, cwd, changed, loose, failed_tests, reports, watch, changes):
     """Runs the sensors the change touches and keeps what fails it. Returns None with no sensor due, else a dict:
     `passed`; `detail` and `output` when it did not; `status` ("could_not_run" when a tool did not start or crashed);
     `ms`; `excused`, what a SENSOR(NN) comment answered. Every sensor runs, whatever another did: one that checked
@@ -297,6 +309,10 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=
             code, output, ms = run_shell(sensor["command"], there, env_all, configmod.timeout(project.config, "sensors"))
             ms_all += ms
             ran.append({"id": sensor["id"], **({"folder": folder} if folder else {}), "ms": ms})
+            if watch:  # a sensor that runs the project's tests runs code that may write into the worktree
+                tracked, behind = watch.since()
+                if tracked or behind:
+                    changes.append((sensor["id"], tracked, behind))
             if code in (sensor.get("ok_exit") or [0]):
                 continue
             shown = f"$ {sensor['command']}\n{tail(ANSI.sub('', output))}"
@@ -370,7 +386,7 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=
 
 def step(project, nn, ref, cwd, run, patch_id, changed):
     """The `sensors` step, last at ship and in CI. Returns whether it passed."""
-    found = check(project, nn, ref, cwd, changed, failed_tests=run.tests_failed, reports=run.kept)
+    found = check(project, nn, ref, cwd, changed, failed_tests=run.tests_failed, reports=run.kept, watch=run.watch)
     if found is None:
         run.not_run("sensors")  # no receipt at all in a project with no sensor
         return True
@@ -380,8 +396,16 @@ def step(project, nn, ref, cwd, run, patch_id, changed):
     more["sensors"] = found["ran"]
     if found.get("status"):
         more["status"] = found["status"]
-    return run.record("sensors", found["passed"], patch_id, found.get("detail"), found["ms"],
-                      **({"output": found["output"]} if found.get("output") else {}), **more)
+    # The files a sensor's command left changed in the worktree: kept with the event, and named in the receipt.
+    for key, at in (("rewrote", 1), ("left_behind", 2)):
+        paths = sorted({path for change in found.get("changed") or [] for path in change[at]})
+        if paths:
+            more[key] = paths
+    passed = run.record("sensors", found["passed"], patch_id, found.get("detail"), found["ms"],
+                        **({"output": found["output"]} if found.get("output") else {}), **more)
+    if found.get("changed"):
+        run.steps[-1]["detail"] = "; ".join(filter(None, [run.steps[-1].get("detail"), found["changed_said"]]))
+    return passed
 
 
 def markers(project, ref, cwd=None):

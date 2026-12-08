@@ -52,6 +52,7 @@ class Run:
         self.fixed = []      # the files the fix step changed and committed
         self.tests_failed = set()  # the projects whose tests failed in this run of the checks
         self.kept = None     # a folder of this run of the checks: the report of a sensor that ran a verify's tests
+        self.watch = None    # the worktree's uncommitted paths while the checks run in it (Watch)
 
     @property
     def failure(self):
@@ -121,6 +122,84 @@ class Run:
     @property
     def ok(self):
         return not self.failures
+
+
+WATCHED = ("verify", "checks", "sensors", "product")  # the steps that check a change, and are to change nothing
+
+
+class Watch:
+    """A worktree's uncommitted paths, watched while the engine's own checks run in it (verify, the Check: lines,
+    the sensors, the product). A check is to change nothing. One that rewrites a tracked file leaves the worktree
+    dirty, and a dirty worktree reads as work in progress: a ticket that had just shipped was answered with the
+    build brief again. So each command's step names the files it left changed, and after the checks they are put
+    back: a tracked file as the commit has it, and, with `remove`, a file git does not track is removed. Only paths
+    that were not uncommitted when the watch began are touched, so nothing a worker wrote is. A setup command is
+    there to change the worktree: what it leaves is allowed (`allow`)."""
+
+    def __init__(self, cwd, remove=True):
+        self.top = gitx.out(["rev-parse", "--show-toplevel"], cwd)
+        self.remove = remove
+        self.before = set(self._now())
+        self.seen = set(self.before)
+
+    def _now(self):
+        return gitx.dirty(self.top, exclude=[".rail/journal"])
+
+    def _split(self, paths):
+        """(the tracked ones, the others)."""
+        if not paths:
+            return [], []
+        tracked = set(gitx.git(["ls-files", "--cached", "-z", "--", *gitx.literal(paths)], self.top).stdout.split("\0"))
+        return [p for p in paths if p in tracked], [p for p in paths if p not in tracked]
+
+    def since(self):
+        """What the command that just ended left changed, beyond what the commands before it had: (the tracked
+        files it rewrote or deleted, the files it left behind that git does not track)."""
+        new = sorted(p for p in self._now() if p not in self.seen)
+        self.seen.update(new)
+        return self._split(new)
+
+    def allow(self):
+        """What is uncommitted now stays: a setup command just ran."""
+        now = self._now()
+        self.before.update(now)
+        self.seen.update(now)
+
+    def said(self, tracked, left):
+        """What a step's detail says of the files its command left changed, or ""."""
+        return "; ".join(filter(None, [
+            f"rewrote tracked files, which Rail put back: {', '.join(tracked)}" if tracked else "",
+            f"left files behind, {'which Rail removed' if self.remove else 'which are still there'}: {', '.join(left)}"
+            if left else ""]))
+
+    def put_back(self):
+        """After the checks: the worktree as they found it."""
+        tracked, left = self._split(sorted(p for p in self._now() if p not in self.before))
+        for at in range(0, len(tracked), 200):
+            gitx.git(["checkout", "--quiet", "HEAD", "--", *gitx.literal(tracked[at:at + 200])], self.top, check=False)
+        for path in left if self.remove else []:
+            try:
+                os.remove(os.path.join(self.top, path))
+            except OSError:
+                pass
+
+
+def watched(run, step, more):
+    """After one of the engine's own commands ran in a watched worktree: what it left changed, as fields for the
+    step's event (in `more`) and as words for its receipt's detail ("" when it changed nothing). A setup's files
+    stay."""
+    watch = getattr(run, "watch", None)
+    if not watch:
+        return ""
+    if family(step) not in WATCHED:
+        watch.allow()
+        return ""
+    tracked, left = watch.since()
+    if tracked:
+        more["rewrote"] = tracked
+    if left:
+        more["left_behind"] = left
+    return watch.said(tracked, left)
 
 
 def reach_base(project, run, ref="HEAD"):
@@ -195,6 +274,7 @@ def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None,
             run.events.append(event(nn, "flake", step=step, command=command, patch_id=patch_id,
                                     codes=["timeout" if code is None else code, 0], **more))
             shown += f"\n\n{flakes.TOLD}"
+    changed = watched(run, step, more)
     if code == 0 and family(step) == "verify":
         # "It passed" is true of a run that collected no test: the runner's own count is read (rail docs languages).
         tests = counted.counts(output)
@@ -203,8 +283,12 @@ def run_command(project, cwd, nn, step, command, run, patch_id=None, label=None,
         if counted.none_ran(tests):
             return run.record(step, False, patch_id, f"{part}: no test ran" if part else "no test ran", ms,
                               output=f"{shown}\n\n{counted.none_ran(tests)}", signed="no test ran", **more)
-    return run.record(step, code == 0, patch_id, detail, ms, output=shown,
-                      status="could_not_run" if missing else "ran", **more)
+    passed = run.record(step, code == 0, patch_id, detail, ms, output=shown,
+                        status="could_not_run" if missing else "ran", **more)
+    if changed:
+        # In the receipt only: the event's detail names the command, which later readers match it by.
+        run.steps[-1]["detail"] = "; ".join(filter(None, [run.steps[-1].get("detail"), changed]))
+    return passed
 
 
 # --- claim -----------------------------------------------------------------------
@@ -632,11 +716,15 @@ def _stop(run, step):
 
 
 def check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted=None, offer=False, again=False, drive=True):
-    """The checks ship and CI share (`_check`). Afterwards the folder is removed in which a sensor that ran the
-    tests of a verify kept its report for the `sensors` step of the same run."""
+    """The checks ship and CI share (`_check`). Afterwards the worktree is as the checks found it (Watch), and the
+    folder is removed in which a sensor that ran the tests of a verify kept its report for the `sensors` step of the
+    same run."""
     try:
         return _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, again, drive)
     finally:
+        if run.watch:
+            run.watch.put_back()
+            run.watch = None
         if run.kept:
             shutil.rmtree(run.kept, ignore_errors=True)
             run.kept = None
@@ -739,6 +827,8 @@ def _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, 
     if run.new_dependencies and not looked_up and not newdeps.step(project, run, patch_id, run.new_dependencies):
         return _stop(run, "dependencies")
 
+    # From here on the project's own commands run in the worktree, and each is to leave it as it found it.
+    run.watch = Watch(cwd)
     if verify(project, nn, ref, cwd, changed, run, patch_id, again) is None:
         return _stop(run, "verify")  # a project's setup failed: no command of the change says anything true
 
@@ -755,7 +845,16 @@ def _check(project, nn, ticket, ref, cwd, tier, run, patch_id, accepted, offer, 
     # Last: starting the product and driving it is the dearest check, so it waits until everything cheaper has
     # passed. A product built from code that fails `verify` would mostly fail for the reason `verify` named.
     if drive and clean():
+        at = len(run.steps)
         product.step(project, nn, ref, cwd, run, patch_id, changed)
+        # What the product, its seed or a driving check left changed is said at the last step of the product's.
+        more = {}
+        said = watched(run, "product", more)
+        last = next((s for s in reversed(run.steps[at:]) if s.get("status") in TRIED), None)
+        if said and last:
+            last["detail"] = "; ".join(filter(None, [last.get("detail"), said]))
+            next(e for e in reversed(run.events) if e.get("event") == "step"
+                 and family(e.get("step")) == "product").update(more)
     elif drive:
         run.not_run("product")
     return tier if clean() else None
@@ -1163,6 +1262,9 @@ def describe(project, t, ticket, tier, evidence=None):
         said = "could not run" if e.get("status") == "could_not_run" else f"{e.get('status')}, {e.get('result')}"
         if (e.get("step") or "").startswith("product:") and e.get("detail"):
             said += f": {e['detail']}"  # what the surface's driving check left as evidence
+        if e.get("rewrote") or e.get("left_behind"):
+            # A fault of the project's check, which a person should see: a check is to change no file.
+            said += f"; changed files, which Rail put back: {', '.join([*e.get('rewrote', []), *e.get('left_behind', [])])}"
         rows.append(f"| {name} | {said} |")
     from . import readthese
     from .review import Ledger, load_doc, needs_review

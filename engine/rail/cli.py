@@ -2038,12 +2038,19 @@ def cmd_sensors(project, args):
                      | set(sensors.untracked(project, t.worktree)))
     project.use_trees(t.ref)  # a project the change adds has its profile's sensor, as in its ship
     steps.install_tools(project, t.ref, steps.Run(project, t))
-    found = sensors.check(project, t.id, None, t.worktree, changed, loose=True)
+    # A sensor is to change nothing in the worktree: a tracked file one rewrites is put back. A file one leaves
+    # behind stays here, where the worktree holds work that is not committed yet; the ship removes it.
+    watch = steps.Watch(t.worktree, remove=False)
+    try:
+        found = sensors.check(project, t.id, None, t.worktree, changed, loose=True, watch=watch)
+    finally:
+        watch.put_back()
     if found is None:
         return answer(t.id, owner="agent", code="SENSORS", cwd=t.worktree, steps_=[{"step": "sensors", "status": "not_run"}],
                       action={"kind": "rest", "brief": "No sensor runs on the files this change touches so far."})
+    detail = "; ".join(filter(None, [found.get("detail"), found.get("changed_said")]))
     receipt = {"step": "sensors", "status": found.get("status") or "ran", "result": "pass" if found["passed"] else "fail",
-               **({"detail": found["detail"]} if found.get("detail") else {})}
+               **({"detail": detail} if detail else {})}
     # Not tested with a model run: the briefs of this command. No worker in a model run has run it.
     if found["passed"]:
         brief = "The sensors find nothing on the lines this change adds so far. The ship runs them again."
