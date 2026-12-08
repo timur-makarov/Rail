@@ -1632,7 +1632,10 @@ def cmd_next(project, args):
             command = f"gh run watch {run_id} --interval 30 --exit-status; rail next"
             return answer(ci[0].id, ci[0].state, "agent", {"kind": "script", "brief": command, "command": command},
                           "CI_WAIT", took_in, **extra)
-        fresh_push = [f for f in ci if f.forge and f.quiet_minutes < CI_START_MINUTES]
+    # A push GitHub does not show on the pull request yet is looked at again in a moment, like a run not yet started.
+    unseen = [f for f in facts.values() if f.push_unseen and not f.held and first_match(f)[0] == "CI_WAIT"]
+    if ci or unseen:
+        fresh_push = [f for f in ci + unseen if f.forge and f.quiet_minutes < CI_START_MINUTES]
         if fresh_push:
             # Pushed a moment ago and GitHub shows no run yet. Answering "only a person can act" here ends the runner
             # with its own ticket about to go green and nobody left to merge or label it.

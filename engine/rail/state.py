@@ -139,6 +139,7 @@ class Facts:
         forge = getattr(project, "forge", None)
         self.forge = forge if forge is not None and forge.ok else None
         self.ci, self.ci_failing, self.conflict, self.behind, self.pushed = None, [], False, False, None
+        self.push_unseen = False  # the branch is on the remote, and the pull request does not show its head yet
         self.merge_note = project.cache_read("merge", t.id)
         self.red_base = None
         self.sweep = bool(self.ticket) and (self.ticket.get("external_id") or "").startswith("sweep#")
@@ -532,6 +533,10 @@ class Facts:
             self.pr = self.forge.full(self.pr)
             tip = gitx.rev(t.ref, project.root)
             self.pushed = self.pr["head"]["sha"] == tip
+            # GitHub shows a push on the pull request a moment after it took it: the branch is on the remote all the
+            # same, and nothing is left to push.
+            self.push_unseen = bool(not self.pushed and project.remote and t.branch and gitx.rev(
+                f"refs/remotes/{project.remote}/{t.branch}", project.root) == tip)
             self.conflict = self.pr.get("mergeable_state") == "dirty"
             # GitHub takes a while to see a push: a branch that already holds the base's tip is not behind, whatever
             # the pull request still says. Without this the engine rebases it again and again in one command.

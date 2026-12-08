@@ -118,6 +118,22 @@ class Work(RailTest):
         self.assertIn("isn't complete", ran["brief"])
         self.assertEqual(events(p, ref="1-jira-1-fix-add", name="worked")[0]["code"], "TICKET_LINT")
 
+    def test_a_command_the_worker_runs_acts_for_the_session_that_ran_rail_work(self):
+        # The worker's CLI is a session of its own, with an id of its own. The claim is the runner's, and the worker
+        # works on it: an amend it makes is answered as the runner's own would be, not as another session's ticket.
+        p = self.fixture(config=WORK)
+        p.add(ticket())
+        p.rail("next")
+        p.queue_work({"write": {".rail/tickets/1.md": ticket(scope=("src/**", "api/**"))},
+                      "run": ["CLAUDE_CODE_SESSION_ID=worker-session "
+                              + rail_in_worker("amend", "1", shlex.quote("the handler changes too"))]})
+        p.rail("work", "1")
+        ran = p.work_log()[0]["ran"][0]
+        self.assertEqual(ran["code"], 0, ran["output"])
+        self.assertEqual(json.loads(ran["output"])["reason"]["code"], "IMPLEMENT")
+        self.assertEqual(len(events(p, name="amended")), 1)
+        self.assertEqual(events(p, name="claimed")[-1]["session"], "session-a")  # and the claim stays the runner's
+
     def test_inside_a_run_the_engines_moves_refuse(self):
         p = self.fixture(config=WORK)
         p.add(ticket())

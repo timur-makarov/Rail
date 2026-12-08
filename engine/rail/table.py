@@ -1096,6 +1096,10 @@ ROWS = [
                # Not tested with a model run: the sentence for a ticket that has no pull request.
                f"Ticket {f.id} shipped and has no open pull request: run rail next --ticket {f.id}, which opens one."
                if not f.pr_open else
+               # Not tested with a model run: the sentence for a push the pull request does not show yet.
+               f"Ticket {f.id} shipped and its branch is on the remote. GitHub does not show the push on {_pr_of(f)}"
+               f" yet, which takes a moment: run rail next --ticket {f.id} again. There is nothing to push."
+               if f.push_unseen else
                f"Ticket {f.id} shipped; its branch isn't pushed to {_pr_of(f)} yet: run rail advance {f.id}. If that answer"
                " has a `push` step that failed, the remote refuses the push: do what the step says, and don't run"
                " rail advance again until the two branches agree."),

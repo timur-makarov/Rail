@@ -280,7 +280,8 @@ def run(project, f, result, save, minutes=None, mends=None):
               and last.get("effort", "") == effort else "") or ""
     cwd = f.t.worktree or project.root  # a contract for a ticket not yet claimed is written from the project's root
     brief = f"{action['brief']}\n\n{LAST_LINE}\n"
-    env = dict(os.environ, RAIL_TICKET=f.id, RAIL_MODEL=model, RAIL_EFFORT=effort, RAIL_WORKER="1")
+    env = dict(os.environ, RAIL_TICKET=f.id, RAIL_MODEL=model, RAIL_EFFORT=effort, RAIL_WORKER="1",
+               RAIL_RUNNER_SESSION=project.session or "")  # whose claim the worker's own rail commands act on
     if model:
         env["ANTHROPIC_MODEL"] = model
     command = project.config["worker"]["command"]

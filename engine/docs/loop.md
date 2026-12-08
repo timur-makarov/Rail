@@ -201,7 +201,8 @@ With no remote, a ready AUTO ticket is merged by the next
 branch; a PERSON ticket waits at `MERGE_BY_PERSON` for `rail accept NN` first. With a remote, every ticket has a pull request;
 once its required checks are green, `advance` merges an AUTO ticket through GitHub's async merge, and a
 person merges a PERSON ticket. When only CI waits remain, `next` returns `gh run watch` for the run, then
-`rail next`.
+`rail next`. GitHub shows a push on the pull request a moment after it took it; until it does, the answer
+says the branch is on the remote and that there is nothing to push, and `next` returns `sleep 20; rail next`.
 
 When the rebase meets a conflict, `advance` undoes it and asks you to rebase by hand. While that rebase is
 open in the worktree, `next`, `advance` and `save` only say how to end it (`REBASING`), and nothing is
@@ -220,7 +221,10 @@ answer, such as `SETUP_FAILED` or a `BUDGET` wait, it runs nothing and returns t
 It runs `[worker] command` in the answer's `cwd` (the ticket's worktree, or the project's root for a
 contract), with the brief on stdin and one line added: reply in one line, and don't run `rail advance`. The
 command gets `RAIL_TICKET`, `RAIL_MODEL` and `RAIL_EFFORT` (the rung the answer names), `ANTHROPIC_MODEL` when
-a model is named, `RAIL_SESSION` and `RAIL_WORKER=1`. Inside the run, `rail advance`, `next`, `work` and `save`
+a model is named, `RAIL_SESSION`, `RAIL_WORKER=1` and `RAIL_RUNNER_SESSION`, the session that ran `rail work`.
+The worker's CLI is a session of its own, and a rail command it runs, such as `rail amend` or `rail answer`,
+acts for the session `RAIL_RUNNER_SESSION` names, so its answer is the one that session would get and not
+`CLAIMED_ELSEWHERE`. Inside the run, `rail advance`, `next`, `work` and `save`
 refuse, and the save hooks do nothing: the claim belongs to the session that ran `rail work`, and `rail work`
 saves the work in flight for it every `[claim] save_minutes` while the worker runs, as the save hook does, so
 a run longer than `stale_minutes` keeps its claim. Past `[worker] timeout_minutes` the engine ends the run.

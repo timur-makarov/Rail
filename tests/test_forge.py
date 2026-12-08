@@ -381,6 +381,26 @@ class Merges(RailTest):
         self.assertEqual(journal.count('"step":"rebase"'), 1, journal)
         self.assertEqual(a.git("rev-parse", "origin/1-fix-add"), a.git("rev-parse", "1-fix-add"))
 
+    def test_a_push_github_does_not_show_yet_is_not_called_a_branch_that_is_not_pushed(self):
+        # GitHub shows a push on the pull request a moment after it took it. The branch is on the remote: there is
+        # nothing for `rail advance` to push, and the answer is to look again.
+        a, b, github = self.github_pair()
+        a.add(ticket())
+        a.rail("next")
+        a.fix_calc("1")
+        a.rail("advance", "1")
+        self.assertEqual(a.git("rev-parse", "origin/1-fix-add"), a.git("rev-parse", "1-fix-add"))
+        github.update(lambda s: s["pulls"][0].__setitem__("frozen_sha", github.head("main")))
+        asked = a.rail("next", "--ticket", "1")
+        self.assertEqual(asked["reason"]["code"], "CI_WAIT")
+        self.assertNotIn("isn't pushed", asked["action"]["brief"])
+        self.assertIn("its branch is on the remote. GitHub does not show the push on PR #1", asked["action"]["brief"])
+        again = a.rail("next")
+        self.assertEqual((again["reason"]["code"], again["action"]["command"]), ("CI_WAIT", "sleep 20; rail next"))
+        # A branch whose tip the remote does not hold is still called what it is.
+        a.git("commit", "--quiet", "--allow-empty", "-m", "by hand", cwd=a.worktree("1"))
+        self.assertIn("its branch isn't pushed to PR #1", a.rail("next", "--ticket", "1")["action"]["brief"])
+
     def test_when_another_session_rebases_the_ticket_first_this_one_takes_its_copy(self):
         # Two runs start on the same merge and both rebase ticket 1. The second push is refused: its clone must end
         # on the remote's copy, with no note left that would refuse its later pushes.

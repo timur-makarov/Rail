@@ -109,6 +109,10 @@ class Project:
         self.remote = REMOTE if REMOTE in gitx.out(["remote"], self.root).split() else None
         self.online = False
         self.session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+        if os.environ.get("RAIL_WORKER") and "RAIL_RUNNER_SESSION" in os.environ:
+            # A command the worker of `rail work` runs acts for the session that ran rail work: the claim is that
+            # session's, and the worker's CLI is a session of its own, to which the ticket would be another's.
+            self.session = os.environ["RAIL_RUNNER_SESSION"] or None
         self.ids_dir = os.path.join(common, "rail", "ids")
         self.orphans = []
         self._tools_missing = None
