@@ -687,16 +687,35 @@ class Untested(GoGate):
                 "func TestNothing(t *testing.T) {\n\tt.Fatal(\"fails\")\n}\n", base=p.worktree("1"))
         self.sensors(p, 0)
 
-    def test_tests_that_fail_under_coverage_could_not_run(self):
+    def test_tests_that_fail_under_coverage_fail_the_step_and_the_brief_says_what_to_do(self):
         p = self.claimed()
         work = p.worktree("1")
         with open(os.path.join(work, "internal/notes/store.go")) as f:
             store = f.read()
         p.write("internal/notes/store.go", store.replace("Title: title}", "Title: title, Done: true}"), base=work)
         answer = p.rail("sensors", "1", expect=3)
-        self.assertEqual(answer["steps"][-1].get("status"), "could_not_run", answer["steps"])
-        self.assertIn("go-untested: exit 2", answer["steps"][-1]["detail"])
-        self.assertIn("The tests failed, or did not build, with coverage on", answer["action"]["brief"])
+        self.assertEqual([(s.get("status"), s.get("result"), s.get("detail")) for s in answer["steps"][-1:]],
+                         [("ran", "fail", "go-untested: the tests failed with coverage on")], answer["steps"])
+        self.assertIn("The tests failed with coverage on, so nothing was measured. They ran as: go test ./...",
+                      answer["action"]["brief"])
+        self.assertIn("The project's tests failed when this sensor ran them with coverage on", answer["action"]["brief"])
+
+    def test_a_project_with_a_verify_of_its_own_is_measured_by_the_tests_its_entry_names(self):
+        # A package whose test fails on every run stands for the end-to-end tests a project's own verify leaves out.
+        far = 'package far\n\nimport "testing"\n\nfunc TestTheFarEndAnswers(t *testing.T) {\n\tt.Fatal("no far end")\n}\n'
+        own = "go test -race ./internal/notes/... ./internal/api/... ./cmd/..."
+        self.config = self.config + f'\n[[projects]]\nname = "root"\nverify = "{own}"\ntests = "{own}"\n'
+        p = self.claimed({"internal/far/far_test.go": far})
+        work = p.worktree("1")
+        text = append(work, "internal/notes/store.go", OPEN)
+        brief = self.sensors(p, 3)
+        body = numbers(text, OPEN.count("\n"), "s.mu.Lock()", "defer s.mu.Unlock()", "open := 0",
+                       "for _, note := range s.items {", "if !note.Done {", "open++", "return open")
+        self.assertEqual([found for found in self.found(brief) if found[1] in body],
+                         [("internal/notes/store.go", n) for n in body])
+        self.assertNotIn("TestTheFarEndAnswers", brief)
+        p.write("internal/notes/open_test.go", OPEN_TEST, base=work)
+        self.sensors(p, 0)
 
 
 class UntestedReader(unittest.TestCase):

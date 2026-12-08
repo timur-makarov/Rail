@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Go sensor `go-untested` (rail docs sensors): the lines of the Go files a change touches that no test of the
-module ran. One finding a line, `path:line: no test ran this line`; exit 0 for none, 1 for some, 2 when the tests
-failed or the coverage profile could not be read, 127 when go is missing.
+module ran. One finding a line, `path:line: no test ran this line`; exit 0 for none, 1 for some, 3 when the tests
+failed or did not build with coverage on, 2 when the coverage profile could not be read, 127 when go is missing.
 
 It runs `go test -covermode=set -coverpkg=./... -coverprofile=FILE ./...` in the module's folder. `-coverpkg=./...`
 measures every package of the module in every test binary, so a function that only another package's test calls
@@ -10,7 +10,9 @@ with all the module's packages instrumented, and the profile names a block once 
 run when any of them ran it. `-race` is left out: `verify` ran the same tests with it and they passed, and it
 would double the time and force the slower atomic counters. With `--tests` the script is the run of the tests
 `verify` asks for (untested.serve): then it runs them as `verify` does, counted and with `-race`, and so with the
-atomic counters.
+atomic counters. Where the project's [[projects]] entry replaces verify, the tests are the command its `tests`
+names (RAIL_TESTS), with the same three flags handed to its `go test` through GOFLAGS; a command that names
+`-coverprofile` itself, or runs `go test` more than once, leaves a profile of part of the tests.
 
 The profile names blocks of statements, `import/path/file.go:startLine.startCol,endLine.endCol statements count`.
 A line counts as run when any block that touches it ran. A block's range also holds the blank lines, comments and
@@ -288,13 +290,26 @@ def main():
                                   "-coverpkg=./...", f"-coverprofile={out}", "./..."],
                                  capture_output=True, text=True, errors="replace")
             untested.ran(ran.returncode, ran.stdout + ran.stderr)
+            command, code, printed = "go test -race ./...", ran.returncode, ran.stdout + ran.stderr
+        elif untested.own_tests():
+            # The project's own test command. The go command reads the flags of GOFLAGS as if they were written
+            # before the command's own, so its one `go test` measures as the line below does; the atomic counters
+            # hold with `-race` and without it. A flag's value cannot hold a space there.
+            command = untested.own_tests()
+            if " " in out:
+                print(f"untested_go.py: the temporary folder's path holds a space ({out}), which GOFLAGS cannot"
+                      " carry", file=sys.stderr)
+                return 2
+            flags = " ".join(filter(None, [os.environ.get("GOFLAGS"), "-covermode=atomic", "-coverpkg=./...",
+                                           f"-coverprofile={out}"]))
+            code, printed = untested.shell(command, dict(os.environ, GOFLAGS=flags))
         else:
+            command = "go test ./..."
             ran = subprocess.run(["go", "test", "-covermode=set", "-coverpkg=./...", f"-coverprofile={out}", "./..."],
                                  capture_output=True, text=True, errors="replace")
-        if ran.returncode != 0:
-            print("The tests failed, or did not build, with coverage on, so nothing was measured:", file=sys.stderr)
-            print((ran.stdout + ran.stderr)[-4000:], file=sys.stderr)
-            return 2
+            code, printed = ran.returncode, ran.stdout + ran.stderr
+        if code != 0:
+            return untested.tests_failed(command, printed)
         try:
             blocks = profile(read(out), module)
         except (OSError, ValueError) as e:

@@ -60,9 +60,10 @@ class Sample(RailTest):
         if not shutil.which("cargo"):
             self.fail("cargo is not on this machine") if STRICT else self.skipTest("cargo is not on this machine")
 
-    def claimed(self, base=None):
+    def claimed(self, base=None, entry=""):
         """The sample, set up with Rail, the sensors of OFF off, and ticket 1 claimed. `base` adds files or text to
-        files on the base branch first: {path: text}, added at the end of a file it holds or as a new file."""
+        files on the base branch first: {path: text}, added at the end of a file it holds or as a new file. `entry`
+        is text for the end of the config, such as a [[projects]] entry."""
         p = Fixture(os.path.join(self.tmp, "rust"), tree=os.path.join(HERE, "projects", "rust"), init=False)
         for path, text in (base or {}).items():
             edit(p.root, path, TESTS if path == LIB else "", text + TESTS if path == LIB else text)
@@ -71,7 +72,8 @@ class Sample(RailTest):
         p.rail("init")
         text = stand_ins(read(p.path(".rail/config.toml")))
         self.assertIn("\nsensors_off = []", text)
-        p.write(".rail/config.toml", text.replace("\nsensors_off = []", f"\nsensors_off = {json.dumps(list(self.OFF))}", 1))
+        p.write(".rail/config.toml", text.replace("\nsensors_off = []", f"\nsensors_off = {json.dumps(list(self.OFF))}", 1)
+                + entry)
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "set up Rail")
         p.add(card("Add helpers", ("crates/**",), "cargo test --locked -p notes", "The notes need a few helpers."))
@@ -348,12 +350,30 @@ class Untested(Sample):
             self.assertIn(f"{CLI}:{n}: no test ran this line. Sensor rust-untested", brief)
         self.assertEqual(brief.count("Sensor rust-untested"), 3, brief)
 
-    def test_tests_that_fail_under_coverage_are_no_clean_result(self):
+    def test_tests_that_fail_under_coverage_fail_the_step_and_the_brief_says_what_to_do(self):
         p, work = self.claimed()
         edit(work, LIB, TESTS, HALVED + "\n" + TESTS)
         edit(work, LIB, UNIT, HALVED_TEST.replace("halved(4), 2", "halved(4), 3") + UNIT)
-        found = p.rail("sensors", "1", expect=None)
+        found = p.rail("sensors", "1", expect=3)
+        self.assertEqual([(s.get("result"), s.get("detail")) for s in found["steps"]],
+                         [("fail", "rust-untested: the tests failed with coverage on")])
         shown = found["action"]["brief"]
-        self.assertIn("the tests failed with coverage on, so nothing was measured", shown)
+        self.assertIn("The tests failed with coverage on, so nothing was measured. They ran as: cargo test --locked"
+                      " -p notes@", shown)
         self.assertIn("an_even_number_halves", shown)
-        self.assertIn("Nothing was checked: the sensor's command ended with an exit code", shown)
+        self.assertIn("The project's tests failed when this sensor ran them with coverage on", shown)
+
+    def test_a_project_with_a_verify_of_its_own_is_measured_by_the_tests_its_entry_names(self):
+        # A test target that fails on every run stands for the end-to-end tests a project's own verify leaves out.
+        far = "#[test]\nfn the_far_end_answers() {\n    panic!(\"no far end on this machine\");\n}\n"
+        own = "cargo test --locked -p notes --lib --test file"
+        p, work = self.claimed(base={"crates/notes/tests/far.rs": far},
+                               entry=f'\n[[projects]]\nname = "crates/notes"\nverify = "{own}"\ntests = "{own}"\n')
+        edit(work, LIB, TESTS, HALVED + "\n" + TESTS)
+        edit(work, LIB, UNIT, HALVED_TEST + UNIT)
+        brief = self.sensed(p, 3)
+        # The line no test runs is found, by a run that left the failing target out as the project's verify does.
+        odd = line_of(work, LIB, "        return x / 2 + 1;")
+        self.assertIn(f"{LIB}:{odd}: no test ran this line. Sensor rust-untested: Write a test", brief)
+        self.assertEqual(brief.count("Sensor rust-untested"), 1, brief)
+        self.assertNotIn("the_far_end_answers", brief)

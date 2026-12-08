@@ -252,6 +252,12 @@ verify = "terraform fmt -check -recursive infra && terraform -chdir=infra valida
 - `paths`, `setup` and `verify` replace the derived ones; `uses` adds to what the workspace's files show.
 - `fix` is the project's own fix step, one command (The fix step, above). A new `verify` with no `fix` leaves
   the project with none.
+- `tests` is the command of a new `verify` that runs the project's tests, such as
+  `tests = "pnpm exec vitest run src"`. The language's `-untested` sensor runs it with coverage on, so the
+  sensor measures the tests the project's verify runs and no others. A new `verify` with no `tests` leaves
+  that sensor out for the project, and the `sensors` step says so (`rail docs sensors`). `tests` without a
+  `verify` in the entry is refused: a project that keeps its profile's verify keeps the profile's test command.
+  `rail doctor` prints the `tests` of such a project, or that none is named.
 - A derived project's commands run in its folder, an entry's or not. A declared project's commands run at the
   repository's root.
 - The config is refused when a `uses` names no project, when the `uses` go in a circle, and when a declared

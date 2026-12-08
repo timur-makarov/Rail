@@ -6,6 +6,7 @@ test_gates_typescript.py count the runs of real tests, one language each."""
 
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -19,7 +20,8 @@ from test_projects import CONFIG, ShopTest, events
 # A stand-in for python-untested. It writes one line for each thing it does into $SHOP_LOG. With --tests it is the
 # run of the tests with coverage on: it fails where $COVERED_FAILS is set or a Python file says BROKEN, and else
 # prints a test runner's last line and keeps its report in $RAIL_KEPT. Without --tests it prints the kept report, or
-# runs the tests itself. Its one finding is the second line of api.py.
+# runs the tests itself: the command $RAIL_TESTS names where there is one, and they fail there, with the exit code
+# of failed tests, where $OWN_FAILS is set. Its one finding is the second line of api.py.
 SENSOR = '''import glob
 import os
 import sys
@@ -47,7 +49,11 @@ if os.path.isfile(kept):
     say("the kept report")
     sys.stdout.write(open(kept).read())
 else:
-    say("the tests, on its own")
+    own = os.environ.get("RAIL_TESTS")
+    say("the tests, on its own" + (", as " + own if own else ""))
+    if os.environ.get("OWN_FAILS"):
+        print("They ran as: " + (own or "pytest") + "\\n1 failed in 0.01s", file=sys.stderr)
+        sys.exit(3)
     print(FINDING)
 sys.exit(1)
 '''
@@ -55,10 +61,11 @@ ONLY = 'sensors_off = ["[!p]*", "python-[!u]*", "python-und*"]\n'  # every senso
 TESTS = "uv api: run pytest -q"  # the project's own test command, as the stand-in for uv writes it down
 
 
-class OneRun(ShopTest):
-    def claimed(self):
-        """The shop with the stand-in as the Python profile's untested-line sensor, and a ticket on `api`."""
-        p = self.shop(config=ONLY + CONFIG)
+class StandIn(ShopTest):
+    def claimed(self, entry=""):
+        """The shop with the stand-in as the Python profile's untested-line sensor, and a ticket on `api`. `entry`:
+        the lines of a [[projects]] entry for `api`."""
+        p = self.shop(config=ONLY + CONFIG + (f'\n[[projects]]\nname = "api"\n{entry}' if entry else ""))
         sensor = os.path.join(self.tmp, "sensor.py")
         with open(sensor, "w") as f:
             f.write(SENSOR)
@@ -75,6 +82,8 @@ class OneRun(ShopTest):
         self.calls()
         return p, nn, p.worktree(nn)
 
+
+class OneRun(StandIn):
     def test_tests_that_pass_run_once_and_the_sensor_reports_from_that_run(self):
         p, nn, work = self.claimed()
         p.write("api/api.py", "def handle():\n    return 201\n", base=work)
@@ -115,6 +124,59 @@ class OneRun(ShopTest):
         self.assertEqual(failed_steps(failed), [("sensors", "1 violations: python-untested")])
         # The two runs were not the same command, so a failure and a pass are no flake.
         self.assertEqual(events(p, nn, "1-answer-201", "flake"), [])
+
+
+UNIT = "uv api: run pytest -q unit"  # an entry's own verify, which leaves some of the project's tests out
+
+
+class OwnVerify(StandIn):
+    """A [[projects]] entry that replaces a project's verify: the sensor measures the tests that verify runs, which
+    only the entry can name, and never the profile's own test command, which may run tests the project left out."""
+
+    def shipped(self, entry, **env):
+        p, nn, work = self.claimed(entry)
+        p.write("api/api.py", "def handle():\n    return 201\n", base=work)
+        answer = p.rail("advance", nn, expect=None, env_extra=env)
+        return p, nn, answer, [c for c in self.calls() if c.startswith("sensor: ") or c == UNIT]
+
+    def test_an_entry_that_names_no_tests_leaves_the_sensor_out_and_the_step_says_so(self):
+        p, nn, answer, called = self.shipped('verify = "uv run pytest -q unit"\n')
+        self.assertEqual(called, [UNIT])  # the entry's verify, and no run of the profile's tests by the sensor
+        self.assertEqual(failed_steps(answer), [])
+        self.assertEqual([(s["result"], s.get("detail")) for s in answer["steps"] if s["step"] == "sensors"],
+                         [("pass", "left out, since the [[projects]] entry of api names no tests: python-untested")])
+        # rail doctor says it of the project too, before any ship.
+        (line,) = [s["detail"] for s in p.rail("doctor", expect=None)["steps"] if s["step"] == "project api"]
+        self.assertIn("; tests: (none named, so the -untested sensor is left out: rail docs sensors)", line)
+
+    def test_an_entry_that_names_its_tests_has_the_sensor_run_that_command(self):
+        p, nn, answer, called = self.shipped('verify = "uv run pytest -q unit"\ntests = "uv run pytest -q unit"\n')
+        self.assertEqual(called, [UNIT, "sensor: the tests, on its own, as uv run pytest -q unit"])
+        self.assertEqual(failed_steps(answer), [("sensors", "1 violations: python-untested")])
+
+    def test_tests_that_fail_in_the_sensors_own_run_fail_the_step_as_an_attempt_and_the_brief_says_what_to_do(self):
+        entry = 'verify = "uv run pytest -q unit"\ntests = "uv run pytest -q unit"\n'
+        p, nn, answer, _ = self.shipped(entry, OWN_FAILS="1")
+        self.assertEqual(failed_steps(answer), [("sensors", "python-untested: the tests failed with coverage on")])
+        (step,) = [e for e in events(p, nn, "1-answer-201", "step") if e["step"] == "sensors"]
+        # A failure that counts, where "could not run" spent no attempt and came back ship after ship.
+        self.assertEqual((step["status"], step["result"], step.get("counted", True)), ("ran", "fail", True))
+        brief = answer["action"]["brief"]
+        self.assertIn("Ship of ticket 1 failed at 'sensors'.", brief)
+        self.assertIn("They ran as: uv run pytest -q unit\n1 failed in 0.01s", brief)
+        self.assertIn("The project's tests failed when this sensor ran them with coverage on", brief)
+        self.assertIn("open a ticket for it with rail add, naming the test and what it printed", brief)
+        self.assertNotIn("no attempt was counted", brief)
+        # The same failure at the next ship is the second attempt of the retry budget: consult advises, and the
+        # ticket does not go round again with the same brief.
+        again = p.rail("advance", nn, expect=3, env_extra={"OWN_FAILS": "1"})
+        self.assertEqual(again["steps"][-1]["step"], "consult", again["steps"])
+
+    def test_tests_without_a_verify_of_the_entrys_own_are_refused(self):
+        p = self.shop(config=CONFIG + '\n[[projects]]\nname = "api"\ntests = "uv run pytest -q unit"\n')
+        refused = p.rail("status", expect=None)
+        self.assertIn("projects[0].tests names the command that runs the tests of the entry's own verify",
+                      json.dumps(refused))
 
 
 class Shared(unittest.TestCase):

@@ -431,7 +431,7 @@ class Layout:
                               "verify": " && ".join(part["run"] for part in parts), "parts": parts, "fix": fixes,
                               "uses": list(space["uses"].get(folder) or []) if space else [],
                               "workspace": space["root"] if space else None, "member": member,
-                              "type_check": type_check, "entry": False})
+                              "type_check": type_check, "entry": False, "tests": None})
         # Two languages' manifests in one folder give two projects there: each is named after the folder and its language.
         shared = {p["folder"] for p in found if sum(q["folder"] == p["folder"] for q in found) > 1}
         for p in found:
@@ -446,7 +446,7 @@ class Layout:
             if p is None:
                 p = {"name": entry["name"], "folder": None, "paths": [], "profile": None, "manager": None, "setup": "",
                      "verify": "", "parts": [], "fix": [], "uses": [], "workspace": None, "member": None,
-                     "type_check": None}
+                     "type_check": None, "tests": None}
                 found.append(p)
                 by_name[p["name"]] = p
             p["entry"] = True
@@ -456,6 +456,8 @@ class Layout:
                 p["setup"] = entry["setup"]
             if "verify" in entry:
                 p["verify"], p["parts"], p["fix"] = entry["verify"], [], []
+                # Which of its commands runs the tests, only the entry can say: "" where it names none.
+                p["tests"] = entry.get("tests", "")
             if "fix" in entry:
                 p["fix"] = [{"tool": "", "files": ["*"], "run": entry["fix"]}] if entry["fix"] else []
             if "uses" in entry:
@@ -706,8 +708,11 @@ def extras(layouts):
                     # names a member's files from there.
                     named = p["workspace"] if sensor.get("relative_to") == "workspace" and p["workspace"] is not None \
                         else p["folder"]
+                    # A sensor that runs the project's tests runs the ones its verify runs: the profile's, or the
+                    # command an entry that replaced verify names for them ("" where it names none).
+                    own = {"own_tests": p["tests"]} if sensor.get("runs_tests") and p.get("tests") is not None else {}
                     out["sensors"].append(dict(sensor, folder=p["folder"], named_from=named, paths=list(p["paths"]),
-                                               project=p["name"]))
+                                               project=p["name"], **own))
     for name in sorted(paths):
         profile = languages()[name]
         out["rules"] += [dict(rule, within=list(paths[name])) for rule in profile.get("rules") or []]

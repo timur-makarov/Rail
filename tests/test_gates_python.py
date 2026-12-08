@@ -227,9 +227,10 @@ class Shapes(RailTest):
             self.fail(said) if STRICT else self.skipTest(said)
 
     def claimed(self, files=None, scope=("src/**", "tests/**"), check="uv run pytest -q",
-                off=("duplication", "complexity", "python-dead", "python-untested", "python-undeclared")):
+                off=("duplication", "complexity", "python-dead", "python-untested", "python-undeclared"), entry=""):
         """The project, set up for Rail with only the Python sensors on less those of `off`, and ticket 1 claimed:
-        (fixture, worktree). The changes planted for the other sensors are code no test runs."""
+        (fixture, worktree). The changes planted for the other sensors are code no test runs. `entry` is text for
+        the end of the config, such as a [[projects]] entry."""
         source = os.path.join(self.tmp, "source")
         for path, text in {**FILES, **(files or {})}.items():
             os.makedirs(os.path.dirname(os.path.join(source, path)), exist_ok=True)
@@ -241,7 +242,7 @@ class Shapes(RailTest):
         p.rail("init")
         text = stand_ins(read(p.path(".rail/config.toml")))
         text = text.replace("\nsensors_off = []", f"\nsensors_off = [{', '.join(f'{s!r}' for s in off)}]", 1)
-        p.write(".rail/config.toml", text)
+        p.write(".rail/config.toml", text + entry)
         p.git("add", "-A")
         p.git("commit", "--quiet", "-m", "set up Rail")
         listed = ", ".join(f'"{s}"' for s in scope)
@@ -615,13 +616,37 @@ class Untested(Shapes):
         p.write("tests/test_more.py", "def test_wrong() -> None:\n    assert 1 == 2\n", base=work)
         self.sensors(p, 0)
 
-    def test_tests_that_fail_under_coverage_could_not_run(self):
+    def test_tests_that_fail_under_coverage_fail_the_step_and_the_brief_says_what_to_do(self):
         p, work = self.claimed()
         p.write("src/shapes/area.py", AREA.replace("side * side", "side + side") + RECTANGLE, base=work)
         answer = p.rail("sensors", "1", expect=3)
         [receipt] = answer["steps"]
-        self.assertEqual((receipt["status"], receipt["detail"]),
-                         ("could_not_run", "python-untested: exit 2, which the sensor does not declare"), answer)
+        self.assertEqual((receipt["status"], receipt["result"], receipt["detail"]),
+                         ("ran", "fail", "python-untested: the tests failed with coverage on"), answer)
+        self.assertIn("The tests failed with coverage on, so nothing was measured. They ran as: uv run pytest -q\n",
+                      answer["action"]["brief"])
+        self.assertIn("test_a_square_of_three_is_nine", answer["action"]["brief"])
+        self.assertIn("The project's tests failed when this sensor ran them with coverage on", answer["action"]["brief"])
+
+    def test_a_project_with_a_verify_of_its_own_is_measured_by_the_tests_its_entry_names(self):
+        # A test file that fails on every run stands for the end-to-end tests a project's own verify leaves out.
+        far = "def test_the_far_end_answers() -> None:\n    raise AssertionError('no far end on this machine')\n"
+        own = "uv run pytest -q tests/test_area.py"
+        p, work = self.claimed(files={"tests/test_far.py": far},
+                               entry=f'\n[[projects]]\nname = "root"\nverify = "{own}"\ntests = "{own}"\n')
+        p.write("src/shapes/area.py", AREA + RECTANGLE, base=work)
+        brief = self.sensors(p, 3)
+        # The line no test runs is found, by a run that left the failing file out as the project's verify does.
+        self.assertEqual(untested(brief), [("src/shapes/area.py", 10)])
+        self.assertNotIn("test_the_far_end_answers", brief)
+        p.write("tests/test_area.py", TEST_AREA.replace("import square", "import rectangle, square") + TEST_RECTANGLE,
+                base=work)
+        self.sensors(p, 0)
+        # Coverage reached the tests through the run's environment: nothing of it stays in the project's own.
+        import glob
+        packages = glob.glob(os.path.join(work, ".venv", "lib", "python*", "site-packages"))
+        self.assertTrue(packages)
+        self.assertEqual([name for folder in packages for name in os.listdir(folder) if "cover" in name.lower()], [])
 
     def test_a_project_installed_as_a_copy_could_not_run_and_an_editable_one_is_measured(self):
         folder = os.path.join(self.tmp, "copied")

@@ -33,8 +33,8 @@ from rail.cli import main  # noqa: E402
 sys.exit(main())
 '''
 
-# Not tested with a model run: in step 1, what to do with a part that is red on the base, the `fix` an entry must
-# name again, and the planted mistake; and the last step's pointer to environment-setup.sh.
+# Not tested with a model run: in step 1, what to do with a part that is red on the base, the `fix` and the `tests`
+# an entry must name again, and the planted mistake; and the last step's pointer to environment-setup.sh.
 # Not tested with a model run: the clause "so a person merges it" in step 3 below, which said before that a person
 # also approves the contract; and step 1, which said before that rail init wrote each language's commands into
 # [commands]. Not tested with a model run: the step on the product.
@@ -50,7 +50,9 @@ once by reading and merging one pull request. {projects}Read the repository to l
    - a [[projects]] entry with a derived project's `name` puts the repository's own `setup` or `verify` in the
      default's place. Do that where a Makefile target, a package.json script or a CI step already runs a part
      (tests, lint, types, format), because it holds what the project knows. An entry that replaces `verify` drops
-     the default's `fix` step: name `fix` in the entry again. Where a part of the project's own command is red on
+     the default's `fix` step: name `fix` in the entry again. It also needs `tests`, the command of its verify that
+     runs the tests: Rail's sensor for added lines that no test runs measures that command, and is left out for a
+     project whose entry names none. Where a part of the project's own command is red on
      {base} today (a formatter, a linter, a test that fails at random), leave that part out, say so in the pull
      request, and list one ticket there that makes it green and puts it back;
    - an entry with a new `name` declares a part of the repository that no manifest marks: its `paths`, and the

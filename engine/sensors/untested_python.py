@@ -4,19 +4,25 @@ run.
     python3 "$RAIL_ENGINE/sensors/untested_python.py"
 
 It runs pytest once under coverage.py, in the project's folder, and reads coverage's JSON report. Run in a project's
-folder; prints `path:line: no test ran this line`, exits 0 for none, 1 for some, and 2 when the tests failed under
-coverage or the report could not be read, 127 when uv is missing. With `--tests` it is the run of the tests `verify`
-asks for (untested.serve).
+folder; prints `path:line: no test ran this line`, exits 0 for none, 1 for some, 3 when the tests failed under
+coverage, 2 when the report could not be read, 127 when uv is missing. With `--tests` it is the run of the tests
+`verify` asks for (untested.serve).
 
 - **Which coverage.** The project's environment need not hold coverage, and adding it there would change the
   project. So uv lays a pinned coverage over the environment for this run only (`uv run --with`), which leaves the
   lockfile and the environment as they were: the project's own environment for a uv project, the interpreter of
   its `.venv` or poetry's for the others. The pin follows the interpreter, as coverage drops old Pythons. uv fetches
   it once from the package index and takes it from its cache after that.
-- **Which tests.** pytest, as each manager's `verify` runs it, whatever command a project names for its own tests:
-  pytest reads the project's settings, so its `addopts`, its doctests and its test paths count. When the
-  environment holds no pytest, `uv run pytest` takes the one on PATH, so that version is laid over too. pytest-cov
-  is told not to start a second coverage, and pytest-xdist to run in one process, so that coverage sees each test.
+- **Which tests.** pytest, as each manager's `verify` runs it: pytest reads the project's settings, so its
+  `addopts`, its doctests and its test paths count. When the environment holds no pytest, `uv run pytest` takes the
+  one on PATH, so that version is laid over too. pytest-cov is told not to start a second coverage, and
+  pytest-xdist to run in one process, so that coverage sees each test.
+- **A project's own test command.** Where the project's [[projects]] entry replaces verify, the tests are the
+  command its `tests` names (RAIL_TESTS), run as it is. Every Python that command starts loads coverage as it
+  starts: a `sitecustomize` of Rail's and the folder coverage was laid into are put on `PYTHONPATH`, and
+  `COVERAGE_PROCESS_START` names Rail's settings. So a command that runs pytest through uv, through a script or
+  on several processes is measured, and so is one that runs unittest. A project with a `sitecustomize` of its own
+  loses it for this run.
 - **Rail's settings, none of the project's.** coverage reads a file of Rail's alone (`--rcfile`): a project's
   `omit` or `exclude_lines` would hide lines, and its `fail_under` would end the run. A `# pragma: no cover` hides
   nothing, as a `noqa` hides nothing from the other sensors. What can't run under a test is left out: an
@@ -76,17 +82,36 @@ def end(**said):
     with open(status, "w") as f:
         json.dump(said, f)
     sys.exit(0)
-if importlib.util.find_spec("pytest") is None:
+own = os.environ.pop("RAIL_TESTS", "")
+if own:
+    # The project's own test command: every Python it starts loads coverage as it starts, through a sitecustomize
+    # on the import path and coverage's own switch for that (COVERAGE_PROCESS_START), from the folder coverage was
+    # laid into. Nothing is written into the project's environment.
+    import coverage
+    hook = os.path.join(os.path.dirname(rc), "hook")
+    os.makedirs(hook)
+    with open(os.path.join(hook, "sitecustomize.py"), "w") as f:
+        f.write("import coverage\ncoverage.process_startup()\n")
+    env = dict(os.environ, COVERAGE_PROCESS_START=rc)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [hook, os.path.dirname(os.path.dirname(coverage.__file__))] + [p for p in [env.get("PYTHONPATH")] if p])
+    if importlib.util.find_spec("pytest_cov"):
+        env["PYTEST_ADDOPTS"] = (env.get("PYTEST_ADDOPTS", "") + " --no-cov").strip()
+    code = subprocess.call(["bash", "-o", "pipefail", "-c", own], env=env)
+    if code:
+        end(pytest=True, code=code)
+elif importlib.util.find_spec("pytest") is None:
     end(pytest=False)
-args = ["-q", "-p", "no:cacheprovider"]
-if importlib.util.find_spec("pytest_cov"):
-    args.append("--no-cov")
-if importlib.util.find_spec("xdist"):
-    args += ["-n", "0"]
-start = [os.environ["RAIL_PYTEST_FILE"]] if os.environ.get("RAIL_PYTEST_FILE") else ["-m", "pytest"]
-code = subprocess.call([sys.executable, "-m", "coverage", "run", "--rcfile=" + rc] + start + args)
-if code:
-    end(pytest=True, code=code)
+else:
+    args = ["-q", "-p", "no:cacheprovider"]
+    if importlib.util.find_spec("pytest_cov"):
+        args.append("--no-cov")
+    if importlib.util.find_spec("xdist"):
+        args += ["-n", "0"]
+    start = [os.environ["RAIL_PYTEST_FILE"]] if os.environ.get("RAIL_PYTEST_FILE") else ["-m", "pytest"]
+    code = subprocess.call([sys.executable, "-m", "coverage", "run", "--rcfile=" + rc] + start + args)
+    if code:
+        end(pytest=True, code=code)
 import coverage
 cov = coverage.Coverage(config_file=rc)
 cov.combine()
@@ -151,11 +176,13 @@ def manager():
     return "pip"
 
 
-def settings(folder, files):
-    """Rail's coverage settings, in a file of their own."""
+def settings(folder, files, patch=True):
+    """Rail's coverage settings, in a file of their own. Without `patch`, coverage does not arrange for the
+    subprocesses itself (it writes a .pth file into the environment for that): the run of the project's own test
+    command reaches every Python through the environment's variables already."""
     dirs = sorted({os.path.dirname(os.path.abspath(path)) for path in files})
     lines = ["[run]", f"data_file = {os.path.join(folder, 'data')}", "parallel = true", "branch = false",
-             "patch = subprocess", "source =", *(f"    {d}" for d in dirs),
+             *(["patch = subprocess"] if patch else []), "source =", *(f"    {d}" for d in dirs),
              "[report]", "ignore_errors = true", "exclude_lines =", *(f"    {e}" for e in EXCLUDE),
              "include =", *(f"    {os.path.abspath(path)}" for path in files)]
     path = os.path.join(folder, "coveragerc")
@@ -282,7 +309,9 @@ def main():
     # the same change would fail one time and pass the next.
     env.setdefault("PYTHONHASHSEED", "0")
     with tempfile.TemporaryDirectory(prefix="rail-untested-") as tmp:
-        rc, out, status = settings(tmp, files), os.path.join(tmp, "coverage.json"), os.path.join(tmp, "status.json")
+        own = untested.own_tests()
+        rc = settings(tmp, files, patch=not own)
+        out, status = os.path.join(tmp, "coverage.json"), os.path.join(tmp, "status.json")
         if kind != "pip":  # uv and poetry run the `pytest` program; a pip project's verify runs `python -m pytest`
             start = os.path.join(tmp, "start", "rail_pytest.py")
             os.makedirs(os.path.dirname(start))
@@ -302,10 +331,12 @@ def main():
             said = ended(status)
         if "code" in said:
             untested.ran(said["code"], ran.stdout + ran.stderr)
+        if said.get("code"):
+            return untested.tests_failed(own or ("uv run pytest -q" if kind == "uv" else "pytest -q"),
+                                         ran.stdout + ran.stderr)
         if ran.returncode or said.get("code") != 0:
-            why = (f"the tests failed under coverage (pytest ended with {said['code']})" if said.get("code")
-                   else f"coverage did not run (uv ended with {ran.returncode})")
-            print(f"Nothing was measured: {why}.\n{ran.stdout[-3000:]}{ran.stderr[-3000:]}", file=sys.stderr)
+            print(f"Nothing was measured: coverage did not run (uv ended with {ran.returncode}).\n"
+                  f"{ran.stdout[-3000:]}{ran.stderr[-3000:]}", file=sys.stderr)
             return 2
         if said.get("copies"):
             path, origin = said["copies"][0]

@@ -19,6 +19,32 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common
 
 SAID = "no test ran this line"
+# The exit code of a sensor whose own run of the tests failed. The engine reads it as a failure of the tests, which
+# counts and has a brief of its own (rail/sensors.py), not as a sensor that could not run.
+TESTS_FAILED = 3
+
+
+def own_tests():
+    """The project's own test command, or None. A [[projects]] entry that replaces verify names it with `tests`,
+    and the engine hands it on as RAIL_TESTS: the sensor then runs that command with coverage on in place of the
+    profile's test command, which may run tests the project's verify leaves out (rail docs sensors)."""
+    return (os.environ.get("RAIL_TESTS") or "").strip() or None
+
+
+def shell(command, env):
+    """Run the project's own test command as the engine runs every command: through bash, where a failure anywhere
+    in a pipe fails it. Returns (exit code, what it printed)."""
+    import subprocess
+    done = subprocess.run(["bash", "-o", "pipefail", "-c", command], env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", check=False)
+    return done.returncode, done.stdout
+
+
+def tests_failed(command, printed, shown=4000):
+    """What a language's script says, and returns, when its own run of the tests failed."""
+    print(f"The tests failed with coverage on, so nothing was measured. They ran as: {command}\n{printed[-shown:]}",
+          file=sys.stderr)
+    return TESTS_FAILED
 
 
 def lcov(text, root="."):

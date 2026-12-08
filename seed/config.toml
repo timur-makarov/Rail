@@ -148,7 +148,8 @@ setup = ".claude/skills/rail-verify/SKILL.md"
 # [[projects]]                            # reader: claim, ship, CI and doctor; only what the tracked manifests don't show.
 # name = "web"                            # An entry with a found project's name changes it: its own verify in the
 # verify = "pnpm run check"               # default's place, and a dependency no import shows (a change in api then
-# uses = ["api"]                          # runs web's checks too)
+# tests = "pnpm exec vitest run src"      # runs web's checks too). tests: the command of that verify which runs the
+# uses = ["api"]                          # tests; the -untested sensor measures it, and is left out with none named
 #
 # [[projects]]                            # An entry with a new name declares a part no manifest marks, with the
 # name = "infra"                          # commands that check it; they run at the repository's root

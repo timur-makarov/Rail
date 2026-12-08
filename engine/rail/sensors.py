@@ -45,6 +45,18 @@ UNREAD = ("Nothing was checked: the sensor's command ended with the exit code it
           " change broke what the tool reads, fix that. Otherwise the sensor is the project's to repair: [[sensors]]"
           " in .rail/config.toml and the files under .rail/sensors/ are a person's to change: open a ticket for it"
           " with rail add, and do not change this ticket's work to get past the sensor.")
+# The exit code with which a sensor that runs the project's tests (`runs_tests`) says that they failed in its own
+# run (engine/sensors/untested.py). That is a failure of the tests and counts as one: recorded as a step that
+# could not run it spent no attempt, so a test that fails now and then sent the same brief ship after ship.
+TESTS_FAILED = 3
+# Not tested with a model run.
+TESTS_HELP = ("The project's tests failed when this sensor ran them with coverage on, so no line was measured. The"
+              " command it ran and what the tests printed are above. `verify` runs the same tests without coverage:"
+              " where it passed in this ship, a test gives another result from one run to the next, or fails only"
+              " while it is measured. Run the command yourself more than once and find the test. If the test, or the"
+              " code it runs, is this change's, make it give the same result every time; don't add a retry, a sleep or"
+              " a skip. If it is an old test that this change does not touch, it is not this ticket's to mend: open a"
+              " ticket for it with rail add, naming the test and what it printed.")
 
 
 def added_lines(project, ref, cwd):
@@ -257,16 +269,22 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=
     nothing is named in `detail` and `output` beside the violations of the others. With `loose` the change is the
     worktree as it stands, files git does not track yet included, and `ref` is None. `failed_tests`: the projects
     whose tests failed in this run of the checks. A sensor that runs a project's tests (`runs_tests`) is left out
-    for such a project and named in `left`: it measures what the tests ran, and tests that fail measure nothing.
+    for such a project and named in the step's detail: it measures what the tests ran, and tests that fail measure
+    nothing. It is left out too where the project's [[projects]] entry replaces verify and names no `tests`: the
+    profile's test command may run tests that the project's own verify leaves out. Where the entry names them, the
+    sensor's command gets that command as RAIL_TESTS and runs it in the profile's place.
     `reports`: the folder where a sensor that ran as the `tests` part of a verify kept what it has to report."""
     sensors = due(project, changed)
     if not sensors:
         return None
-    added, kept, excused, ms_all, ran, broken, left = None, [], [], 0, [], [], []
+    added, kept, excused, ms_all, ran, broken, left = None, [], [], 0, [], [], {}
     with base_files(project) as env:
         for sensor in sensors:
             if sensor.get("runs_tests") and sensor.get("project") in failed_tests:
-                left.append(sensor["id"])
+                left.setdefault("the tests failed", []).append(sensor["id"])
+                continue
+            if sensor.get("runs_tests") and sensor.get("own_tests") == "":
+                left.setdefault(f"the [[projects]] entry of {sensor['project']} names no tests", []).append(sensor["id"])
                 continue
             # A profile's sensor runs in its project's folder, and names files from there.
             folder = sensor.get("folder") or ""
@@ -274,7 +292,8 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=
             if not os.path.isdir(there):
                 continue  # the change removes the project
             env_all = dict(env, RAIL_TICKET=nn, RAIL_BASE=project.base_ref, RAIL_ENGINE=ENGINE,
-                           **({"RAIL_KEPT": reports} if reports else {}))
+                           **({"RAIL_KEPT": reports} if reports else {}),
+                           **({"RAIL_TESTS": sensor["own_tests"]} if sensor.get("own_tests") else {}))
             code, output, ms = run_shell(sensor["command"], there, env_all, configmod.timeout(project.config, "sensors"))
             ms_all += ms
             ran.append({"id": sensor["id"], **({"folder": folder} if folder else {}), "ms": ms})
@@ -285,6 +304,10 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=
             # ship names every sensor that could not run and every violation of those that could.
             if code is None:
                 broken.append({"detail": f"{sensor['id']}: timeout", "output": shown, "ran": True})
+                continue
+            if sensor.get("runs_tests") and code == TESTS_FAILED:
+                broken.append({"detail": f"{sensor['id']}: the tests failed with coverage on",
+                               "output": f"{shown}\n\n{TESTS_HELP}", "ran": True})
                 continue
             if code not in (sensor.get("violations_exit") or [1]):
                 missing = could_not_run(code)
@@ -319,12 +342,14 @@ def check(project, nn, ref, cwd, changed, loose=False, failed_tests=(), reports=
                          "marker": text} for path, start, end, message, at, text in held]
     unchecked = {"detail": "; ".join(b["detail"] for b in broken), "output": "\n\n".join(b["output"] for b in broken)}
     if not kept and broken:
-        # Nothing was checked by these, and the others found nothing. A sensor that ran out of time counts as a
-        # failure of the change; one that could not start or crashed is the machine's or the sensor's own.
+        # Nothing was checked by these, and the others found nothing. A sensor that ran out of time, or whose run
+        # of the tests failed, counts as a failure of the change; one that could not start or crashed is the
+        # machine's or the sensor's own.
         status = {} if any(b.get("ran") for b in broken) else {"status": "could_not_run"}
         return {"passed": False, **unchecked, "ms": ms_all, "ran": ran, "excused": excused, **status}
     if not kept:
-        said = {"detail": f"left out, since the tests failed: {', '.join(dict.fromkeys(left))}"} if left else {}
+        said = {"detail": "; ".join(f"left out, since {why}: {', '.join(dict.fromkeys(ids))}"
+                                    for why, ids in left.items())} if left else {}
         return {"passed": True, "ms": ms_all, "ran": ran, "excused": excused, **said}
     ids = list(dict.fromkeys(sensor["id"] for sensor, _ in kept))
     lines = [f"{path}:{start}{'' if end == start else f'-{end}'}: {message}. Sensor {sensor['id']}"

@@ -104,8 +104,40 @@ nothing.
   from the one command a `[[projects]]` entry gives it. In its profile such a sensor says `runs_tests = true`.
   Where only `[commands] verify` runs the tests, the engine can't tell which of its commands failed, and the
   sensor runs.
-- **Tests that fail with coverage on** are "could not run", not a pass: `verify` passed the same tests
-  without it, so the cause is the measuring, and the sensor prints the tests' output.
+- **A project with a `verify` of its own names its tests.** A `[[projects]]` entry that replaces `verify`
+  (`rail docs languages`) may leave tests out that the profile's test command runs, such as end-to-end tests
+  that need a service. Which of the entry's commands runs the tests only the entry can say, with `tests`:
+
+  ```toml
+  [[projects]]
+  name = "backend"
+  verify = "cargo test --locked -p market --lib --test api && cargo deny check advisories"
+  tests = "cargo test --locked -p market --lib --test api"
+  ```
+
+  The sensor then runs that command with coverage on, in the place of the profile's (`RAIL_TESTS` in the
+  sensor's environment). With no `tests` in such an entry the sensor is left out for the project, and the
+  `sensors` step says `left out, since the [[projects]] entry of backend names no tests: rust-untested`. Seen
+  on the first product Rail ran on: the entry's verify named its test targets, the sensor ran every target with
+  `cargo test --locked -p market`, an end-to-end target failed in more than half of its runs, and about 11
+  ships stopped at a sensor that had checked nothing. How each language runs the command:
+
+  | Language | The entry's `tests` runs | Limits |
+  |---|---|---|
+  | Python | as it is. Every Python it starts loads coverage as it starts, through a `sitecustomize` of Rail's and the folder coverage was laid into on `PYTHONPATH`, with `COVERAGE_PROCESS_START` | a `sitecustomize` of the project's own is not loaded in this run |
+  | Go | as it is, with `-covermode=atomic -coverpkg=./... -coverprofile=FILE` in `GOFLAGS`, which its `go test` reads | one `go test` in the command: a second one writes the profile again, and a `-coverprofile` of the command's own takes its place |
+  | Rust | as it is, with rustc's instrumentation in the environment. Every test target of the package is still built, and only those the command runs count | a target that does not build fails the sensor though `verify` never builds it |
+  | TypeScript | a command that starts a script of `package.json` (`pnpm run test:unit`, `npm test`) is read as the `test` script is; any other command is read as a script's text is, and takes the runner's flags itself (`pnpm exec vitest run src`) | as for the `test` script: a runner the sensor does not know is read through Node's own ranges |
+
+  Each was run on Rail's sample of the language, with a test that always fails left out by the entry.
+- **Tests that fail with coverage on fail the step.** `verify` runs the same tests without coverage, so where
+  it passed, a test gives another result from one run to the next or fails only while it is measured. The
+  sensor ends with exit 3, the step fails with `rust-untested: the tests failed with coverage on`, and the
+  brief has the command, what the tests printed, and what to do: run it again and find the test, make a test
+  of the change's own give the same result every time, and open a ticket for an old one. It counts as an
+  attempt like any failed step (`rail docs retries`). Before, the step was recorded as "could not run", which
+  spends no attempt, so a test that failed now and then sent the same brief back ship after ship. The
+  wording of that brief has not been tested with a model run.
 - **A line counts as run when any part of it ran.** A condition on one line with its body is run when the
   condition was read.
 - **Off.** `sensors_off = ["*-untested"]`, first in `.rail/config.toml`, or one of them by its id.
@@ -146,15 +178,17 @@ sensor measures in a run of its own in the `sensors` step, as before:
 | TypeScript | the `test` script with the runner's coverage flags, or with `NODE_V8_COVERAGE` for another runner in Node | the flags, and for a vitest project with no coverage provider the one Rail lends | a script whose runner is not its last command, which the sensor cuts short (`vitest run && tsc`); a vitest, jest or bun project one of whose settings files (`vitest.config.*`, `vite.config.*`, `vitest.workspace.*`, `jest.config.*`, `package.json`, `bunfig.toml`) says `threshold`: the sensor sets every coverage threshold to nothing, and the project's own run fails below its threshold |
 
 Two runs also stay where the sensor measures nothing of the change (test files only), where a `[[projects]]`
-entry gives the project a verify command of its own or only `[commands] verify` runs the tests (the engine
-does not know which command is the tests), and in `rail ci` with no ticket, which runs no sensors. `rail
-sensors` before the ship runs no `verify`, so the sensor runs the tests itself there.
+entry gives the project a verify command of its own (the entry's `verify` runs, and then the sensor runs the
+entry's `tests` with coverage on: above), where only `[commands] verify` runs the tests (the engine does not
+know which command is the tests), and in `rail ci` with no ticket, which runs no sensors. `rail sensors`
+before the ship runs no `verify`, so the sensor runs the tests itself there.
 
 What this changes besides the count of runs: a test that passes in the run with coverage on and would fail
 in the project's own command now passes `verify`. The differences in the table are the ones known to be able
 to cause that; a test that depends on the order of a set, or that passes only in one process, is one. A test
 that fails only with coverage on still fails nothing in `verify`: the project's own command passes, and the
-sensor says it could not run. In a profile, a sensor that takes `--tests` says `runs_tests = true`.
+sensor's own run of the tests then fails the `sensors` step (above). In a profile, a sensor that takes
+`--tests` says `runs_tests = true`.
 
 | Sensor | Measures with | Runs | Never reports |
 |---|---|---|---|
@@ -574,7 +608,7 @@ For exit 127 or 126 the tool is missing, and the brief says to install it. Exit 
 it cannot check anything here, with why in its output (`rail docs retries`): Rail's own sensors end so when
 `$RAIL_BASE` and HEAD share no commit in the clone, since every file of the change is found from the base and
 none would be found. For any other exit the tool crashed, or its command or config is wrong, and the brief
-says so: a change that broke what the tool reads is the agent's to fix, and the sensor itself is a person's. `rail doctor` lists each sensor whose tool is not on
+says so: a change that broke what the tool reads is the agent's to fix, and the sensor itself is a person's. One exit of Rail's own `-untested` sensors is no "could not run": 3, for tests that failed with coverage on, fails the step as an attempt (Added lines no test ran, above). `rail doctor` lists each sensor whose tool is not on
 the machine, before a ship finds out.
 
 **Choosing a sensor.** A good one is fast, reads source text without a build, and reports a kind of mistake

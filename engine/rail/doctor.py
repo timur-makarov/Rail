@@ -248,7 +248,10 @@ def project_line(p):
                                       "changed by its [[projects]] entry" if p["entry"] else ""])))
     return (f"{source}; paths {', '.join(p['paths']) or '(none)'}"
             + (f"; uses {', '.join(p['uses'])}" if p["uses"] else "")
-            + f"; setup: {p['setup'] or '(none)'}; verify: {p['verify'] or '(none)'}")
+            + f"; setup: {p['setup'] or '(none)'}; verify: {p['verify'] or '(none)'}"
+            # A project of a language whose entry replaced verify: the tests its untested-line sensor measures.
+            + ("" if p.get("tests") is None or not p["profile"] else
+               f"; tests: {p['tests'] or '(none named, so the -untested sensor is left out: rail docs sensors)'}"))
 
 
 def kind_of(line):

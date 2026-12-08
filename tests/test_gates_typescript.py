@@ -493,13 +493,38 @@ class Untested(Planted):
         self.edit(work, "test/main.test.ts", '"4 8 true"', '"wrong"')
         self.sensors(p)
 
-    def test_tests_that_fail_under_coverage_could_not_run_and_do_not_pass(self):
+    def test_tests_that_fail_under_coverage_fail_the_step_and_the_brief_says_what_to_do(self):
         p, work = self.claimed()
         self.append(work, "src/shapes.ts", self.VOLUME)
         self.edit(work, "test/main.test.ts", '"4 8 true"', '"wrong"')
-        brief = self.sensors(p, '$ python3 "$RAIL_ENGINE/sensors/untested_typescript.py"\nThe tests failed under'
-                                ' coverage (`pnpm test` exited 1)', "Nothing was checked")
+        brief = self.sensors(p, '$ python3 "$RAIL_ENGINE/sensors/untested_typescript.py"\nThe tests failed with'
+                                ' coverage on, so nothing was measured. They ran as: pnpm test\n',
+                             "The project's tests failed when this sensor ran them with coverage on")
         self.assertNotIn("no test ran this line", brief)
+        self.assertNotIn("Nothing was checked", brief)
+
+    def test_a_project_with_a_verify_of_its_own_is_measured_by_the_tests_its_entry_names(self):
+        # A test file that fails on every run stands for the end-to-end tests a project's own verify leaves out.
+        far = ('import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+               'test("the far end answers", () => {\n  assert.fail("no far end on this machine");\n});\n')
+        manifest = json.loads(TREE["package.json"])
+        manifest["scripts"]["test:near"] = "node --test test/main.test.ts"
+        own = "node --test test/main.test.ts"
+        entry = '\n[[projects]]\nname = "root"\nverify = "{0}"\ntests = "{0}"\n'
+        self.config = self.config + entry.format(own)
+        p, work = self.claimed(**{"test/far.test.ts": far, "package.json": json.dumps(manifest, indent=2) + "\n"})
+        self.append(work, "src/shapes.ts", self.VOLUME)
+        found = ("src/shapes.ts:10: no test ran this line", "src/shapes.ts:11: no test ran this line",
+                 "src/shapes.ts:13: no test ran this line")
+        # The command itself, read as a script's text is; then a script of package.json that the command starts.
+        brief = self.sensors(p, *found)
+        self.assertNotIn("the far end answers", brief)
+        with open(p.path(".rail/config.toml")) as f:
+            text = f.read()
+        p.write(".rail/config.toml", text.replace(entry.format(own), entry.format("pnpm run test:near")))
+        p.git("commit", "--quiet", "-am", "name the tests by their script")
+        brief = self.sensors(p, *found)
+        self.assertNotIn("the far end answers", brief)
 
     def test_a_file_node_transforms_is_read_through_its_source_map(self):
         # An enum is not erasable: Node runs the file transformed, and its lines move.
@@ -622,6 +647,25 @@ class Vitest(Planted):
                                                 "  expect(volume(2)).toBe(8);\n});\n")
         self.sensors(p, "src/shapes.ts:11: no test ran this line", "src/lonely.ts:2: no test ran this line",
                      gone=[f"src/shapes.ts:{n}:" for n in (9, 10, 12, 13, 14)])
+
+    def test_a_project_with_a_verify_of_its_own_is_measured_by_the_vitest_command_its_entry_names(self):
+        # A test file that fails on every run stands for the end-to-end tests a project's own verify leaves out.
+        far = 'import { expect, test } from "vitest";\n\ntest("the far end answers", () => {\n  expect(1).toBe(2);\n});\n'
+        own = "pnpm exec vitest run test/shapes.test.ts test/volume.test.ts"
+        tree = os.path.join(self.tmp, "tree")
+        vitest_tree(tree, "pnpm", "4.1.12", **{"test/far.test.ts": far})
+        p = self.fixture(tree=tree, sensors=True,
+                         config=self.config + f'\n[[projects]]\nname = "root"\nverify = "{own}"\ntests = "{own}"\n')
+        p.add(ticket(title="Volume", scope=("src/**", "test/**"), check="test -f test/volume.test.ts"))
+        p.rail("next")
+        work = p.worktree("1")
+        self.append(work, "src/shapes.ts", Untested.VOLUME)
+        self.write(work, "test/volume.test.ts", 'import { expect, test } from "vitest";\n\nimport { volume } from'
+                                                ' "../src/shapes.ts";\n\ntest("a cube", () => {\n'
+                                                "  expect(volume(2)).toBe(8);\n});\n")
+        # The command is vitest's own, so it takes the coverage flags as it is; the failing file is not run.
+        self.sensors(p, "src/shapes.ts:11: no test ran this line", "Sensor typescript-untested",
+                     gone=[f"src/shapes.ts:{n}:" for n in (9, 10, 12, 13, 14)] + ["the far end answers"])
 
     def test_pnpm_and_vitest_4(self):
         self.measured("pnpm", "4.1.12")
