@@ -1754,6 +1754,19 @@ def commit_work(project, f, run, message=None):
     return True
 
 
+def rows_just_verified(project, f):
+    """How many ASSUMED rows the ticket's branch closed, when that is all it has done so far: the rows were open on
+    the branch and none is now, the branch changes no file of the product, the next answer is the build brief, and
+    `advance` has not answered it in a ship's place before (a `verified` event). 0 otherwise."""
+    if f.open_assumptions or first_match(f)[0] != "IMPLEMENT" or project.changed_files(f.t.ref) \
+            or any(e.get("event") == "verified" for e in f.t.events):
+        return 0
+    path = ticket_path(f.id)
+    commits = gitx.out(["log", "--format=%H", f.t.ref, "--", path], project.root).split()
+    texts = gitx.read_blobs([f"{sha}:{path}" for sha in commits], project.root)
+    return max((len(Ticket(text).open_assumptions()) for text in texts.values() if text), default=0)
+
+
 def commit(project, f, run, message):
     """Commit a run's events and journal files to the ticket branch, and push."""
     t = f.t
@@ -1876,6 +1889,18 @@ def cmd_advance(project, args):
             if commit_work(project, f, run):
                 tickets, facts = load(project)
                 f = facts[nn]
+                rows = rows_just_verified(project, f)
+                if rows:
+                    # The work before the build is done and the build has not begun: a ship now would run the
+                    # ticket's `Check:` lines on no change, fail them and count an attempt that nobody made. The
+                    # answer is the build brief. The event makes it once per ticket: a run that gets the build
+                    # brief and builds nothing is an attempt, as on any ticket.
+                    # Not tested with a model run: the step's detail, and that a runner goes on from this answer.
+                    run.events.append(event(nn, "verified", rows=rows))
+                    commit(project, f, run, "assumptions verified")
+                    receipts.append({"step": "assumptions", "status": "ran", "result": "pass",
+                                     "detail": f"{rows} verified; nothing is built yet, so no ship ran"})
+                    break
                 steps.ship(project, f, run)
             steps.stamp(run)  # a change outside scope fails this ship before its checks run
         elif code == "TRIAGE" and mine:

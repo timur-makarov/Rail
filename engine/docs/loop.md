@@ -141,6 +141,15 @@ version of those other files. Then it has a fresh run answer each question that 
 patch raise (`rail docs triage`). Then it runs the review, unless every changed file is in
 `[review] skip_paths` (see [review](review.md)).
 
+**Verified rows with nothing built yet are no ship.** When the ticket's `ASSUMED:` rows were open on its
+branch, each is closed now and the branch changes no file of the product, `advance` commits the ticket, writes
+a `verified` event and answers the build brief (`IMPLEMENT`), with one step in the answer: `assumptions`, `1
+verified; nothing is built yet, so no ship ran`. A ship there would run the `Check:` lines on no change, fail
+them and count an attempt nobody made, and it did so for every worker that did what the `VERIFY_ASSUMPTIONS`
+brief says and no more, since `rail work` and an unattended runner run `rail advance` after each run. It
+happens once per ticket: a later `advance` with nothing built ships, and fails as on any ticket. Not tested
+with a model run.
+
 **One ship gives every failure it can.** A failed step ends the ship only when the steps after it could say
 nothing true about the change. Every other step runs whether an earlier one failed or not, and the brief holds
 each failure under the name of its step, with what that step printed. So a change that breaks a rule, fails a

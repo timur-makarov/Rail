@@ -167,6 +167,7 @@ class Watch:
 
     def said(self, tracked, left):
         """What a step's detail says of the files its command left changed, or ""."""
+        # Not tested with a model run: an agent reads these words in the answer's steps.
         return "; ".join(filter(None, [
             f"rewrote tracked files, which Rail put back: {', '.join(tracked)}" if tracked else "",
             f"left files behind, {'which Rail removed' if self.remove else 'which are still there'}: {', '.join(left)}"
