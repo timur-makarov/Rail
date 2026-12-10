@@ -980,7 +980,10 @@ ROWS = [
     ("WAITING_AFTER",      "none",  "rest",        lambda f: f.state == "accepted" and f.after_open,
      _waits_after),
     ("SCOPE_OVERLAP",      "none",  "rest",        lambda f: f.state == "accepted" and f.overlaps,
-     lambda f: f"Ticket {f.id} can't be claimed while ticket {_join(f.overlaps)} changes the same paths."),
+     # Not tested with a model run: the sentence that names the person's merge the ticket waits for.
+     lambda f: f"Ticket {f.id} can't be claimed while ticket {_join(f.overlaps)} changes the same paths."
+               + "".join(f" Ticket {o.id} is ready and waits for a person to merge it"
+                         f"{': ' + _pr_of(o) if _pr_fact(o) else ''}." for o in f.overlaps_person)),
     ("TOOL_MISSING",       "person", "person_wait",  lambda f: f.state == "accepted" and f.tools_missing,
      _facts_tool_missing),
     ("CLAIM",              "agent", "script",      lambda f: f.state == "accepted",

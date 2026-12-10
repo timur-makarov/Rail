@@ -130,6 +130,7 @@ class Facts:
         self.after_unbased = []  # tickets in `after` that merged after this one's branch left the base
         self.open_tickets = []   # for the contract writer: the other tickets not merged or dropped
         self.overlaps = []
+        self.overlaps_person = []  # those of `overlaps` that are merge-ready and wait for a person to merge them
         self.open_assumptions = []
         self.open_questions = []
         from .review import Ledger, load_doc
@@ -670,6 +671,8 @@ def derive(project, tickets):
         if f.state == "accepted":
             f.overlaps = [o.id for o in implementing if o.ticket and any(
                 globs_overlap(a, b) for a in f.ticket.scope for b in o.ticket.scope)]
+            f.overlaps_person = [o for o in implementing if o.id in f.overlaps and o.state == "merge-ready"
+                                 and not o.auto]
         elif not f.after_open and f.t.ref:
             # A ticket it comes after merged once this one's branch had left the base: the work goes on on top of it.
             tip = gitx.rev(f.t.ref, project.root)

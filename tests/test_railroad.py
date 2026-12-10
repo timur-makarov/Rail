@@ -481,6 +481,17 @@ class Parallel(RailTest):
         self.assertNotEqual(p.rail("status")["tickets"][0]["state"], "implementing")
         self.assertEqual(p.rail("next", "--ticket", "2", session="b")["reason"]["code"], "SCOPE_OVERLAP")
 
+    def test_a_ticket_that_waits_for_a_persons_merge_is_named_to_the_one_it_blocks(self):
+        p = self.fixture()
+        p.add(ticket(tier="PERSON"))
+        p.add(ticket(title="Add subtract"))
+        p.rail("next")
+        p.fix_calc("1")
+        self.assertEqual(p.rail("advance", "1")["reason"]["code"], "MERGE_BY_PERSON")
+        blocked = p.rail("next", "--ticket", "2", session="b")
+        self.assertEqual(blocked["reason"]["code"], "SCOPE_OVERLAP")
+        self.assertIn("Ticket 1 is ready and waits for a person to merge it.", blocked["action"]["brief"])
+
     def test_takeover_records_the_new_session(self):
         p = self.fixture()
         p.add(ticket())
