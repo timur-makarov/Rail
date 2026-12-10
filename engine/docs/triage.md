@@ -84,7 +84,8 @@ the base's version of those files:
    own and is left alone.
 2. It runs `verify` and each `Check:` line, as ship runs them, with `PYTHONPYCACHEPREFIX` set to a folder of
    its own: Python keeps a compiled file while its source has the same size and second of change, and a
-   swapped file of the same size would run as the other.
+   swapped file of the same size would run as the other. A `Check:` line that is the `verify` command runs
+   once.
 3. It puts the worktree back as the change has it. Ignored files, such as installed dependencies, stay.
 4. It records a `base_tests` event: the patch, the files, and for each command `green`, `red`, `could_not_run`
    or `timed_out` (`rail docs journal`).

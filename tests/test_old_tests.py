@@ -117,6 +117,21 @@ class OldTests(RailTest):
         self.assertEqual([c["result"] for c in events(p, "base_tests")[-1]["commands"]], ["green", "green"])
         self.assertEqual(len(events(p, "question")), 1)
 
+    def test_a_check_that_is_the_verify_command_runs_once_with_the_old_tests_and_is_shown_once(self):
+        log = os.path.join(self.tmp, "verify.log")
+        verify = f"echo verify >> {log}; python3 -m py_compile src/calc.py && {RUN_TESTS}"
+        p = self.project(body=f"- Check: `{verify}`\n")
+        self.change(p, tests__test_calc=WEAKER)
+        p.queue_reviews(said("lost", "negate(2) is 2 now, and nothing in the ticket is about negate."))
+        p.rail("advance", "1", expect=3)
+        (ran,) = events(p, "base_tests")
+        self.assertEqual([(c["step"], c["command"] == verify, c["result"]) for c in ran["commands"]],
+                         [("verify", True, "red"), ("checks", False, "green")])
+        (asked,) = events(p, "question")
+        self.assertEqual(asked["fact"]["commands"], [verify])
+        (run,) = p.briefs()
+        self.assertEqual(run["brief"].count("## The command, with the old tests in place"), 1)
+
     def test_contract_with_a_line_of_the_ticket_and_moved_with_a_test_of_the_change_let_it_go_on(self):
         p = self.project(body=f"{ASKS}\n")
         self.change(p, tests__test_calc=WEAKER)

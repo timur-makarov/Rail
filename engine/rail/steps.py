@@ -537,6 +537,17 @@ def swapped(env):
         yield dict(env, PYTHONPYCACHEPREFIX=held)
 
 
+def run_once(commands):
+    """The (step, command, timeout, folder) rows with a command left out that an earlier row runs in the same folder:
+    a Check: line that is the verify command would run twice and be asked about twice."""
+    seen, kept = set(), []
+    for row in commands:
+        if (row[1], row[3]) not in seen:
+            seen.add((row[1], row[3]))
+            kept.append(row)
+    return kept
+
+
 def base_tests(project, t, ticket, ref, patch_id):
     """Run verify and each Check: line once more with the base's version of the test files the change edits, and
     return the base_tests event: per command, green, red, could_not_run or timed_out, with the output's tail of a red
@@ -558,6 +569,7 @@ def base_tests(project, t, ticket, ref, patch_id):
                 for p in reached(project, ref, project.changed_files(ref)) if p["verify"]] \
         + ([("verify", verify, limit, wt)] if verify else []) \
         + [("checks", command, project.config["commands"]["timeout_secs"], wt) for command in ticket.checks()]
+    commands = run_once(commands)
     try:
         gitx.git(["checkout", "--quiet", base, "--", *files], wt)
         results = []
@@ -617,6 +629,7 @@ def new_tests(project, t, ticket, ref, patch_id):
         + [(f"verify:{p['name']}", p["verify"], limit, folder_of(wt, p))
            for p in reached(project, ref, project.changed_files(ref)) if p["verify"]] \
         + ([("verify", verify, limit, wt)] if verify else [])
+    commands = run_once(commands)
     if not commands:
         return None
     try:
