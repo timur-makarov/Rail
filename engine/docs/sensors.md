@@ -5,6 +5,16 @@ stricter than `verify` asks of old code. A violation is one line of the tool's o
 line the change adds fails the ship, so a sensor works from day one on a codebase that is already full of
 what it looks for.
 
+What they buy was measured on the chain benchmark (`bench/README.md`): seven problems built part by part, 74
+parts, each chain run twice with the sensors on and twice with every sensor off, the worker a mid-tier model.
+With the sensors on, the share of a run's complexity that sits in functions over 10 grew by 7.5 points from
+the first part to the last, against 15.1 with them off, and no run ended with a function over 25, against 1.6
+functions a run with them off, which is what a plain agent leaves. The share of hidden tests passed was the
+same within a point and a half, a person acted no more often, and no part waited for a person because of a
+sensor. The sensors cost $25 and 420 minutes more over the 148 parts, and about 90 more lines of code a chain.
+The benchmark's problems tempted no arm to copy code (duplication under 0.2% everywhere), so they say
+nothing about the duplication sensor.
+
 ## The sensors every project has
 
 They are on with no line in the config, and Rail installs their tools (`rail docs languages`).
