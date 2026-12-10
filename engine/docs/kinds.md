@@ -50,7 +50,11 @@ tier (`rail docs loop`).
   as `person_reason = "access: src/auth/session.py"`. Separate several with `"; "`, such as
   `"external-effect: emails each customer; data-shape: db/schema/orders.sql"`. Ticket lint fails a PERSON
   ticket without one, or with a part whose id is not in the list. A change with none of these kinds is AUTO,
-  however large or new.
+  however large or new. Whether the contract writer picks the tier and the kind from a request was tested with
+  real runs on 23 requests for Rail's Python sample, two runs each (`tests/model_tiers.py` in Rail's own
+  repository): PERSON with a right kind in 24 of 24 runs on the 12 requests that hold a kind, 4 of them with
+  the kind in a detail of the request; AUTO in 22 of 22 runs on the 11 that hold none, 9 of them made to look
+  like one that does.
 - **The reviewer.** It lists each kind it sees in the change in `kinds`, on every ticket; on an AUTO ticket one
   makes it PERSON (`rail docs review`). When it names a kind on a file that no path of that kind matches, the
   next sweep lists the file, so that a ticket adds its path (`rail docs sweep`).
