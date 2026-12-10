@@ -35,6 +35,12 @@ heading. The brief gets the sections in the order named.
 - The engine records the first time a brief carries each guide for a ticket as a `guided` event in the
   ticket's journal. While a rebase is stopped it writes nothing, so `conflict` has no event, and the init task
   has no ticket. `rail stats` says how many merged tickets each guide was given for.
+- The pages were tried as a whole: the chain benchmark's arm without a `[guides]` table against Rail with it
+  (seven chains, two runs each, 74 parts an arm, real runs). Without the guides the worker was sent back half
+  as often again (311 times against 207: its ships failed at `sensors` 18 times against 1 and at `verify` 5
+  against 0), and 9 parts ended with every hidden test passing against 19. The share of hidden tests passed
+  and the cost did not move beyond the spread between runs. The chains reached `start`, `findings` and
+  `split`; the other five situations are not tested by this.
 
 ## Pages and skills
 
