@@ -122,10 +122,19 @@ def _invisible(project, lines):
     return found
 
 
+# Rail's copy of itself in a project, and the config. Their text spells what the rules forbid: a sensor's script reads
+# `# noqa`, a doc shows a marker's form, and a rule's own `forbid` line holds its words. No rule of the config judges
+# them, so a ticket that updates the engine or adds a rule does not fail on the engine's own text. A person merges
+# every change to them (person_paths), and the built-in rule on invisible characters still reads them.
+OWN = (".rail/bin/**", ".rail/engine/**", ".rail/config.toml")
+
+
 def violations(project, ref, cwd=None):
     """[(rule, path, what)] for every structure rule an added line or file breaks. Old code never fails."""
     lines, new_files = added(project, ref, cwd)
     found = _invisible(project, lines)
+    lines = {path: text for path, text in lines.items() if not match_any(OWN, path)}
+    new_files = [path for path in new_files if not match_any(OWN, path)]
     for rule in project.config["rules"]:
         if rule.get("flag") or rule.get("id") == INVISIBLE_ID:
             continue  # a flag rule fails nothing: its matches go on the pull request's "Read these" list

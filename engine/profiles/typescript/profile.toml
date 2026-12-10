@@ -38,6 +38,7 @@ tests = ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/test/**", "**/test
 [[managers]]
 name = "pnpm"
 lockfile = "pnpm-lock.yaml"
+needs_lockfile = true                                      # its commands refuse to run without the lockfile
 setup = "pnpm install --frozen-lockfile --ignore-scripts"
 member_setup = "pnpm install --frozen-lockfile --ignore-scripts --filter {name}... --fail-if-no-match"
 root_plain = true                                          # --filter matches no package at a workspace's root and exits 0
@@ -56,6 +57,7 @@ fix = [
 [[managers]]
 name = "npm"
 lockfile = "package-lock.json"
+needs_lockfile = true                                      # its commands refuse to run without the lockfile
 setup = "npm ci --ignore-scripts"
 member_setup = 'npm ci --ignore-scripts --prefix "$(npm prefix)"'
 verify = [
@@ -73,6 +75,7 @@ fix = [
 [[managers]]
 name = "yarn"
 lockfile = "yarn.lock"
+needs_lockfile = true                                      # its commands refuse to run without the lockfile
 setup = "yarn install --immutable"
 verify = [
   { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },
@@ -89,6 +92,7 @@ fix = [
 [[managers]]
 name = "bun"
 lockfile = "bun.lock"
+needs_lockfile = true                                      # its commands refuse to run without the lockfile
 setup = "bun install --frozen-lockfile --ignore-scripts"
 verify = [
   { part = "format", tool = "oxfmt", run = "oxfmt --check --no-error-on-unmatched-pattern '**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}' '!.rail/**' '!.claude/**'" },

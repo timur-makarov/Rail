@@ -70,8 +70,8 @@ When the request came in writing and nobody can answer, don't wait for a confirm
 you would have asked the way the request and the code support. Where a `Check:` line depends on the answer,
 state the reading in that Done Contract item, with what it costs if wrong, and write no row for it: the
 reviewer and a person who approves the contract read it there, and at ship a row for it is sent back to be
-moved there (`rail docs triage`, the question `decided`). Where no check depends on it, write an `ASSUMED:`
-row. Leave the table and `Confirmed:` empty, and file the draft.
+moved there. Where no check depends on it, write an `ASSUMED:` row. Leave the table and `Confirmed:` empty,
+and file the draft.
 
 - **In a Claude Code session in the repository:** write the ticket to a file outside the repository and run
   `rail add FILE`.

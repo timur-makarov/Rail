@@ -192,6 +192,35 @@ class Init(RailTest):
             f.write(config.replace("other_manifests = []", 'other_manifests = ["worker/**"]'))
         self.assertEqual(projects(), ["project api"])
 
+    def test_doctor_names_a_lockfile_the_commands_need_and_the_repository_does_not_track(self):
+        files = {"svc/Cargo.toml": "[package]\nname = 'svc'\n", "svc/.gitignore": "Cargo.lock\n", "tool/go.mod": "module x\n"}
+        p = Fixture(os.path.join(self.tmp, "locks"), init=False, files=files)
+        p.git("add", "-A")
+        p.git("commit", "--quiet", "-m", "start")
+        p.rail("init")
+        config = read(p.path(".rail/config.toml"))
+        lines = lambda: {s["step"]: s for s in p.rail("doctor", expect=None)["steps"]  # noqa: E731
+                         if s["step"].startswith("lockfile of ")}
+        # Go's commands run with no go.sum, so only the Rust project has a line.
+        self.assertEqual(list(lines()), ["lockfile of svc"])
+        said = lines()["lockfile of svc"]
+        self.assertEqual(said["result"], "fail")
+        self.assertIn("svc/Cargo.lock is not tracked (a .gitignore may name it), and cargo's commands refuse to run"
+                      " without it, as `cargo fetch --locked`", said["detail"])
+        # An entry that names both commands leaves none of cargo's.
+        with open(p.path(".rail/config.toml"), "w") as f:
+            f.write(config + '\n[[projects]]\nname = "svc"\nsetup = "cargo fetch"\n')
+        self.assertEqual(list(lines()), ["lockfile of svc"])
+        with open(p.path(".rail/config.toml"), "a") as f:
+            f.write('verify = "cargo test"\ntests = "cargo test"\n')
+        self.assertEqual(lines(), {})
+        # And so does the lockfile, once it is tracked.
+        with open(p.path(".rail/config.toml"), "w") as f:
+            f.write(config)
+        p.write("svc/Cargo.lock", "version = 3\n")
+        p.git("add", "-f", "svc/Cargo.lock")
+        self.assertEqual(lines(), {})
+
     def test_a_repository_in_no_profiles_language_gets_the_seed_config_as_it_is(self):
         p = Fixture(os.path.join(self.tmp, "plain"), init=False)
         p.git("add", "-A")

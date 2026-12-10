@@ -355,27 +355,31 @@ def bar(project, names, executable=None):
     return lines
 
 
-def try_base(project):
+def try_base(project, head=False):
     """`rail doctor --product`: on the base branch, in a throwaway worktree, run setup, then start, ready and seed,
-    each surface's driving check, and stop, once. Returns [(name, passed or None, detail)]."""
+    each surface's driving check, and stop, once. With `head`, on the last commit of the checkout the command runs
+    in instead: the way to try a product's commands before the pull request that adds them merges. Returns
+    [(name, passed or None, detail)]."""
     from .steps import folder_of, scratch
     surfaces = project.config["surfaces"]
     if not surfaces and not project.config["product"]["start"]:
         return [("product", None, "nothing to run: the config names no product")]
     lines, env = [], _env(project, "")
-    with scratch(project, gitx.rev(project.base_ref, project.root)) as path:
-        commands = [(p["setup"], folder_of(path, p)) for p in project.layout(project.base_ref).projects if p["setup"]]
+    ref = gitx.rev("HEAD", project.cwd or project.root) if head else project.base_ref
+    where_ = f"this checkout's last commit ({ref[:7]})" if head else "the base branch"
+    with scratch(project, gitx.rev(ref, project.root)) as path:
+        commands = [(p["setup"], folder_of(path, p)) for p in project.layout(ref).projects if p["setup"]]
         if project.config["commands"]["setup"]:
             commands.append((project.config["commands"]["setup"], path))
         for command, where in commands:
             code, output, _ = run_shell(command, where, env, configmod.timeout(project.config, "setup"))
             if code != 0:
-                lines.append(("product setup", False, f"`{command}` failed on the base branch: {tail(output, 5)}"))
+                lines.append(("product setup", False, f"`{command}` failed on {where_}: {tail(output, 5)}"))
         with tempfile.TemporaryDirectory(prefix="rail-product-") as held:
             began = Started(project, path, "", os.path.join(held, "start.log"))
             try:
                 ok, _, detail, output, ms = began.start()
-                lines.append(("product", ok, f"start, ready and seed passed on the base branch in {ms / 1000:.1f}s"
+                lines.append(("product", ok, f"start, ready and seed passed on {where_} in {ms / 1000:.1f}s"
                               if ok else f"{detail}\n{output}".strip()))
                 for surface in surfaces if ok else []:
                     folder = os.path.join(held, surface["name"])

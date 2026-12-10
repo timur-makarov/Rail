@@ -20,6 +20,7 @@ tests = ["**/tests/**", "**/benches/**"]                   # unit tests inside s
 [[managers]]
 name = "cargo"
 lockfile = "Cargo.lock"
+needs_lockfile = true                                      # its commands refuse to run without the lockfile
 setup = "cargo fetch --locked"
 verify = [
   { part = "format", tool = "rustfmt", run = "cargo fmt --check", member = "cargo fmt --check -p {name}" },

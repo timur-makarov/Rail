@@ -21,6 +21,10 @@ fix = "Create migrations with make migration."
 - `fix` is printed to the agent when the rule breaks.
 - `why` is a note for whoever reads the config, such as the ticket that added the rule. The engine prints it nowhere.
 - `allow` lists paths the rule skips.
+- No rule of the config reads `.rail/bin/**`, `.rail/engine/**` or `.rail/config.toml`. Rail's copy of itself
+  and the config spell what the rules forbid (a sensor's script reads `# noqa`, a rule's `forbid` line holds
+  its own words), so a ticket that updates the engine or adds a rule would fail on that text. A person merges
+  every change to these paths, and the rule on invisible characters below still reads them.
 - `flag = true` makes a rule that fails nothing: an added line that matches goes onto the pull request's "Read
   these" list (`rail docs github`), with the rule's `why` as its reason. Write one for what gives the code new
   reach in this project: reading an environment variable, a new route, an outbound URL. The seed ships none.

@@ -373,7 +373,8 @@ def _commands(manager, member, type_check):
 class Layout:
     """The projects of one tree: `projects`, sorted by name, each
 
-        {name, folder, paths, profile, manager, setup, verify, parts, fix, uses, workspace, member, type_check, entry}
+        {name, folder, paths, profile, manager, setup, verify, parts, fix, uses, workspace, member, type_check, entry,
+         tests, no_lock}
 
     `folder` is where the project's commands run ("" for the repository's root, None for a project that an entry of
     [[projects]] declares and no manifest marks, whose commands run at the root). `parts` are the parts of the
@@ -431,7 +432,11 @@ class Layout:
                               "verify": " && ".join(part["run"] for part in parts), "parts": parts, "fix": fixes,
                               "uses": list(space["uses"].get(folder) or []) if space else [],
                               "workspace": space["root"] if space else None, "member": member,
-                              "type_check": type_check, "entry": False, "tests": None})
+                              "type_check": type_check, "entry": False, "tests": None,
+                              # The lockfile the manager's commands refuse to run without, where no file of that
+                              # name is tracked: a ticket's worktree holds tracked files only.
+                              "no_lock": manager["lock"] if manager and manager.get("needs_lockfile")
+                              and manager["lock"] not in tree.names else None})
         # Two languages' manifests in one folder give two projects there: each is named after the folder and its language.
         shared = {p["folder"] for p in found if sum(q["folder"] == p["folder"] for q in found) > 1}
         for p in found:
@@ -446,7 +451,7 @@ class Layout:
             if p is None:
                 p = {"name": entry["name"], "folder": None, "paths": [], "profile": None, "manager": None, "setup": "",
                      "verify": "", "parts": [], "fix": [], "uses": [], "workspace": None, "member": None,
-                     "type_check": None, "tests": None}
+                     "type_check": None, "tests": None, "no_lock": None}
                 found.append(p)
                 by_name[p["name"]] = p
             p["entry"] = True
@@ -462,6 +467,8 @@ class Layout:
                 p["fix"] = [{"tool": "", "files": ["*"], "run": entry["fix"]}] if entry["fix"] else []
             if "uses" in entry:
                 p["uses"] = sorted(set(p["uses"]) | set(entry["uses"]))  # an entry adds to what the files show
+            if "setup" in entry and "verify" in entry:
+                p["no_lock"] = None  # none of the manager's commands is left
         self.projects = sorted(found, key=lambda p: p["name"])
         self.by_name = {p["name"]: p for p in self.projects}
         self._own = {}

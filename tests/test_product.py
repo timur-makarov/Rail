@@ -405,6 +405,24 @@ class Bar(ProductTest):
         self.assertEqual(found["product:cli"][0], "fail")
         self.assertIn("cli: calc.py add 2 3 printed '6', wanted '5'", found["product:cli"][1])
 
+    def test_doctor_product_head_runs_them_on_this_checkouts_last_commit(self):
+        # What a setup adds is not on the base branch until its pull request merges: --head tries it before.
+        p = self.product()
+        p.git("checkout", "--quiet", "-b", "setup")
+        with open(p.path("cli", "calc.py")) as f:
+            text = f.read()
+        p.write("cli/calc.py", text.replace("return a + b + ", "return a + b + 1 + "))
+        p.git("commit", "--quiet", "-am", "a fault the base branch does not have")
+
+        def lines(*flags):
+            return {x["step"]: (x.get("result"), x["detail"]) for x in p.rail("doctor", "--product", *flags, expect=None)["steps"]}
+        base, head = lines(), lines("--head")
+        self.assertEqual(base["product:cli"], ("pass", "1 evidence file"))
+        self.assertEqual(head["product:cli"][0], "fail")
+        self.assertIn("cli: calc.py add 2 3 printed '6', wanted '5'", head["product:cli"][1])
+        self.assertRegex(head["product"][1], r"start, ready and seed passed on this checkout's last commit \([0-9a-f]{7}\)")
+        self.assertEqual(p.git("worktree", "list").count("\n"), 1)
+
     def test_the_init_task_asks_for_the_product_its_surfaces_and_what_is_built_for_agents(self):
         p = self.fixture(init=False, tree=PRODUCT)
         p.git("add", "-A")
@@ -415,8 +433,13 @@ class Bar(ProductTest):
         self.assertIn("one [[surfaces]] entry for each way users", brief)
         self.assertIn("Ask what the product has that is built for\n   agents", brief)
         self.assertIn("that is a surface of kind\n   `agent` with its own check", brief)
-        self.assertIn("file one ticket for each `ticket` line with rail add", brief)
-        self.assertIn("list each `grant` line in the pull request", brief)
+        # The task names the two lists by the words doctor's answer heads them with.
+        self.assertIn('File one ticket with rail add for each line\n   under "The machine can build these"', brief)
+        self.assertIn('Fix what you can of the lines under "Fix these", and list the rest in the pull request', brief)
+        self.assertIn("run it once on your branch with `rail doctor --product\n   --head`", brief)
+        doctor = p.rail("doctor", expect=None)["action"]["brief"]
+        self.assertIn("Fix these:\n", doctor)
+        self.assertIn("The machine can build these, each as one ticket (rail add):\n", doctor)
 
     def test_the_sweep_lists_a_missing_piece_for_a_ticket_once(self):
         p = self.product(config=BASE + SURFACES + "\n[sweep]\nevery = 0\n")

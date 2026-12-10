@@ -4,7 +4,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from railtest import CONFIG, Fixture, RailTest, ticket  # noqa: E402
+from railtest import CONFIG, Fixture, RailTest, engine, ticket  # noqa: E402
 
 
 def step(answer, name):
@@ -67,6 +67,32 @@ class Rules(RailTest):
         self.assertEqual(step(failed, "rules")["detail"], "2 broken: no-new-suppressions")
         self.assertIn("src/calc.py adds '# noqa'", failed["action"]["brief"])
         self.assertIn("src/report.sql is a new file outside db/migrations/**", failed["action"]["brief"])
+
+    def test_no_rule_of_the_config_judges_rails_own_copy_or_the_config(self):
+        # A ticket that updates the engine, or adds a rule, adds lines that spell what the rules forbid.
+        p = self.fixture(config=CONFIG + self.RULES)
+        p.add(ticket(title="Update the engine", scope=(".rail/**", "src/**")))
+        p.rail("next")
+        tree = p.worktree("1")
+        p.write(".rail/engine/sensors/lint.py", "SKIP = '# noqa'\n", base=tree)
+        p.write(".rail/engine/seed.sql", "select 1;\n", base=tree)
+        with open(os.path.join(tree, ".rail/bin/rail"), "a") as f:
+            f.write("# noqa\n")
+        with open(os.path.join(tree, ".rail/config.toml"), "a") as f:
+            f.write('\n[[rules]]\nid = "no-skips"\nforbid = ["# noqa: skip"]\n')
+        p.write("src/calc.py", "def add(a, b):\n    return a + b  # noqa\n", base=tree)
+        p.git("add", "-A", cwd=tree)
+        p.git("commit", "--quiet", "-m", "update", cwd=tree)
+        engine()
+        from rail import rules
+        from rail.project import Project
+        found = [(rule["id"], path) for rule, path, _ in rules.violations(Project(p.root), None, tree)]
+        self.assertEqual(found, [("no-new-suppressions", "src/calc.py")])
+        # The rule on invisible characters is in no config, and it reads these files too.
+        p.write(".rail/engine/sensors/lint.py", "SKIP = '\u202e'\n", base=tree)
+        found = [(rule["id"], path) for rule, path, _ in rules.violations(Project(p.root), None, tree)]
+        self.assertEqual(found, [("no-invisible-characters", ".rail/engine/sensors/lint.py"),
+                                 ("no-new-suppressions", "src/calc.py")])
 
 
 class Map(RailTest):

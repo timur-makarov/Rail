@@ -33,6 +33,7 @@ tests = ["**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py", "**/confte
 [[managers]]
 name = "uv"
 lockfile = "uv.lock"
+needs_lockfile = true                                      # its commands refuse to run without the lockfile
 setup = "uv sync --locked"
 member_setup = "uv sync --locked --package {name}"
 verify = [

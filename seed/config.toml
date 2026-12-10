@@ -197,17 +197,17 @@ fix = "Fix the cause instead of silencing the check."
 [[rules]]
 id = "shortcut-names-its-ticket"          # a corner cut on purpose is marked SHORTCUT(NN): with the ticket's number
 forbid = ["SHORTCUT:", "SHORTCUT()", "SHORTCUT(NN)", "SHORTCUT(TODO)"]
-allow = [".claude/**", ".rail/engine/**"] # the guides and the docs write the marker's form
+allow = [".claude/**"]                    # the skills write the marker's form
 fix = "Write SHORTCUT(NN): with this ticket's number, the known limit, and what to do when it is reached."
 
 [[rules]]
 id = "sensor-marker-names-its-ticket"     # a sensor's violation answered on purpose is marked SENSOR(NN): with the ticket's number
 forbid = ["SENSOR:", "SENSOR()", "SENSOR(NN)", "SENSOR(TODO)"]
-allow = [".claude/**", ".rail/engine/**"] # the guides and the docs write the marker's form
+allow = [".claude/**"]                    # the skills write the marker's form
 fix = "Write SENSOR(NN): with this ticket's number and why the sensor is wrong about this line."
 
 [[rules]]
 id = "todo-names-its-ticket"              # work left for later names the open ticket that will do it: TODO(NN):
 forbid = ["TODO:", "FIXME:", "TODO()", "FIXME()", "TODO(NN)", "FIXME(NN)", "# TODO ", "// TODO ", "# FIXME ", "// FIXME "]
-allow = [".claude/**", ".rail/engine/**"] # the guides and the docs write the marker's form
+allow = [".claude/**"]                    # the skills write the marker's form
 fix = "File the work with rail add, then write TODO(NN): with that ticket's number and what is left. Or do it now."

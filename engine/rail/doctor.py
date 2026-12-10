@@ -130,6 +130,13 @@ def checks(project):
     here = project.layout()
     for p in here.projects:
         found.append((f"project {p['name']}", True, project_line(p)))
+    for p in here.projects:
+        if p.get("no_lock"):
+            found.append((f"lockfile of {p['name']}", False,
+                          f"{p['no_lock']} is not tracked (a .gitignore may name it), and {p['manager']}'s commands"
+                          f" refuse to run without it, as `{p['setup']}`: they fail in every ticket's worktree, which"
+                          f" holds tracked files only. Track the lockfile, or give the project a [[projects]] entry"
+                          f" whose setup and verify run without it"))
     if not here.projects:
         found.append(("projects", True, "no tracked manifest marks a project and [[projects]] declares none: only"
                                         " [commands] setup and verify run"))

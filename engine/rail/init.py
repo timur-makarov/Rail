@@ -34,7 +34,8 @@ sys.exit(main())
 '''
 
 # Not tested with a model run: in step 1, what to do with a part that is red on the base, the `fix` and the `tests`
-# an entry must name again, and the planted mistake; and the last step's pointer to environment-setup.sh.
+# an entry must name again, the planted mistake, and an entry for a default that cannot run here; in step 6, the
+# run on the branch and the two lists of rail doctor; and the last step's pointer to environment-setup.sh.
 # Not tested with a model run: the clause "so a person merges it" in step 3 below, which said before that a person
 # also approves the contract; and step 1, which said before that rail init wrote each language's commands into
 # [commands]. Not tested with a model run: the step on the product.
@@ -49,12 +50,14 @@ once by reading and merging one pull request. {projects}Read the repository to l
    is not right:
    - a [[projects]] entry with a derived project's `name` puts the repository's own `setup` or `verify` in the
      default's place. Do that where a Makefile target, a package.json script or a CI step already runs a part
-     (tests, lint, types, format), because it holds what the project knows. An entry that replaces `verify` drops
-     the default's `fix` step: name `fix` in the entry again. It also needs `tests`, the command of its verify that
-     runs the tests: Rail's sensor for added lines that no test runs measures that command, and is left out for a
-     project whose entry names none. Where a part of the project's own command is red on
-     {base} today (a formatter, a linter, a test that fails at random), leave that part out, say so in the pull
-     request, and list one ticket there that makes it green and puts it back;
+     (tests, lint, types, format), because it holds what the project knows. Do it too where a default cannot run
+     here: an install that needs a flag of the project's own (npm's `--legacy-peer-deps` for a conflict between
+     peer dependencies), or a lockfile the repository does not track, which `rail doctor` names. An entry that
+     replaces `verify` drops the default's `fix` step: name `fix` in the entry again. It also needs `tests`, the
+     command of its verify that runs the tests: Rail's sensor for added lines that no test runs measures that
+     command, and is left out for a project whose entry names none. Where a part of the project's own command is
+     red on {base} today (a formatter, a linter, a test that fails at random), leave that part out, say so in the
+     pull request, and list one ticket there that makes it green and puts it back;
    - an entry with a new `name` declares a part of the repository that no manifest marks: its `paths`, and the
      `setup` and `verify` that check it. `uses` names the projects it depends on where no import shows that, such
      as a frontend that calls a backend's API: a change in a used project runs the user's checks too;
@@ -88,8 +91,11 @@ once by reading and merging one pull request. {projects}Read the repository to l
    it saw into $RAIL_EVIDENCE and exits 0 only when the surface works. Ask what the product has that is built for
    agents (a command line, an API, an MCP server, markdown docs): when it has one, that is a surface of kind
    `agent` with its own check. A ship then starts the product, drives each surface the change reaches and stops
-   it. Write what is quick to write now. `rail doctor` lists what is still missing, each line marked `ticket` or
-   `grant`: file one ticket for each `ticket` line with rail add, giving it the external_id `bar#` and the line's name\n   with hyphens for spaces, and list each `grant` line in the pull request, since it is the person's to do once.
+   it. Write what is quick to write now, commit it, and run it once on your branch with `rail doctor --product
+   --head`. `rail doctor` lists what is still missing in two lists. File one ticket with rail add for each line
+   under "The machine can build these", giving it the external_id `bar#` and the line's name with hyphens for
+   spaces. Fix what you can of the lines under "Fix these", and list the rest in the pull request, since those
+   are the person's to do once.
 If the project already has its own agent workflow, hooks, guards, CI gates or repo map, leave them running and list
 them in the pull request for the person to decide: keep, merge or retire.
 Then commit what rail init added together with these changes to a new branch, push it, and open a pull request with

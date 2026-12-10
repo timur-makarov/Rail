@@ -122,13 +122,16 @@ tells a broken machine from broken code (`rail docs tools`). The way back is the
 
 Plain `rail doctor` runs no command of the project's. **`rail doctor --product`** goes further: on the base
 branch, in a throwaway worktree, it runs each project's `setup` and `[commands] setup`, then `start`, `ready`
-and `seed`, each surface's driving check, and `stop`, once, and reports each as passed or failed.
+and `seed`, each surface's driving check, and `stop`, once, and reports each as passed or failed. With
+`--head` it does so on the last commit of the checkout it runs in instead, which is how a product's commands
+are tried before the pull request that adds them merges: the setup's own, and a ticket's that writes them.
 
 **At setup.** The init task asks for `[product]`, the surfaces, and what the product has that is built for
 agents (a command line, an API, an MCP server, markdown docs), which is a surface of kind `agent`. It asks for
-one ticket for each `ticket` line, with the external id `bar#` and the line's name with hyphens, as
-`bar#product-seed`, and for each `grant` line to be told to the person. The task's wording for this has not
-been tested with a model run.
+one ticket for each line `rail doctor` lists under "The machine can build these" (`kind: ticket` in its JSON),
+with the external id `bar#` and the line's name with hyphens, as `bar#product-seed`, and for the lines under
+"Fix these" that the agent cannot fix to be told to the person. The task's wording for this has not been tested
+with a model run.
 
 **Later.** The sweep reads the same lines on the base branch and lists each `ticket` line once, for a ticket
 with that external id (`rail docs sweep`). A line an earlier sweep listed, or one whose ticket is open, is

@@ -83,11 +83,13 @@ The other managers of a profile run the same parts through their own runner. How
   `test result:` lines of `cargo test`, the `# tests` lines of `node --test`, and the summaries of vitest,
   jest, mocha and `bun test`. `go test` prints one line for a package and no count, so the Go profile runs it
   through a script of Rail's that prints what `go test` prints and ends with `Go tests: N passed, N failed, N
-  skipped.` A `verify` that passes with no test run fails, and fewer tests than the base branch ran raise a
-  question (`rail docs triage`). A runner with another summary is not counted. Three outputs with no summary
-  are a count of none: vitest's and jest's `No test files found, exiting with code 0`, which a
-  `passWithNoTests` setting allows, and a `cargo test` that builds and runs no target, as for a package whose
-  targets are all set `test = false`.
+  skipped.` A `verify` that passes with a summary that counts no test fails, and fewer tests than the base
+  branch ran raise a question (`rail docs triage`). Three outputs with no summary are a count of none: vitest's
+  and jest's `No test files found, exiting with code 0`, which a `passWithNoTests` setting allows, and a
+  `cargo test` that builds and runs no target, as for a package whose targets are all set `test = false`. A
+  command with none of these summaries is not counted: a build, `forge test`, a runner the engine does not
+  know. It passes on its exit status alone, so a launcher that exits 0 whatever happened makes it a check of
+  nothing. The setup task has each check fail once on a planted mistake for that reason.
 - Every command the engine runs has `RAIL_ENGINE`, the folder of Rail's engine, in its environment, beside
   `RAIL_BASE` and `RAIL_TICKET`.
 - Each command runs in the project's folder, so no command names it.
@@ -115,6 +117,13 @@ The other managers of a profile run the same parts through their own runner. How
   and they are not its code.
 - An install runs no dependency's lifecycle scripts where the manager can turn them off (`--ignore-scripts`).
   Cargo can't: a build always runs the dependencies' build scripts and procedural macros.
+- uv, Cargo, pnpm, npm, Yarn and Bun run these commands only from a lockfile (`--locked`,
+  `--frozen-lockfile`, `npm ci`, `--immutable`). Where a project of theirs tracks none, as with a `Cargo.lock`
+  that a `.gitignore` names, every command fails in a ticket's worktree, which holds tracked files only.
+  `rail doctor` then has a failed line `lockfile of NAME`: track the lockfile, or give the project a
+  `[[projects]]` entry with its own `setup` and `verify`.
+- An install that needs a flag of the project's own gets its `setup` from a `[[projects]]` entry: `npm ci`
+  stops on a conflict between peer dependencies that the project installs with `--legacy-peer-deps`.
 
 ## The fix step
 
