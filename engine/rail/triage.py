@@ -282,9 +282,27 @@ def brief(project, f, q):
         f"# One question about ticket {f.id} ({q['id']}, {q['type']})", "",
         kind["ask"], "",
         "## The answers", *answers, "",
+        *refused_before(f, q),
         "## What raised the question", (q.get("fact") or {}).get("said") or "", "",
         *kind["show"](project, f, dict(q.get("fact") or {}, key=q.get("key"))),
     ]).rstrip() + "\n"
+
+
+# Read by one real triage run, on the case it was written for: a run that had twice named a test file the change
+# does not touch named one it does.
+def refused_before(f, q):
+    """The lines of a brief about the last answer to this question that the engine did not take: a run that is
+    started once more reads the same brief otherwise, and gives the same answer."""
+    last = next((e for e in reversed(f.t.events) if e.get("event") == "answered" and e.get("id") == q.get("id")
+                 and e.get("patch_id") == q.get("patch_id")), None)
+    if not last or last.get("evidence_ok") is not False:
+        return []
+    named = f" with the evidence `{last['evidence']}`" if last.get("evidence") else ""
+    why = f": {last['refused']}" if last.get("refused") else ""
+    return ["## An answer the engine did not take",
+            f"A run before you answered `{last.get('answer')}`{named}. The engine's check of the evidence refused"
+            f" it{why}. The same answer with the same evidence is refused again: name evidence that is where you say"
+            " it is, or give the answer that holds without it.", ""]
 
 
 def command(project, kind=None):
@@ -363,6 +381,8 @@ def run(project, f, receipt, q=None):
         else:
             wrong = None if a.get("optional") else "the answer names no evidence"
         fields["evidence_ok"] = not wrong
+        if wrong:
+            fields["refused"] = wrong  # the next run's brief says it
     receipt.events.append(event(t.id, "answered", **fields))
     if not wrong and a.get("after"):
         a["after"](project, f, q, fields, receipt)

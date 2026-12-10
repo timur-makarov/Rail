@@ -29,7 +29,9 @@ Only closed questions go here. Whether a change is good stays the reviewer's que
   `evidence` where the answer asks for it) and `RAIL_TRIAGE` (the type). The worktree is put back afterwards.
 - **An answer that lets the change through** is an `answered` event, and the ticket goes on. Where the type
   asks such an answer for evidence, the engine checks what it can: a quoted contract line is in the ticket, a
-  named file is in the change. The event's `evidence_ok` says how the check went.
+  named file is in the change. The event's `evidence_ok` says how the check went. When the check fails the
+  answer does not count and the run is started once more; its brief then says what was answered and what the
+  check said, under "An answer the engine did not take". A second failure waits for a person (`STUCK_REVIEW`).
 - **An answer that stops the change** fails the step `triage`. The ticket is `implementing` again, and the
   worker's brief (`STEP_FAILED`) holds the question, the fact, the answer with what it means, the run's reason
   and what to do, for each answer that stopped the change; `action.facts.triage` has the same as values, one

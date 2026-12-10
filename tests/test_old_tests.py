@@ -141,6 +141,14 @@ class OldTests(RailTest):
         self.assertEqual(went["state"], "merge-ready")
         self.assertEqual([(a["answer"], a["evidence_ok"]) for a in events(p, "answered")],
                          [("contract", False), ("contract", True)])
+        # The second run is told what the first answered and why the engine did not take it; the first is not.
+        first, second = (run["brief"] for run in p.briefs()[:2])
+        self.assertNotIn("## An answer the engine did not take", first)
+        self.assertIn("## An answer the engine did not take\nA run before you answered `contract` with the evidence"
+                      " `Negating is kept.`. The engine's check of the evidence refused it: the quoted line is in"
+                      " neither the Done Contract nor ## Why nor ## Request of the ticket.", second)
+        self.assertEqual(events(p, "answered")[0]["refused"],
+                         "the quoted line is in neither the Done Contract nor ## Why nor ## Request of the ticket")
         # The reviewer is told what the change did to its own checks, and how the question was answered.
         review = p.briefs()[-1]["brief"]
         section = review.split("## Changes to what checks this change\n")[1].split("\n## ")[0]
