@@ -114,7 +114,17 @@ class Save(RailTest):
         a.fix_calc("1")
         a.rail("advance", "1")
         a.git("fetch", "--quiet")
-        self.assertNotIn("[skip ci]", a.git("log", "-1", "--format=%s", "origin/1-fix-add"))
+        after = a.git("log", "--format=%s", "origin/main..origin/1-fix-add").splitlines()
+        # The ship's own commit starts no run either: the check also asks for the review, which comes after it. Only
+        # the commit that completes what the check asks for starts one.
+        self.assertIn("1: ship [skip ci]", after)
+        self.assertNotIn("[skip ci]", after[0])
+        folder = os.path.join(self.tmp, "ci")
+        subprocess.run(["git", "clone", "--quiet", os.path.join(self.tmp, "remote.git"), folder], check=True)
+        subprocess.run(["git", "checkout", "--quiet", "--detach", "origin/1-fix-add"], cwd=folder, check=True)
+        done = subprocess.run([os.path.join(folder, ".rail", "bin", "rail"), "ci", "--json"], cwd=folder,
+                              capture_output=True, text=True, env=dict(os.environ, RAIL_BRANCH="1-fix-add"))
+        self.assertEqual(done.returncode, 0, done.stdout[-600:])
 
     def test_a_save_with_nothing_to_save_leaves_a_shipped_tickets_head_alone(self):
         # The check that counts ran on the commit the ship pushed. A [skip ci] commit on top would never get one,

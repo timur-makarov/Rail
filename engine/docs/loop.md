@@ -118,8 +118,9 @@ sessions that the ticket is alive. Where no hook runs, the brief asks the agent 
 A save is pushed before `verify` runs, the project's secret scan included, so it leaves out a file whose
 name says it holds secrets (`.env`, `*.pem`, `*.key`, an SSH key) and says so; the ship commits it after
 `verify`, or `.gitignore` keeps it out for good.
-Saves carry `[skip ci]`; the commit a ship pushes is the one CI checks, so a save with no changed file
-leaves a shipped ticket's branch alone. A claim protects work in flight: a shipped ticket that came back
+Saves carry `[skip ci]`, and so does every commit the engine makes before the pull request's check can
+pass: the check runs on the commit that completes a shipped patch (its questions answered, its review
+done), so a save with no changed file leaves a shipped ticket's branch alone. A claim protects work in flight: a shipped ticket that came back
 (a red check, a review finding) has none until a file changes, so a session that only reads for
 `stale_minutes` may find the ticket taken over, and loses nothing by it. With GitHub reachable, `next`
 also takes in issues labelled `rail`, and every command that meets a wait labels it `rail:needs-you`.

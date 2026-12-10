@@ -645,6 +645,25 @@ def model_env(model):
     return {"ANTHROPIC_MODEL": model, "RAIL_MODEL": model} if model else {}
 
 
+def journal_gap(project, nn, events, doc_text, patch_id, tier, changed):
+    """What a shipped patch's journal still lacks for the pull request's check to pass: (step, detail, output), or
+    None when it lacks nothing. `rail ci` fails on it, and a commit to the ticket's branch starts no CI run while it
+    stands (Project.append_events): both read this one rule, so a commit the check would pass on is never skipped."""
+    from . import triage
+    waiting = [q["id"] for q in triage.open_questions(events, patch_id)]
+    stops = [q["id"] for q in triage.stopped(events, patch_id)]
+    if waiting:
+        return ("triage", f"open: {', '.join(waiting)}", "A question the engine raised about this patch has no answer"
+                                                          " yet: run rail advance in the ticket's worktree.")
+    if stops:
+        return ("triage", f"stopped: {', '.join(stops)}", "A triage answer stopped this patch; the ticket's next brief"
+                                                           " says what to do.")
+    if needs_review(project, tier, changed) and not Ledger(events, load_doc(doc_text, nn)).complete(patch_id):
+        return ("review", "no complete review for this patch", "A review bound to this patch, with every finding"
+                                                               " answered, is missing.")
+    return None
+
+
 def needs_review(project, tier, changed):
     """Whether a change gets the reviewer before it merges: a PERSON ticket always, and an AUTO ticket unless every
     file it changes is in [review] skip_paths. The paths decide, not the author. A change to no product file has

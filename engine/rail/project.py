@@ -415,10 +415,10 @@ class Project:
         text = existing + "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in events)
         writes = {path: text, **(files or {})}
         if self.remote and old and "[skip ci]" not in message:
-            # The check on a pull request passes only on a patch that has shipped (rail ci). A commit before that
-            # (a claim, a failed ship, a worker's record, an answer) would start a run that can only fail.
-            patch = self.patch_id(old)
-            if not any(e.get("event") == "shipped" and e.get("patch_id") == patch for e in [*t.events, *events]):
+            # The check on a pull request passes only on a patch that has shipped, with every question about it
+            # answered and its review complete (rail ci). A commit before that (a claim, a failed ship, a worker's
+            # record, a ship the reviewer has not read yet) would start a run that can only fail.
+            if self.ci_would_fail(t, [*t.events, *events], old, (files or {}).get(review_path(t.id))):
                 message += " [skip ci]"
         new = gitx.commit_files(self.root, old, writes, f"{t.id}: {message}")
         if not gitx.update_ref(self.root, ref, new, old):
@@ -427,6 +427,21 @@ class Project:
             gitx.git(["checkout", "HEAD", "--", *writes], t.worktree)
         t.events.extend(events)
         return self.push_branch(t.branch, lease)
+
+    def ci_would_fail(self, t, journal, ref, review_doc=None):
+        """Whether the journal says the pull request's check cannot pass on `ref`: its patch has not shipped, or the
+        journal lacks what `rail ci` asks of a shipped patch. `review_doc` is the review file's text when this
+        commit writes it; the one at `ref` otherwise."""
+        from .review import journal_gap
+        from .ticket import highest
+        patch = self.patch_id(ref)
+        shipped = [e for e in journal if e.get("event") == "shipped" and e.get("patch_id") == patch]
+        if not shipped:
+            return True
+        if review_doc is None:
+            review_doc = gitx.read_blobs([f"{ref}:{review_path(t.id)}"], self.root)[f"{ref}:{review_path(t.id)}"]
+        tier = highest(shipped[-1].get("tier", "AUTO"), *[e.get("to") for e in journal if e.get("event") == "tier_raised"])
+        return bool(journal_gap(self, t.id, journal, review_doc, patch, tier, self.changed_files(ref)))
 
     def counter(self, fetch=False):
         """(tip, highest ID, {ID: the title it was added with}) from the remote's counter branch. Each commit there

@@ -2759,22 +2759,15 @@ def cmd_ci(project, args):
         if needed is not None and rank(needed) > rank(tier):
             run.record("tier", False, patch_id, f"the change needs {needed}, and it shipped as {tier}")
     if run.ok:
-        # A question the engine raised about this patch: open, or answered with what stops the change.
-        from . import triage
-        waiting = [q["id"] for q in triage.open_questions(events, patch_id)]
-        stops = [q["id"] for q in triage.stopped(events, patch_id)]
-        if waiting or stops:
-            run.record("triage", False, patch_id, f"open: {', '.join(waiting)}" if waiting else f"stopped: {', '.join(stops)}",
-                       output="A question the engine raised about this patch has no answer yet: run rail advance in the"
-                              " ticket's worktree." if waiting else
-                              "A triage answer stopped this patch; the ticket's next brief says what to do.")
-    from .review import Ledger, load_doc, needs_review
-    if run.ok and needs_review(project, tier, changed):
+        # A question the engine raised about this patch, open or answered with what stops the change; then the review.
         from .project import review_path
-        doc = load_doc(gitx.read_blobs([f"{head}:{review_path(nn)}"], project.root).get(f"{head}:{review_path(nn)}"), nn)
-        complete = Ledger(events, doc).complete(patch_id)
-        run.record("review", complete, patch_id, None if complete else "no complete review for this patch",
-                   output="A review bound to this patch, with every finding answered, is missing.")
+        from .review import journal_gap, needs_review
+        doc = gitx.read_blobs([f"{head}:{review_path(nn)}"], project.root).get(f"{head}:{review_path(nn)}")
+        gap = journal_gap(project, nn, events, doc, patch_id, tier, changed)
+        if gap:
+            run.record(gap[0], False, patch_id, gap[1], output=gap[2])
+        elif needs_review(project, tier, changed):
+            run.record("review", True, patch_id, None)
     code = "CI_PASS" if run.ok else "CI_FAIL"
     brief = "Every check passed." if run.ok else ci_failed(project, run)
     return answer(nn, code=code, action={"kind": "rest", "brief": brief}, steps_=run.steps, tier=tier)
