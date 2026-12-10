@@ -283,6 +283,15 @@ ticket's scope.
 | `checkable` | It can be checked | Where: the file, the command or the document that settles it | Fails `triage`; the worker checks it and writes in the row how |
 | `contract` | A Done Contract item depends on it | That item, word for word | Fails `triage`; the worker states the choice in that item, takes the row out of `## Assumptions` and runs `rail amend NN "why"`, so the choice stands where the reviewer reads it |
 
+Whoever writes a contract with nobody to ask is told to state such a reading in the Done Contract item at once
+(`rail docs tickets`), because the `contract` answer costs a round. That wording was tested with real runs
+(`tests/model_readings.py`: eight requests to the Python sample, each driven to its merge twice with the pages
+before the change and twice with them after). On the three requests that leave open something a check must
+take a side on, the ticket merged with no `decided` stop in 2 of 6 runs before and 6 of 6 after; on the five
+others in 9 of 10 before and 10 of 10 after. Over the 40 runs of the test the question was asked 19 times and
+answered `choice` 9 times and `contract` 10 times, each `contract` on a row a check of the same ticket
+depended on.
+
 **`secret`.** A line of `.gitleaksignore` takes one finding out of the secret scan (`rail docs languages`). It
 is the answer to a false finding: the scan reads every commit of the branch and a branch is never rewritten,
 so changing the line that was found does not help. Each line the change adds to the file raises one question.
@@ -346,6 +355,6 @@ share. The sweep (`rail docs sweep`) names a type whose last 20 answered questio
 times or more. Such a type is no longer a question: it is a rule the engine can apply with no run, and the
 sweep's ticket makes it one or removes the type.
 
-The prompt and the briefs were read by real triage runs for `old-test`, `new-test`, `fewer-tests` and
-`sensor-exempt` (each type's section, and `rail docs sensors`): no answer was one the schema refuses. For
-`decided`, `secret`, `uncovered` and `stuck` they have not been tested with a model run.
+The prompt and the briefs were read by real triage runs for `old-test`, `new-test`, `fewer-tests`,
+`sensor-exempt` and `decided` (each type's section, and `rail docs sensors`): no answer was one the schema
+refuses. For `secret`, `uncovered` and `stuck` they have not been tested with a model run.

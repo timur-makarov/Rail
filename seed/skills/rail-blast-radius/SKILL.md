@@ -15,8 +15,8 @@ description: Map what a planned change touches and what it could break, by readi
 ## 1. Find where the change lands
 
 Find the code the change will modify: symbols, routes, commands, tables, settings. If the request is too
-vague to place, say which two or three places it could mean, and ask, or pick one and record it as an
-assumption when no person is present.
+vague to place, say which two or three places it could mean, and ask, or pick one and record it as section 3
+says when no person is present.
 
 When the change rests on something outside the repository (a library's behaviour, an API's limits, a format
 someone else defines), look it up now: the installed dependency's own source and docs first, then the web.
@@ -47,6 +47,7 @@ Read `.rail/config.toml` for `[kinds]`, `person_paths`, `migration_paths` and `[
 | Each untested neighbour | a `Check:` line that exercises it, or a ticket that adds the test first (`after`) |
 | A contract something outside relies on | a line in `## Out of scope` saying it does not change, or a `Check:` that it still holds |
 | An expected size over the cap | a split into several tickets (`rail-slice`) |
+| A reading of the request you chose because nobody could be asked | where a `Check:` line depends on it: a sentence in that Done Contract item, saying the reading and what it costs if wrong, and no row in `## Assumptions`. Where no check depends on it: an `ASSUMED:` row |
 
 ## 4. Report
 

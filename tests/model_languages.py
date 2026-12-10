@@ -101,8 +101,9 @@ def tier_of(root, nn):
     return None
 
 
-def one(out, language, n):
-    """One run: its result, also written to OUT_DIR. None when it is there already."""
+def one(out, language, n, requests=None):
+    """One run: its result, also written to OUT_DIR. None when it is there already. `requests` takes the place of
+    REQUESTS for a test that files its own."""
     name = f"{language}-{n}"
     path, root = os.path.join(out, name + ".json"), os.path.join(out, name)
     if os.path.exists(path):
@@ -131,7 +132,7 @@ def one(out, language, n):
         return answer
 
     result = {"language": language, "n": n, "requests": []}
-    for request in REQUESTS:
+    for request in requests or REQUESTS:
         began, before = time.time(), railarm.tickets(root)
         brief = os.path.join(out, f"{name}.{request['id']}.md")
         with open(brief, "w") as f:
