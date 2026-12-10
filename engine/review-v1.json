@@ -57,7 +57,7 @@
             "properties": {
               "command": {
                 "type": "string",
-                "description": "The command you ran."
+                "description": "The command you ran, exactly as a shell takes it from the worktree's root, with no note in it: the engine runs it again."
               },
               "output": {
                 "type": "string",

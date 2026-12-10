@@ -19,7 +19,8 @@ when a deterministic check could catch this kind of mistake, a `check` saying wh
 would be. The severity is blocking, advisory or parked. Blocking means the change must not
 merge as it is: a wrong result, a crash, lost data, a security hole, or a Done Contract
 item that isn't met. Advisory means worth fixing but safe to merge. When you can show the
-problem by running something, put the command and its output in `evidence`.
+problem by running something, put the command and its output in `evidence`. The engine runs
+the command again from the worktree's root, so give it as a shell takes it, with no note in it.
 
 When the same kind of mistake appears in more than one place in the change, report it
 once: describe the kind of mistake in the claim and name the other places, so the author
