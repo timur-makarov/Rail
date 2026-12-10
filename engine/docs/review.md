@@ -113,6 +113,15 @@ and no wait asks them to.
 When you fix a finding, `advance` ships the fix and reviews the whole change again. A finding marked fixed
 counts only once a later run doesn't repeat it.
 
+The later review reads the whole change on purpose. In the chain benchmark later reviews were over half of
+the review dollars, so a later review bound to the earlier findings and to what changed since the last review
+was written and tried on 15 saved review points, twice each way (60 real runs). The bound review cost a third
+less ($0.28 against $0.42 a run). On the six points where the recorded review had found a blocking problem
+that the fix brought or left, it named that problem in 7 of 12 runs against 9 of 12, and listed no blocking
+finding at all in 4 of 12 runs against 0 of 12. It also cannot see what the first review missed: over the
+benchmark 25 of the 54 new blocking findings of later reviews were on lines the fix had not changed. The bound
+review was not kept.
+
 ## PERSON tickets
 
 A PERSON ticket gets the same reviewer as an AUTO one, with the same security checklist. A second run that
