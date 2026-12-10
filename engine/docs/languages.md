@@ -383,6 +383,15 @@ service, and its command line is driven. `rail stats` is then read for the numbe
 reviewer and the triage run are stand-ins and there is no remote, so no wording a model reads is tested here,
 and nothing GitHub does.
 
+The wording a model reads was run once in every language (`tests/model_languages.py`): four requests, one
+after the other, on each sample project, through real runs of the contract writer, the worker, triage and
+the reviewer, two runs for each language. What a run should end as was written first: every request merged,
+the one for a workflow as a PERSON ticket with one act of the person. All 8 runs ended so, 32 tickets for
+$26.61. The step that failed most was `triage`, 9 of 17 failed steps: 7 of them were the question `decided`
+answered `contract`, on 5 tickets, where the contract's author had written a reading of the request as a row
+of `## Assumptions` while a check of its own depended on that reading. Each cost one round. The other
+languages' package managers (the right-hand column below) were in no run.
+
 | Profile | Run by Rail's tests | Not yet run by them |
 |---|---|---|
 | `python` | uv's setup, format, lint, types, tests, audit, for one project and for a uv workspace's members, its root among them | an audit that finds an advisory; every Poetry and pip line |
