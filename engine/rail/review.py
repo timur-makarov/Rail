@@ -353,8 +353,13 @@ def brief(project, f, role, ledger, disputed=None):
     loose = unchecked(project, ref)
     from . import product
     driven = product.brief_lines(product.evidence_of(project, ref, t.id, patch))
+    limit = project.config["commands"]["timeout_secs"]
     parts = [
         f"# Review brief: ticket {t.id}, {f.tier}", "", f"This run's job: {job}", "",
+        # Not tested with a model run: the wording of this line.
+        f"This run is stopped after {f'{limit // 60} minutes' if limit >= 120 else f'{limit} seconds'} with no verdict,"
+        " and what it found by then is lost. Give each command you run a limit of its own"
+        f" (`timeout {max(1, min(120, limit // 5))} ...`), and answer before then.", "",
         "## The ticket", ticket_text.strip(), "",
         *since,
         f"Risk: tier {f.tier}. scope_paths: {', '.join(f.ticket.scope)}.", "",

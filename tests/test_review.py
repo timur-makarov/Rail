@@ -54,6 +54,8 @@ class Review(RailTest):
         self.assertIn("Prefer small functions.", brief)
         self.assertNotIn("rail next --json", brief)  # the ## Rail section stays out of the brief
         self.assertIn("This run's job: Review this change.", brief)
+        self.assertIn("This run is stopped after 60 seconds with no verdict", brief)  # the fixture's timeout_secs
+        self.assertIn("(`timeout 12 ...`)", brief)
         self.assertNotIn("## The contract as first accepted", brief)  # no amend: the contract is the accepted one
         self.assertIn("Security. This list is a checklist", brief)
         self.assertIn("including unchanged code the diff now reaches", brief)

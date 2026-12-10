@@ -36,7 +36,10 @@ list. What to look for includes a security checklist, on both tiers, and asks fo
 reaches. On a re-review the brief also holds the earlier findings and your answers. The general lines of what
 to look for were tried against a brief with one line in their place (`tests/model_review_points.py`, 72 real
 runs on saved review points and on faults planted of each kind the lines name): the reviewer reported the same
-with either, so the test neither shows what they earn nor a cost.
+with either, so the test neither shows what they earn nor a cost. The brief of a review run and of a refuter
+run also names the minutes of `timeout_secs` after which the run is stopped with no verdict, and asks for a
+limit on each command the reviewer runs: a reviewer's own long command had used the whole run, twice in a row,
+which leaves the ticket with a person.
 
 **`REVIEW.md`** is review guidance a project writes for itself: what to always flag, what never to report.
 The brief takes the one at the repository root and one in each directory above a file the change touches
