@@ -82,16 +82,6 @@ def _ended(severity, last):
     return last.get("outcome")
 
 
-def _merged_by_hand(project, tickets, states):
-    """A person who merges with GitHub's button, in a repository whose squash message is not the pull request's
-    description, makes a squash commit that names no ticket (no `Ticket:` trailer). The ticket merged all the
-    same: its merge is the last commit of the base branch that changed its journal."""
-    for nn, t in tickets.items():
-        if not t.merged and states.get(nn) == "merged":
-            t.merged = gitx.out(["log", "-1", "--first-parent", "--format=%H", project.base_ref, "--", events_path(nn)],
-                                project.root).strip() or None
-
-
 def _first_try(t, ships):
     """No ship step failed before the ticket first shipped, a step that could not run included: that ship did not
     ship either. A ship that failed for a red base alone is not held against the ticket: none of its failures is
@@ -392,7 +382,6 @@ def collect(project, tickets, since=None, states=None, now=None):
     numbers count the tickets requested on or after `since`, whatever became of them; `states` says which were
     dropped."""
     start = _since(since) if since else None
-    _merged_by_hand(project, tickets, states or {})
     merged_at = _merge_times(project, tickets)
     reverted = _reverted(project, tickets)
     _journals_of_reverted(project, tickets)

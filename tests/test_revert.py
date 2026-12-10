@@ -233,6 +233,32 @@ class Label(RailTest):
         self.assertIn(f"Reverts: {sha}", github.pr(2)["body"])
         self.assertEqual(a.rail("stats")["stats"]["outcomes"]["tiers"]["AUTO"]["reverted"], 1)
 
+    def test_a_merge_that_names_no_ticket_is_still_the_tickets_merge(self):
+        # A repository whose default squash message is the list of commits: the person's merge has no Ticket: trailer.
+        a, b, github = self.github_pair(config=CONFIG + "\n[sweep]\nevery = 1\n")
+        a.add(ticket())
+        a.rail("next")
+        a.fix_calc("1")
+        a.queue_reviews(CLEAN)
+        a.rail("advance", "1")
+        github.ci("1-fix-add", "success")
+        github.person_merges(1, message="* 1: add ticket: Fix add\n\n* 1: ship\n")
+        sha = github.pr(1)["merge_commit_sha"]
+        # The sweep counts it as a merged ticket that a reviewer read, not as a change nobody reviewed.
+        offer = a.rail("next")
+        self.assertEqual((offer["reason"]["code"], offer["unreviewed"], offer["merged"]), ("SWEEP", 0, 1))
+        self.assertNotIn("Ticket: 1", a.git("log", "-1", "--format=%B", sha))
+        # The next ticket on the same paths is told what it left.
+        a.add(ticket(title="Subtract", check="grep subtract src/calc.py"))
+        self.assertEqual([t["ticket"] for t in a.rail("context", "2")["history"]["tickets"]], ["1"])
+        # And the label reverts it.
+        github.label(1, "rail:revert")
+        answer = b.rail("next")
+        self.assertIn({"step": "revert", "status": "ran", "result": "pass",
+                       "detail": "ticket 3 reverts ticket 1, from pull request #1"}, answer["steps"])
+        self.assertIn(f"which merged ticket 1 (Fix add) as commit {sha[:12]}",
+                      b.git("show", f"{branch_of(b, 3)}:.rail/tickets/3.md"))
+
     def test_a_revert_on_a_kinds_paths_is_a_person_ticket_the_label_already_approved(self):
         a, b, github = self.github_pair(config=CONFIG + '\n[kinds]\naccess = ["api/**"]\n')
         a.add(ticket(title="Open the API", tier="PERSON", scope=("api/**",), check="grep -q 201 api/handlers.py"))

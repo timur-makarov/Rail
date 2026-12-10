@@ -44,8 +44,11 @@ DEAD_ENDS = {"failed": "`{key}` failed before it first passed", "not_found": "`{
 def landed(project):
     """(start, [(sha, ticket id or None, reviewed)]): what landed on base since the last Sweep: commit, oldest
     first. A ticket whose trailer says `Review: none` (every file it changed is in [review] skip_paths) and a commit
-    with no ticket had no review."""
+    with no ticket had no review. A merge a person made with GitHub's own squash message carries no trailer: its
+    ticket is the one whose shipped work it brought, and it was reviewed when the journal it brought holds a review
+    of the patch that shipped."""
     base = project.base_ref
+    unnamed = project.unnamed_merges()
     # --first-parent: what landed on the base branch, one entry each. A merge commit counts once, as the change it
     # brought, and the commits inside it are not counted again.
     log = gitx.out(["log", "--first-parent", base, "--format=%H%x1f%B%x1e"], project.root)
@@ -58,8 +61,10 @@ def landed(project):
             start = sha
             break
         ticket = re.search(r"^Ticket: (\d+)", body, re.M)
-        reviewed = bool(ticket) and bool(re.search(r"^Review: (?!none\b)\S", body, re.M))
-        found.append((sha, ticket.group(1) if ticket else None, reviewed))
+        if ticket:
+            found.append((sha, ticket.group(1), bool(re.search(r"^Review: (?!none\b)\S", body, re.M))))
+        else:
+            found.append((sha, unnamed.get(sha), sha in unnamed and _reviewed_at(project, sha, unnamed[sha])))
     if start is None:
         # The first sweep starts where Rail was set up: work from before then was never on the rail.
         setup = gitx.out(["log", "--first-parent", base, "--diff-filter=A", "--format=%H", "--", ".rail/config.toml"],
@@ -69,6 +74,18 @@ def landed(project):
         found = found[:shas.index(start)] if start in shas else found
     found.reverse()
     return start, found
+
+
+def _reviewed_at(project, sha, nn):
+    """Whether the journal a commit holds for ticket `nn` has a review run of the last patch that shipped."""
+    from .project import review_path
+    from .review import Ledger, load_doc
+
+    blobs = gitx.read_blobs([f"{sha}:{events_path(nn)}", f"{sha}:{review_path(nn)}"], project.root)
+    events = parse_events(blobs.get(f"{sha}:{events_path(nn)}"))
+    ships = [e for e in events if e.get("event") == "shipped"]
+    return bool(ships) and bool(Ledger(events, load_doc(blobs.get(f"{sha}:{review_path(nn)}"), nn))
+                                .runs("review", ships[-1].get("patch_id")))
 
 
 def since_last(project):

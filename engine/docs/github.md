@@ -17,7 +17,10 @@ The rest is yours, in the repository's settings; a cloud session can't change th
   "Require status checks to pass" (`rail`, with "Require branches to be up to date").
 - **Settings > General > Pull Requests:** "Pull request title and description" as the default squash
   message, so a person's merge puts the same `Ticket:` trailer on the base branch as the engine's. The
-  ruleset already allows squash merges only on the base branch.
+  ruleset already allows squash merges only on the base branch. A merge made under another setting names no
+  ticket. The engine still takes it for the ticket's merge: it is the last commit of the base branch that
+  changed the ticket's journal, once that journal holds a `shipped` event. `rail revert`, the sweep, the
+  history a later ticket is given and `rail stats` all read it so.
 - **The same page:** turn on "Automatically delete head branches".
 - Turn on Dependabot or Renovate.
 

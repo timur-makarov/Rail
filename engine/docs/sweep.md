@@ -5,7 +5,8 @@ The sweep looks back over what merged since the last sweep. It does three things
 - It reviews the changes that merged with no reviewer: a ticket whose every changed file is in
   `[review] skip_paths`, and a commit a person made with no ticket. These are the commits on the base branch
   that have no `Ticket:` trailer, or whose `Review:` trailer says `none`. A merge commit counts once, however
-  many commits it holds.
+  many commits it holds. A ticket a person merged with a squash message that names no ticket
+  (`rail docs github`) is not such a change when the journal it brought holds a review of the patch that shipped.
 - Once `[sweep] every` tickets merged, whatever their review, it reads the code of the areas they changed as
   it is now. Each ticket's own review saw one change. Duplication and logic in the wrong area show up across
   tickets.
@@ -18,8 +19,8 @@ The sweep looks back over what merged since the last sweep. It does three things
 `rail next` offers `rail sweep` when no ticket work is waiting and either is true:
 
 - `[sweep] after` changes (20 by default) merged with no review;
-- `[sweep] every` tickets (20 by default) merged, counted by the `Ticket:` trailers on the base branch. `0`
-  switches this off.
+- `[sweep] every` tickets (20 by default) merged, counted by the `Ticket:` trailers on the base branch and the
+  merges that name no ticket. `0` switches this off.
 
 With the default config every change is reviewed, so `every` is what brings the sweep. A person can run
 `rail sweep` at any time: before `every` tickets merged, it gathers and reads no area.

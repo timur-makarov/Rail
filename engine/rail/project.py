@@ -115,6 +115,7 @@ class Project:
             self.session = os.environ["RAIL_RUNNER_SESSION"] or None
         self.ids_dir = os.path.join(common, "rail", "ids")
         self.orphans = []
+        self.hand_merges = None  # {commit: ticket id} of the merges that name no ticket, once tickets() has run
         self._tools_missing = None
         self.cwd = cwd
         self._layouts = {}
@@ -260,7 +261,9 @@ class Project:
                 # The remote branch moved, or this one has commits it lacks: another session may have taken the
                 # ticket over, and its journal says so.
                 specs.append(f"{other}:{events_path(nn)}")
-        blobs = gitx.read_blobs(specs, self.root)
+        unnamed = [nn for nn, t in found.items() if t.on_base and not t.merged]
+        blobs = gitx.read_blobs(specs + [f"{base}:{events_path(nn)}" for nn in unnamed], self.root)
+        self._merged_unnamed(found, {nn: blobs.get(f"{base}:{events_path(nn)}") for nn in unnamed})
         self.orphans = []
         for nn, t in list(found.items()):
             source = t.ref or base
@@ -275,6 +278,36 @@ class Project:
                 self.orphans.append(t.name)
                 del found[nn]
         return dict(sorted(found.items(), key=lambda item: int(item[0])))
+
+    def _merged_unnamed(self, found, journals):
+        """Sets `merged` for each ticket a commit of the base branch merged without naming it. A person who merges
+        with GitHub's button, in a repository whose squash message is not the pull request's description, makes a
+        commit with no `Ticket:` trailer. Events are only ever written to a ticket's branch, so a journal on the
+        base branch that holds a `shipped` event came there by the merge of shipped work, and the merge is the last
+        commit of the base branch that changed that journal. `hand_merges` keeps {commit: ticket id} for the
+        readers of the base branch's log (the history a ticket is given, the sweep)."""
+        shipped = {events_path(nn): nn for nn, text in journals.items()
+                   if any(e.get("event") == "shipped" for e in parse_events(text))}
+        self.hand_merges = {}
+        if not shipped:
+            return
+        log = gitx.out(["log", "--first-parent", "--name-only", "--no-color", "--diff-merges=first-parent",
+                        "--format=%x1e%H%x1f", self.base_ref, "--", *shipped], self.root)
+        for entry in log.split("\x1e"):  # newest first: the first commit met for a journal is its last change
+            if "\x1f" not in entry:
+                continue
+            sha, names = entry.split("\x1f", 1)
+            for name in names.split("\n"):
+                nn = shipped.get(name.strip())
+                if nn and not found[nn].merged:
+                    found[nn].merged = sha.strip()
+                    self.hand_merges[sha.strip()] = nn
+
+    def unnamed_merges(self):
+        """{commit: ticket id}: the commits of the base branch that merged a ticket and carry no `Ticket:` trailer."""
+        if self.hand_merges is None:
+            self.tickets()
+        return self.hand_merges
 
     def find(self, key, tickets=None):
         """A ticket by ID or external id."""

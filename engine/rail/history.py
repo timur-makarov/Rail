@@ -18,14 +18,16 @@ MARKER = r"(SHORTCUT|TODO|FIXME)\([0-9]+\)"
 
 def earlier(project, scope, skip=None):
     """The last merged tickets that changed a path inside `scope`, newest first."""
-    log = gitx.git(["log", f"-{SEARCHED}", project.base_ref, "--grep=^Ticket: ", "--name-only", "--no-color",
-                    "--format=%x1e%B%x1f"], project.root, check=False).stdout
+    # A merge a person made with GitHub's own squash message names no ticket: the project knows those commits.
+    unnamed = project.unnamed_merges()
+    log = gitx.git(["log", f"-{SEARCHED}", project.base_ref, *([] if unnamed else ["--grep=^Ticket: "]), "--name-only",
+                    "--no-color", "--format=%x1e%H%x1f%B%x1f"], project.root, check=False).stdout
     found = []
     for entry in log.split("\x1e"):
-        if "\x1f" not in entry:
+        if entry.count("\x1f") < 2:
             continue
-        body, names = entry.split("\x1f", 1)
-        nn = next(iter(re.findall(r"^Ticket: (\d+)\s*$", body, re.M)), None)
+        sha, body, names = entry.split("\x1f", 2)
+        nn = next(iter(re.findall(r"^Ticket: (\d+)\s*$", body, re.M)), None) or unnamed.get(sha.strip())
         if not nn or nn == skip or nn in found:
             continue
         if any(match_any(scope, path) for path in names.split("\n") if path and not path.startswith(".rail/")):
