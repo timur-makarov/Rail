@@ -189,9 +189,9 @@ def drive(rail, nn):
             if last.get("owner") == "person" and code in PERSON_WAITS:
                 person += 1
                 rail("accept", nn)
-            elif not (last.get("owner") == "agent" and last.get("state") not in ("implementing", "merged", None)
+            elif not (last.get("owner") == "agent" and last.get("state") not in ("new", "implementing", "merged", None)
                       and code not in GO_ON):
-                break
+                break  # nothing for advance to do: a ticket whose contract was just written is claimed by the next work
             last = rail("advance", nn)
         if last.get("state") in ("merged", "dropped") or last.get("owner") == "person":
             break
