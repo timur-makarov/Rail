@@ -606,6 +606,7 @@ class Reading(RailTest):
         self.assertEqual(p.rail("next")["leftovers"][0]["ref"], ".claude/worktrees/1")
         status = p.rail("status")
         self.assertEqual(status["leftovers"][0]["ref"], ".claude/worktrees/1")
+        self.assertIn("uncommitted changes; left for you", status["leftovers"][0]["reason"])
         text = p.rail("status", raw=True).stdout
         self.assertIn("TICKET", text)
         self.assertIn("leftovers:", text)

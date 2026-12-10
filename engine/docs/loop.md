@@ -279,7 +279,7 @@ is there and counts it, as after any attempt.
 ## Other verbs
 
 - `rail status`: every ticket, its state and owner, LAST (the age of its last journal event) and NOTE (what it
-  waits for, a stale warning, or its pull request), then leftovers to clean up.
+  waits for, a stale warning, or its pull request), then leftovers, each with what removes it.
 - `rail context NN`: the `## Areas` rows a ticket touches, a directory digest, and what earlier tickets on
   the same paths left (`rail docs tickets`, "What a ticket carries on").
 - `rail sensors NN`: the sensors on the change as the ticket's worktree has it now, before a ship (`rail docs

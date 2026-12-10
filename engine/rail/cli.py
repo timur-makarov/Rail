@@ -2016,12 +2016,18 @@ def cmd_status(project, args):
                      **({"first": True} if marked else {}),
                      **({"pr": f.pr["html_url"]} if f.pr else {})})
         if f.state in ("merged", "dropped"):
+            # Each line says what removes it, so nobody has to ask: status itself removes nothing.
+            kept = t.worktree and gitx.dirty(t.worktree)
+            how = "its worktree has uncommitted changes; left for you" if kept else "rail next removes it"
             if t.worktree:
-                leftovers.append({"kind": "worktree", "ref": project.rel(t.worktree), "reason": f"ticket {nn} {f.state}"})
+                leftovers.append({"kind": "worktree", "ref": project.rel(t.worktree),
+                                  "reason": f"ticket {nn} {f.state}; {how}"})
             if t.branch:
-                leftovers.append({"kind": "branch", "ref": t.branch, "reason": f"ticket {nn} {f.state}"})
+                leftovers.append({"kind": "branch", "ref": t.branch, "reason": f"ticket {nn} {f.state}; {how}"})
             if t.remote_branch:
-                leftovers.append({"kind": "remote branch", "ref": t.remote_branch, "reason": f"ticket {nn} {f.state}"})
+                leftovers.append({"kind": "remote branch", "ref": t.remote_branch,
+                                  "reason": f"ticket {nn} {f.state}; GitHub's automatic deletion of head branches "
+                                            "removes it, or you do"})
     for branch in project.orphans:
         leftovers.append({"kind": "branch", "ref": branch, "reason": "no ticket; left for you"})
     return answer(code="STATUS", tickets=rows, leftovers=leftovers,
