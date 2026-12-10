@@ -32,8 +32,11 @@ and the sweep's review run through `[review] command`, so they get the same mode
 
 The brief holds the ticket, the diff, the matching `## Areas` rows, the project's own part of `AGENTS.md`
 (never the `## Rail` section), the project's `REVIEW.md` files, what to look for, and the do-not-report
-list. What to look for includes a security checklist, on both tiers, and asks for unchanged code the diff
-now reaches. On a re-review the brief also holds the earlier findings and your answers.
+list. What to look for includes a security checklist, on both tiers, and asks for unchanged code the diff now
+reaches. On a re-review the brief also holds the earlier findings and your answers. The general lines of what
+to look for were tried against a brief with one line in their place (`tests/model_review_points.py`, 72 real
+runs on saved review points and on faults planted of each kind the lines name): the reviewer reported the same
+with either, so the test neither shows what they earn nor a cost.
 
 **`REVIEW.md`** is review guidance a project writes for itself: what to always flag, what never to report.
 The brief takes the one at the repository root and one in each directory above a file the change touches
