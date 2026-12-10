@@ -669,7 +669,10 @@ def derive(project, tickets):
         f.after_open = [a for a, s in states.items() if s != "merged"]
         f.after_dropped = [a for a, s in states.items() if s == "dropped"]
         if f.state == "accepted":
-            f.overlaps = [o.id for o in implementing if o.ticket and any(
+            # The ticket that fixes a red base is held by no ticket that waits for that fix (red_base): the two
+            # would wait for each other, and they change the same paths more often than not.
+            fixing = (f.ticket.get("external_id") or "").startswith("red-base#")
+            f.overlaps = [o.id for o in implementing if o.ticket and not (fixing and o.red_base) and any(
                 globs_overlap(a, b) for a in f.ticket.scope for b in o.ticket.scope)]
             f.overlaps_person = [o for o in implementing if o.id in f.overlaps and o.state == "merge-ready"
                                  and not o.auto]

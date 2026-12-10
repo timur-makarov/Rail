@@ -158,7 +158,8 @@ attempt, the worker ladder doesn't move, and consult is not asked:
   is up costs nothing.
 - **A red base.** A `verify` command that fails at ship is run once more on the base branch. When it fails
   there too, the base is red: two tickets that each pass can break it together. The failure is no attempt,
-  `rail next` opens one ticket that fixes the base, and this ticket waits for it (`RED_BASE`). A `Check:` line
+  `rail next` opens one ticket that fixes the base, and this ticket waits for it (`RED_BASE`). The fix ticket
+  is claimed although the tickets that wait for it change the same paths. A `Check:` line
   or a sensor that failed in the same ship is no attempt either, since on a red base it may fail for the
   base's reason alone. A failure of any other step in that ship is the change's own, and the ship counts.
 

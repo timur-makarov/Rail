@@ -142,6 +142,22 @@ class RedBase(RailTest):
                                          + "-make-verify-pass-on-main-again:.rail/tickets/2.md"))
         self.assertEqual(p.rail("next", "--ticket", "1")["reason"]["code"], "RED_BASE")
 
+        # The fix ticket changes the paths ticket 1 holds, and is claimed all the same: ticket 1 waits for it, so
+        # each waited for the other and nothing moved.
+        written = os.path.join(self.tmp, "2.md")
+        with open(written, "w") as f:
+            f.write(ticket(title="Make verify pass on main again", check="python3 -m compileall -q src",
+                           front=(f'external_id = "red-base#{p.git("rev-parse", "main").strip()[:12]}"',),
+                           body="\n## Request\nverify fails on main.\n"))
+        p.rail("amend", "2", "--file", written)
+        claimed = p.rail("next")
+        self.assertEqual((claimed["ticket"], claimed["state"]), ("2", "implementing"))
+        p.git("rm", "--quiet", "src/broken.py", cwd=p.worktree("2"))
+        self.assertEqual(p.rail("advance", "2")["state"], "merge-ready")
+        self.assertEqual(p.rail("advance", "2")["state"], "merged")
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")  # the base is green again: ticket 1 goes on
+        self.assertEqual(p.rail("advance", "1")["state"], "merged")
+
 
 class Sweep(RailTest):
     def test_a_merge_commit_counts_once_and_setup_commits_inside_it_are_not_swept(self):
