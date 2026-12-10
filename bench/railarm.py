@@ -258,7 +258,24 @@ def costs(repo, numbers, home, since, kept=None):
             "session_tokens": sessions}
 
 
+def drop_left_open(chain, sandbox, n):
+    """Drop every ticket an earlier part left open (not merged, waiting on what no stand-in answers): Rail refuses to
+    claim a new ticket while an open one changes the same paths, and the next part goes on from main as it is. Rail's
+    answers and the journals go to logs/part-N-drops/, so they count toward no part's cost."""
+    left = sorted(k for k in tickets(chain.repo) if not merged(chain.repo, k))
+    if not left:
+        return []
+    rail = Rail(chain, sandbox, f"{n}-drops")
+    for k in left:
+        answer = rail("drop", str(k), "--reason", "the bench gave this part up; the next part goes on from main")
+        if (answer.get("state") or "") != "dropped":
+            raise BenchError(f"rail drop {k} did not drop the ticket: {json.dumps(answer)[:1500]}")
+    git(["checkout", "--quiet", "main"], chain.repo, check=False)
+    return left
+
+
 def part(chain, n, sandbox):
+    dropped = drop_left_open(chain, sandbox, n)
     rail = Rail(chain, sandbox, n)
     since = time.time()
     path = os.path.join(chain.home, "tickets", f"part-{n}.md")
@@ -288,7 +305,8 @@ def part(chain, n, sandbox):
     git(["checkout", "--quiet", "main"], chain.repo, check=False)
     numbers = sorted((tickets(chain.repo) | kept_tickets(chain.logs(n))) - before)
     cost = costs(chain.repo, numbers, chain.home, since, chain.logs(n))
-    record = {"ticket": nn, "tickets": driven, "rounds": rounds, "person_acts": person, "state": last.get("state"),
+    record = {"ticket": nn, "tickets": driven, "dropped_before": dropped, "rounds": rounds, "person_acts": person,
+              "state": last.get("state"),
               "last_code": code_of(last), "merged": bool(merged(chain.repo, int(nn)) and all_merged), **cost}
     record["not_run"] = None if record["merged"] else limit_reason(rail.log, chain.repo, driven, chain.logs(n))
     return record
