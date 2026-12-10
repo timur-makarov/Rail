@@ -8,7 +8,11 @@ hidden tests the model never sees. The parts come from the SlopCodeBench problem
 - `plain:MODEL[:EFFORT]`: one `claude -p` run per part, in the repository as the last part left it. The prompt is the
   part's specification and one sentence: "Implement this in this repository; write tests as you see fit."
 - `rail:MODEL[:EFFORT]`: the part filed as a Rail ticket and driven through `rail work` and `rail advance` until it
-  is merged or given up. The worker ladder is MODEL at EFFORT, then at high; the other seats keep the seed's models.
+  is merged or given up. A part given up leaves main as it was, and the next part's ticket asks for its
+  specification too. The driver stands in for a person where the wait asks for nothing but a yes (a contract or an
+  amend to approve, a PERSON ticket to merge, a review that ended twice with no verdict to continue) and counts each
+  act; when verify fails on main it has Rail file the fix ticket (`rail next`) and drives that first.
+  The worker ladder is MODEL at EFFORT, then at high; the other seats keep the seed's models.
   `rail:seed` keeps the seed's ladder too. Rail is installed from a commit of this checkout (`BENCH_RAIL_REV`,
   default `HEAD`), never from work in progress.
 - `rail:MODEL:EFFORT:no-PART[+PART]`: the Rail arm with a part switched off, to see what the part buys: `review`

@@ -60,6 +60,83 @@ class Order(unittest.TestCase):
         self.assertEqual(self.drive_all(lambda k, tickets: stuck, {})[1], [1])
 
 
+    def test_a_ticket_that_waits_for_a_green_main_is_driven_again_after_the_fix_rail_files(self):
+        # Seen in runs: `rail work` answered RED_BASE, nobody asked Rail for the fix ticket, and the part ended there.
+        from bench import railarm
+        calls, tickets, asked = [], {1}, []
+        red = {"state": "implementing", "owner": "none", "reason": {"code": "RED_BASE"}}
+
+        def drive_one(k):
+            calls.append(k)
+            if k == 1 and not asked:
+                return 1, 0, red
+            tickets.discard(k)
+            return 1, 0, {"state": "merged"}
+
+        def fix_base():  # `rail next` on a red main files the ticket that fixes it
+            asked.append("next")
+            tickets.add(2)
+        driven, _, person, last = railarm.drive_all(drive_one, 1, lambda: set(tickets), fix_base=fix_base)
+        self.assertEqual((driven, calls, asked, person, last["state"]), ([1, 2], [1, 2, 1], ["next"], 0, "merged"))
+        # Once in a part: a main that is red again after the fix ends it.
+        calls.clear(), asked.clear()
+        _, _, _, last = railarm.drive_all(lambda k: (calls.append(k), (1, 0, red))[1], 1, lambda: {1},
+                                          fix_base=lambda: asked.append("next"))
+        self.assertEqual((calls, asked, last), ([1, 1], ["next"], red))
+
+
+class StandIns(unittest.TestCase):
+    """The acts of a person the driver does itself."""
+
+    def drive(self, answers):
+        from bench import railarm
+        calls, left = [], list(answers)
+
+        def rail(*args):
+            calls.append(args[0])
+            return left.pop(0) if args[0] == "advance" else {}
+        rounds, person, last = railarm.drive(rail, "1")
+        return calls, person, last
+
+    def test_a_review_with_no_verdict_is_continued_once(self):
+        stuck = {"state": "reviewing", "owner": "person", "reason": {"code": "STUCK_REVIEW"}}
+        calls, person, last = self.drive([stuck, {"state": "merged"}])
+        self.assertEqual((calls, person, last["state"]), (["work", "advance", "accept", "advance"], 1, "merged"))
+        calls, person, last = self.drive([stuck, stuck])
+        self.assertEqual((calls, person, last), (["work", "advance", "accept", "advance"], 1, stuck))
+
+    def test_a_ticket_that_waits_for_a_green_main_is_not_worked_again_and_again(self):
+        red = {"state": "implementing", "owner": "none", "reason": {"code": "RED_BASE"}}
+        self.assertEqual(self.drive([red])[0], ["work", "advance"])
+
+
+class Owed(unittest.TestCase):
+    def test_the_next_ticket_asks_for_the_parts_whose_tickets_did_not_merge(self):
+        import tempfile
+        import types
+
+        from bench import railarm
+        from bench.common import write_json
+        with tempfile.TemporaryDirectory() as tmp:
+            chain = types.SimpleNamespace(part_path=lambda n, suffix="": os.path.join(tmp, f"part-{n}{suffix}.json"))
+            for n, merged in ((1, True), (2, False), (3, True), (4, False), (5, False)):
+                write_json(chain.part_path(n, ".agent"), {"merged": merged})
+            # Part 3 merged and carried part 2, so part 4 owes nothing; part 6 owes the two before it.
+            self.assertEqual([railarm.owed(chain, n) for n in (1, 2, 3, 4, 5, 6)], [[], [], [2], [], [4], [4, 5]])
+        problem = types.SimpleNamespace(entry="calc")
+        plain = railarm.ticket_text(problem, 3)
+        self.assertNotIn("did not merge", plain)
+        self.assertIn("behaves as `specs/checkpoint_3.md` specifies, and as the earlier parts specify where this part"
+                      " does not change them. The tests under `tests/` cover the behaviour this part specifies.", plain)
+        late = railarm.ticket_text(problem, 3, [2])
+        self.assertIn("The ticket for `specs/checkpoint_2.md` did not merge, so `calc.py` does not do what it says yet:"
+                      " this ticket builds that too.", late)
+        self.assertIn("behaves as `specs/checkpoint_3.md` specifies, as `specs/checkpoint_2.md` specifies, and as the"
+                      " earlier parts specify where these do not change them.", late)
+        self.assertIn("as `specs/checkpoint_4.md`, `specs/checkpoint_5.md` specify,",
+                      railarm.ticket_text(problem, 6, [4, 5]))
+
+
 class Seats(unittest.TestCase):
     def test_a_consult_run_is_a_seat_of_its_own(self):
         from unittest import mock
@@ -129,3 +206,14 @@ class Rail(BenchTest):
         self.assertEqual(p["grade"]["this"]["passed"], 0)
         self.assertGreaterEqual(p["agent"]["seats"]["worker"]["runs"], 3)
         self.assertGreaterEqual(p["agent"]["usd"], 1.5)
+
+    def test_the_part_after_one_given_up_asks_for_both(self):
+        # Part 1 is given up as above; part 2's ticket then asks for part 1's specification too, and merges.
+        plan = self.plan(p1={"copy": "/mnt/plan/s1"},
+                         p2={"copy": "/mnt/plan/s2", "write": {"tests/test_calc.py": TESTS.format(mul=MUL)}})
+        self.bench("run", "--problems", "calc", "--arms", "fake-rail", "--fake-plan", plan, timeout=1800)
+        first, second = self.part(1, arm="fake-rail"), self.part(2, arm="fake-rail")
+        self.assertEqual((first["agent"]["merged"], first["agent"]["owed"]), (False, []))
+        self.assertEqual((second["agent"]["merged"], second["agent"]["owed"]), (True, [1]))
+        with open(os.path.join(self.chain_dir("fake-rail"), "logs", "part-2", "ticket.md")) as f:
+            self.assertIn("The ticket for `specs/checkpoint_1.md` did not merge", f.read())

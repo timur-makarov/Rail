@@ -8,8 +8,15 @@ contract writer, reviewer, triage, refuter, security, consult) runs there too, w
 A part: the driver commits the specification on main, files the ticket with `rail add`, then repeats `rail work NN`
 and `rail advance NN`, answering a person's wait (approve a contract or an amend, merge a PERSON ticket) with
 `rail accept NN` and counting it, until the ticket is merged, dropped or waits on something no stand-in answers. A
-ticket the loop split or a size split filed is driven too, in number order. A part whose ticket is not merged leaves
-main as it was, and the next part goes on from there: its ticket's worker sees every specification so far."""
+ticket the loop split or a size split filed is driven too, in number order.
+
+One more act of a person has a stand-in, once per ticket and counted like the others: a review that ended twice
+with no verdict is continued (`rail accept NN`, which is all the wait asks for). A ticket that waits because
+verify fails on main (RED_BASE) needs no person: `rail next` files the ticket that fixes main, and the driver
+runs it once in a part and drives that ticket first.
+
+A part whose ticket is not merged leaves main as it was. Its work is still to do, so the next part's ticket asks
+for its specification too (`owed`), as a team would file it again; the part's record lists the parts it carried."""
 
 import json
 import os
@@ -22,7 +29,7 @@ import time
 import tomllib
 
 from . import tomlw, usage
-from .common import FRAMEWORK, BenchError, commit_all, git, write
+from .common import FRAMEWORK, BenchError, commit_all, git, read_json, write
 
 CONTRACT_CODES = ("TICKET_LINT", "SWEEP_TICKETS", "AFTER_DROPPED", "STUCK_CONTRACT", "STUCK_SPLIT")
 PERSON_WAITS = ("MERGE_BY_PERSON", "APPROVE_CONTRACT", "APPROVE_AMEND")
@@ -117,19 +124,40 @@ def provision(repo, commit):
             raise BenchError(f"Rail's tools could not be installed: {done.stdout[-1500:]}{done.stderr[-1500:]}")
 
 
-def ticket_text(problem, n):
+def ticket_text(problem, n, owed=()):
+    """Part n's ticket. `owed` is the parts before it whose tickets did not merge: the ticket asks for them too."""
     e = problem.entry
+    late = ", ".join(f"`specs/checkpoint_{k}.md`" for k in owed)
     if n == 1:
         why = f"The repository holds no tool yet. `specs/checkpoint_1.md` specifies the command-line tool `{e}.py`."
     else:
         why = (f"The specification has grown: `specs/checkpoint_{n}.md` says what `{e}.py` must do from now on. The"
                f" earlier parts in `specs/` still hold wherever the new part does not change them.")
+    one = len(owed) == 1
+    if owed:
+        why += (f" The ticket for {late} did not merge, so `{e}.py` does not do what {'it says' if one else 'they say'}"
+                " yet: this ticket builds that too.")
     contract = (f"`{e}.py` at the repository's root, run as `python {e}.py ...`, behaves as `specs/checkpoint_{n}.md`"
-                " specifies" + ("" if n == 1 else ", and as the earlier parts specify where this part does not change"
-                                " them") + ". The tests under `tests/` cover the behaviour this part specifies.")
+                " specifies" + (f", as {late} {'specifies' if one else 'specify'}" if owed else "")
+                + ("" if n == 1 else ", and as the earlier parts specify where "
+                   f"{'these do' if owed else 'this part does'} not change them")
+                + ". The tests under `tests/` cover the behaviour "
+                + ("these parts specify." if owed else "this part specifies."))
     scope = [f"{e}.py", "lib/**", "tests/**", "pyproject.toml", "uv.lock", "ARCHITECTURE.md", "requirements.txt"]
     return (f'+++\ntitle = "{e}: part {n} of the specification"\ntier = "AUTO"\nscope_paths = {json.dumps(scope)}\n'
             f"+++\n\n## Why\n{why}\n\n## Done Contract\n{contract}\n- Check: `uv run pytest -q`\n")
+
+
+def owed(chain, n):
+    """The parts directly before part n whose tickets did not merge, lowest first. A part that merged carried what
+    was owed before it, so the search stops there."""
+    left = []
+    for k in range(n - 1, 0, -1):
+        record = read_json(chain.part_path(k, ".agent"))
+        if not record or record.get("merged", True):
+            break
+        left.insert(0, k)
+    return left
 
 
 class Rail:
@@ -179,7 +207,7 @@ def code_of(answer):
 
 def drive(rail, nn):
     """Work one ticket until it is merged, dropped, or waits on what no stand-in answers."""
-    rounds, person, last = 0, 0, {}
+    rounds, person, last, continued = 0, 0, {}, False
     while rounds < MAX_ROUNDS:
         rounds += 1
         rail("work", nn)
@@ -189,13 +217,17 @@ def drive(rail, nn):
             if last.get("owner") == "person" and code in PERSON_WAITS:
                 person += 1
                 rail("accept", nn)
+            elif last.get("owner") == "person" and code == "STUCK_REVIEW" and not continued:
+                continued = True  # once: a review that ends with no verdict again is the part's outcome
+                person += 1
+                rail("accept", nn)
             elif not (last.get("owner") == "agent" and last.get("state") not in ("new", "implementing", "merged", None)
                       and code not in GO_ON):
                 break  # nothing for advance to do: a ticket whose contract was just written is claimed by the next work
             last = rail("advance", nn)
         if last.get("state") in ("merged", "dropped") or last.get("owner") == "person":
             break
-        if code_of(last) == "WAITING_AFTER":
+        if code_of(last) in ("WAITING_AFTER", "RED_BASE"):
             break  # a ticket that waits for another has nothing to do until that one merged
     return rounds, person, last
 
@@ -273,19 +305,27 @@ def costs(repo, numbers, home, since, kept=None):
             "session_tokens": sessions}
 
 
-def drive_all(drive_one, first, still_open, most=8):
+def drive_all(drive_one, first, still_open, most=8, fix_base=None):
     """Drive a part's ticket and every ticket filed while it was worked, lowest id first: (the ids driven, rounds,
     person acts, the last answer). A stuck diagnosis may split the ticket (it is dropped, a ticket is filed for each
     part), or the worker took the size split (it merged a first part and filed the rest): the part is done only when
     those are merged too. A ticket that waits for one no drive has reached yet (a later split filed it) is driven
-    again once the others were: at most twice more. `still_open()` is the part's tickets that are not merged."""
-    driven, todo, again, rounds, person, last = [], [first], {}, 0, 0, {}
+    again once the others were: at most twice more. A ticket that waits because verify fails on main (RED_BASE) is
+    driven again after the fix ticket that `fix_base()` has Rail file, once in a part.
+    `still_open()` is the part's tickets that are not merged."""
+    driven, todo, again, rounds, person, last, fixed = [], [first], {}, 0, 0, {}, False
     while todo and (todo[0] in driven or len(driven) < most):
         k = todo.pop(0)
         if k not in driven:
             driven.append(k)
         r, p, last = drive_one(k)
         rounds, person = rounds + r, person + p
+        if code_of(last) == "RED_BASE" and fix_base and not fixed:
+            fixed = True
+            fix_base()
+            fresh = sorted(x for x in still_open() if x not in driven)
+            todo = fresh + [x for x in todo if x in driven and x != k] + [k]
+            continue
         fresh = sorted(x for x in still_open() if x not in driven)
         if last.get("state") in ("merged", "dropped"):
             todo = fresh + [x for x in todo if x in driven]
@@ -317,9 +357,10 @@ def part(chain, n, sandbox):
     dropped = drop_left_open(chain, sandbox, n)
     rail = Rail(chain, sandbox, n)
     since = time.time()
+    carried = owed(chain, n)
     path = os.path.join(chain.home, "tickets", f"part-{n}.md")
-    write(path, ticket_text(chain.problem, n))
-    write(os.path.join(chain.logs(n), "ticket.md"), ticket_text(chain.problem, n))
+    write(path, ticket_text(chain.problem, n, carried))
+    write(os.path.join(chain.logs(n), "ticket.md"), ticket_text(chain.problem, n, carried))
     before = tickets(chain.repo)
     added = rail("add", f"/mnt/home/tickets/part-{n}.md")
     if code_of(added) != "CLAIM":
@@ -330,13 +371,15 @@ def part(chain, n, sandbox):
         raise BenchError("rail add filed a ticket the driver cannot find")
     driven, rounds, person, last = drive_all(
         lambda k: drive(rail, str(k)), int(nn),
-        lambda: {k for k in tickets(chain.repo) - before if not merged(chain.repo, k)})
+        lambda: {k for k in tickets(chain.repo) - before if not merged(chain.repo, k)},
+        fix_base=lambda: rail("next"))  # with main red, `rail next` files the ticket that fixes it
     all_merged = all(merged(chain.repo, k) or any(e.get("event") == "dropped" and "split" in json.dumps(e)
                                                     for e in events(chain.repo, str(k))) for k in driven)
     git(["checkout", "--quiet", "main"], chain.repo, check=False)
     numbers = sorted((tickets(chain.repo) | kept_tickets(chain.logs(n))) - before)
     cost = costs(chain.repo, numbers, chain.home, since, chain.logs(n))
-    record = {"ticket": nn, "tickets": driven, "dropped_before": dropped, "rounds": rounds, "person_acts": person,
+    record = {"ticket": nn, "tickets": driven, "dropped_before": dropped, "owed": carried, "rounds": rounds,
+              "person_acts": person,
               "state": last.get("state"),
               "last_code": code_of(last), "merged": bool(merged(chain.repo, int(nn)) and all_merged), **cost}
     record["not_run"] = None if record["merged"] else limit_reason(rail.log, chain.repo, driven, chain.logs(n))
