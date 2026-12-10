@@ -11,6 +11,8 @@ hidden tests the model never sees. The parts come from the SlopCodeBench problem
   is merged or given up. The worker ladder is MODEL at EFFORT, then at high; the other seats keep the seed's models.
   `rail:seed` keeps the seed's ladder too. Rail is installed from a commit of this checkout (`BENCH_RAIL_REV`,
   default `HEAD`), never from work in progress.
+- `rail:MODEL:EFFORT:no-PART[+PART]`: the Rail arm with a part switched off, to see what the part buys: `review`
+  (no reviewer before a merge) or `sensors` (none of Rail's sensors).
 
 It needs Linux, root, Python 3.11, git, uv and `claude`. Besides the standard library it uses PyYAML, to read the
 problems' `config.yaml`.

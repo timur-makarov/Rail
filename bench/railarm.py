@@ -75,6 +75,7 @@ def install(chain):
         for table in ("review", "consult"):
             config.setdefault(table, {})["command"] = f"python3 /mnt/bench/fake_agent.py --{table}"
         worker.pop("contract", None)
+    chain.arm.switch_off(config)
     write(path, tomlw.dumps(config))
     # .rail/SOURCE names the folder Rail was installed from, which is under the results: the agent gets the commit.
     write(os.path.join(chain.repo, ".rail", "SOURCE"), f'url = ""\ncommit = "{commit}"\n')
