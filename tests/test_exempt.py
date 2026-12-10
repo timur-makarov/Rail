@@ -183,6 +183,26 @@ class DecidedRow(RailTest):
         self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
         self.assertEqual(len(events(p, "question")), 1)
 
+    def test_a_row_checked_with_no_change_to_the_code_passes_the_pull_requests_check(self):
+        p = self.claimed()
+        p.queue_reviews(said("checkable", "The callers are in this repository.", evidence="grep -rn 'add(' api/"))
+        p.rail("advance", "1", expect=3)
+        path = os.path.join(p.worktree("1"), ".rail", "tickets", "1.md")
+        with open(path) as f:
+            text = f.read()
+        # Only the ticket changes, so the patch is the one the answer stopped.
+        p.write(".rail/tickets/1.md", text.replace(f"decided, not checked: {ROW}", "every caller passes ints (grep, api/)."),
+                base=p.worktree("1"))
+        p.queue_reviews(clean())
+        self.assertEqual(p.rail("advance", "1")["state"], "merge-ready")
+        folder = os.path.join(self.tmp, "ci")
+        subprocess.run(["git", "clone", "--quiet", p.root, folder], check=True)
+        subprocess.run(["git", "checkout", "--quiet", "--detach", p.git("rev-parse", "1-fix-add").strip()],
+                       cwd=folder, check=True)
+        done = subprocess.run([os.path.join(folder, ".rail", "bin", "rail"), "ci", "--json"], cwd=folder,
+                              capture_output=True, text=True, env=dict(os.environ, RAIL_BRANCH="1-fix-add"))
+        self.assertEqual(done.returncode, 0, [s for s in json.loads(done.stdout)["steps"] if s.get("result") == "fail"])
+
     def test_a_row_a_contract_item_depends_on_is_amended_into_the_contract(self):
         p = self.claimed()
         p.queue_reviews(said("contract", "The check passes ints, so the contract rests on the row.",
