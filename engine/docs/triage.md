@@ -119,10 +119,20 @@ written by people, and a commit's message stood for the contract):
 | ufo (TypeScript) | 300 | 72 (24%) | 9 of 61 (15%) |
 
 So between a quarter and a half of such changes pay for one more run of the checks, and about one in seven of
-those pays for a triage run. The 35 red results, each read and sorted by hand: `contract` 26, `moved` 5,
-`lost` 4. Three of the five `moved` results failed for the old test file's own reason and not for a behaviour:
+those pays for a triage run. The 35 red results, each read and sorted by hand: `contract` 25, `moved` 4,
+`lost` 6. Three of the four `moved` results failed for the old test file's own reason and not for a behaviour:
 the tests had moved to a new file, a newer `go vet` refused the old file, the project had changed its test
-runner. The sorted results have not been run as an answer key.
+runner.
+
+Real triage runs then answered each of the 35 twice, with the engine raising the question from the commit as
+a ticket's change (`tests/history/old_test_answers.py`, with the answers beside it; 70 runs, about 8 cents and
+a minute each). They gave the hand sort's answer in 63 runs. All 58 runs on a change sorted `contract` or
+`moved` let it through. Of the 12 runs on a change sorted `lost`, 8 stopped it. The other 4 are two changes
+the hand sort itself calls borderline: each run quoted the line of the request that names the change as a
+whole (a recipe update, a `fix!` title) for a side effect that line does not spell out. Two changes had first
+been sorted wrong, as `contract` and `moved`: the runs put the old tests back, found a second test file that
+fails for a behaviour the message does not ask for, and stopped both; the sort was corrected from that, and
+against the sort as it stood the same runs agreed in 59 of 70.
 
 Real triage runs answered the question 8 times on cases built for one answer: 4 worker runs of a ticket that
 removes a feature with its tests (Rail's Python sample), 2 of a Rust ticket that changes what an existing test
@@ -198,7 +208,10 @@ results, and 7 docs or tests of what the parent already did. The 10 `unproven` a
 - **The fix is for a machine this one is not** (2): 32-bit integer bounds, a browser with no regex lookbehind.
 - **The change is in types only, and the test command does not run the type test** (1).
 
-The sorted results have not been run as an answer key.
+The triage runs made for `old-test` on these histories met this question too on 13 of the commits (26 runs)
+and gave the hand sort's answer in 22: all 10 runs on a change sorted `unproven` said so, and 4 runs on two
+changes sorted `kept` (a recipe sync and a release, each removing a behaviour with its tests) answered
+`unproven`.
 
 Not covered: Rust's unit tests live inside source files, which are put back with the rest, so there only the
 integration tests under `tests/` count; and a test that needs a service the machine lacks fails on both sides

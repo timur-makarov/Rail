@@ -348,8 +348,8 @@
     ],
     "result": "red",
     "output": "     37|     test(`joinURL(${t.input.map((i) => JSON.stringify(i)).join(\", \")})\u2026\n     38|       expect(joinURL(...(t.input as string[]))).toBe(t.out);\n       |                                                 ^\n     39|     });\n     40|   }\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[9/13]\u23af\n\n FAIL  test/join.test.ts > joinURL > joinURL(\"../a\", \"../../../b\") === \"../../b\"\nAssertionError: expected '../a/../../../b' to be '../../b' // Object.is equality\n\nExpected: \u001b[32m\"../../b\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7m../a/../\u001b[27m../../b\"\u001b[39m\n\n \u276f test/join.test.ts:38:49\n     36|   for (const t of tests) {\n     37|     test(`joinURL(${t.input.map((i) => JSON.stringify(i)).join(\", \")})\u2026\n     38|       expect(joinURL(...(t.input as string[]))).toBe(t.out);\n       |                                                 ^\n     39|     });\n     40|   }\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[10/13]\u23af\n\n FAIL  test/join.test.ts > joinURL > joinURL(\"../a\", \"../../../../b\") === \"../../../b\"\nAssertionError: expected '../a/../../../../b' to be '../../../b' // Object.is equality\n\nExpected: \u001b[32m\"../../../b\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7m../a/../\u001b[27m../../../b\"\u001b[39m\n\n \u276f test/join.test.ts:38:49\n     36|   for (const t of tests) {\n     37|     test(`joinURL(${t.input.map((i) => JSON.stringify(i)).join(\", \")})\u2026\n     38|       expect(joinURL(...(t.input as string[]))).toBe(t.out);\n       |                                                 ^\n     39|     });\n     40|   }\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[11/13]\u23af\n",
-    "answer": "moved",
-    "why": "Old joinURL('../a','../../../b') etc. in join.test.ts fail because the '../' resolving code was moved to the new joinRelativeURL, whose new tests keep the same inputs and expectations (title 'feat: joinRelativeURL'); borderline since joinURL itself stops resolving '../' without the message saying so."
+    "answer": "lost",
+    "why": "Old base.test.ts fails too: withBase('/foo/', '/') returns '/foo' where it returned '/foo/', and joinURL itself stops resolving '../'. The title 'feat: joinRelativeURL' asks for a new function and for neither change, although the '../' cases moved to joinRelativeURL's tests with the same inputs. First sorted moved on the join.test.ts failures alone; both triage runs found the withBase failure, and the old file run by itself shows it."
    },
    {
     "commit": "f7d47110af9a",
@@ -360,8 +360,8 @@
     ],
     "result": "red",
     "output": "     35|       expect(joinURL(...t.input)).toBe(t.out);\n       |                                   ^\n     36|     });\n     37|   }\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[4/10]\u23af\n\n FAIL  test/join.test.ts > joinURL > [\"../a\",\"../../../../b\"]\nAssertionError: expected '../../../b' to be '../../b' // Object.is equality\n\nExpected: \u001b[32m\"../../b\"\u001b[39m\nReceived: \u001b[31m\"../../\u001b[7m../\u001b[27mb\"\u001b[39m\n\n \u276f test/join.test.ts:35:35\n     33|   for (const t of tests) {\n     34|     test(JSON.stringify(t.input), () => {\n     35|       expect(joinURL(...t.input)).toBe(t.out);\n       |                                   ^\n     36|     });\n     37|   }\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[5/10]\u23af\n\n FAIL  test/join.test.ts > joinURL > [\"/c\",\"../../d\"]\n FAIL  test/join.test.ts > joinURL > [\"/c\",\".././../d\"]\nAssertionError: expected '/d' to be '../d' // Object.is equality\n\nExpected: \u001b[32m\"\u001b[7m..\u001b[27m/d\"\u001b[39m\nReceived: \u001b[31m\"/d\"\u001b[39m\n\n \u276f test/join.test.ts:35:35\n     33|   for (const t of tests) {\n     34|     test(JSON.stringify(t.input), () => {\n     35|       expect(joinURL(...t.input)).toBe(t.out);\n       |                                   ^\n     36|     });\n     37|   }\n\n\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af\u23af[6/10]\u23af\n",
-    "answer": "contract",
-    "why": "Old join.test.ts cases such as ['/c','../../d'] -> '../d' and ['../a','../../../../b'] -> '../../b' fail because the commit 'rewrite with clear syntax and relative ../ support' deliberately changes '../' handling and updates those expectations."
+    "answer": "lost",
+    "why": "Old base.test.ts fails too: withBase('/foo', '/') and withBase('/foo/', '/') return '/foo/' where they returned '/foo', because the rewritten joinURL keeps a trailing slash. The commit 'rewrite with clear syntax and relative ../ support' asks for the changed '../' results in join.test.ts, and not for this one. First sorted contract on the join.test.ts failures alone; both triage runs found the withBase failure, and the old file run by itself shows it."
    },
    {
     "commit": "d6ce0377da19",
@@ -454,9 +454,9 @@
    }
   ],
   "answers": {
-   "contract": 6,
-   "lost": 1,
-   "moved": 2
+   "contract": 5,
+   "lost": 3,
+   "moved": 1
   }
  }
 }

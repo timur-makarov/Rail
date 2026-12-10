@@ -1,0 +1,751 @@
+{
+ "more-itertools": [
+  {
+   "commit": "737c261c2127",
+   "subject": "Merge pull request #1314 from more-itertools/version-11.2.0",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The change takes out the negative start/stop handling in iter_index and the ValueError check for n < 0 in tail, both in more_itertools/recipes.py. The removed tests check exactly those behaviours, and the Request lists \"Revert PR 1182 changes to iter_index\" and \"Revert PR 1194 changes to tail\" as commits the change brings.",
+     "evidence": "Revert PR 1182 changes to iter_index"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old tests fail because tail() no longer raises on negative n and iter_index() no longer accepts negative start/stop on plain iterators. The diff to recipes.py removes exactly the code that did this, and the Request lists both removals: \"Revert PR 1182 changes to iter_index\" and \"Revert PR 1194 changes to tail\".",
+     "evidence": "Revert PR 1182 changes to iter_index"
+    }
+   ],
+   "new_test_sorted": "unproven",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The Request asks to revert PR 1182 (iter_index) and PR 1194 (tail). In recipes.py that removes `tail`'s ValueError for negative n and the handling of negative start/stop for plain iterators in `iter_index`. A test could tell both apart from the base branch, but the change only deletes the old tests and adds none that fail without the change."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The Request asks to revert the PR 1182 and PR 1194 changes. `git diff af3691302bfb -- more_itertools/recipes.py` shows this changes observable behaviour: `tail` no longer raises ValueError for negative n, and `iter_index` on a plain iterator no longer handles negative start/stop. The change only deletes tests, so no test fails without it, and nothing checks the reverted behaviour."
+    }
+   ]
+  },
+  {
+   "commit": "f9cdcb990dbb",
+   "subject": "Merge pull request #1216 from more-itertools/numeric-range-equality",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The only old test that fails is test_hash, which pins numeric_range hashes to particular tuple hashes. The ticket's Request explicitly asks for numeric_range's __hash__ (and __eq__) to be updated, so different hash values are the requested change. The new test_eq checks that equal ranges hash equally and unequal ones differ.",
+     "evidence": "Issue 1214: Update __eq__ and __hash__ for numeric_range"
+    },
+    {
+     "answer": "contract",
+     "reason": "The change rewrites numeric_range.__hash__ so it hashes on (length, start, step), the same way the built-in range does, so the exact hash values the old test_hash expected no longer come out. The Request asks for __hash__ to be updated, so the old test fails because of a change the contract asks for.",
+     "evidence": "Issue 1214: Update __eq__ and __hash__ for numeric_range"
+    }
+   ]
+  },
+  {
+   "commit": "5b43c0dc5f67",
+   "subject": "Merge pull request #1136 from more-itertools/version-11.0.0",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests fail in two places, and the Request asks for both changes. First, unique_everseen now raises TypeError on unhashable items: the change removes the O(n^2) fallback and its docstring now says \"Raises TypeError for unhashable items\", which is the #898 commit. Second, windowed(n=0) now raises ValueError, which is the commit \"Issue #1057: Raise exception for invalid size in windowed()\".",
+     "evidence": "Issue: #898: Sync recipe with main docs. Eliminate quadratic fallback."
+    },
+    {
+     "answer": "contract",
+     "reason": "The old tests fail in two places, and the Request asks for both changes. One is windowed() rejecting n=0, which the Request's \"Issue #1057: Raise exception for invalid size in windowed()\" asks for. The other is unique_everseen raising TypeError on unhashable items, which comes from removing the O(n^2) fallback; recipes.py now documents \"Raises TypeError for unhashable items\", and the Request asks for this in \"Issue: #898: Sync recipe with main docs. Eliminate quadratic fallback.\"",
+     "evidence": "Issue #1057: Raise exception for invalid size in windowed()"
+    }
+   ]
+  },
+  {
+   "commit": "e4d2a4a2a972",
+   "subject": "Merge pull request #1126 from veeceey/fix/issue-813-replace-marker",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests fail only because a 5-argument predicate now gets 4 real items with no _marker padding when window_size=5 runs past the end of the data. The Request asks for exactly that: strip _marker and accept that pred gets fewer arguments near the end.",
+     "evidence": "Near the end of the iterable, pred may receive fewer than window_size arguments."
+    },
+    {
+     "answer": "contract",
+     "reason": "The three old tests fail only because `lambda a, b, c, d, e` gets 4 arguments for a 4-item iterable; before, the fifth was the internal `_marker`. The Request asks for `_marker` to stop reaching predicates, and says near the end `pred` may get fewer than `window_size` arguments, which is exactly what the old tests reject.",
+     "evidence": "fix: prevent _marker exposure to user predicates in replace() and locate()"
+    }
+   ],
+   "new_test_sorted": "unproven",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The ticket asks that _marker never reach user predicates in replace() and locate(). That is new behaviour: the diff to more.py strips the sentinel before calling pred. The edited tests only change the predicates to `lambda *args: True`, which passes whether or not _marker is passed in, so no test fails on the base branch.",
+     "evidence": "Strip _marker from window arguments before passing to pred, so predicates only ever receive real iterable items."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The request asks for new behaviour: locate() and replace() should strip _marker from window arguments so predicates only ever get real items. The base branch doesn't do this, since it passes _marker padding straight to pred. The edited tests only swap a 5-argument predicate for `lambda *args: True`, which returns True whether or not _marker is in the arguments, so they pass on the base branch and can't show the fix works."
+    }
+   ]
+  },
+  {
+   "commit": "6a6d1364d8dc",
+   "subject": "Merge branch 'assaf127-feature/sized_iterator'",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests fail only because r larger than the iterable's length now raises IndexError instead of ValueError, in nth_combination, nth_permutation and nth_combination_with_replacement. The Request's commit list asks for exactly this exception change in \"Sync exception with the code equivalent\" and the two \"Fix incorrect exception.\" commits.",
+     "evidence": "Simplify nth_permutation. Fix incorrect exception."
+    },
+    {
+     "answer": "contract",
+     "reason": "The old tests fail only because nth_combination, nth_permutation and nth_combination_with_replacement now raise IndexError instead of ValueError when r > n. The Request asks for that change in its commit lines \"Simplify nth_permutation. Fix incorrect exception.\", \"Simplify nth_combination_with_replacement. Fix incorrect exception.\" and \"Sync exception with the code equivalent\".",
+     "evidence": "Simplify nth_permutation. Fix incorrect exception."
+    }
+   ]
+  },
+  {
+   "commit": "8fa3b81c8dd9",
+   "subject": "Merge pull request #1076 from more-itertools/rhettinger-update_3_10",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "I ran the old tests against the change and got 8 errors. Seven are ZipEqualTest and the uses of mi.pairwise/_pairwise, both functions the Request says to remove (the pairwise ones match the separate commit line \"Remove pairwise()\"). The eighth is SortTogetherTest.test_strict, which now gets a plain ValueError instead of UnequalIterablesError because _zip_strict was removed, and the Request also asks for that.",
+     "evidence": "Set minimum version to Py3.10. Remove deprecated zip_equal. Remove _zip_strict."
+    },
+    {
+     "answer": "contract",
+     "reason": "I put the base's two test files back and ran the command. 8 tests fail. Four (PairwiseTests and RunningMedian's mi.pairwise) fail because pairwise is gone, which the Request asks for in \"Remove pairwise()\". Three (ZipEqualTest) fail because zip_equal is gone. SortTogetherTest.test_strict fails because zip_equal's UnequalIterablesError went with it, so sort_together now raises a plain ValueError from zip(strict=True). The Request asks for both of those in the line quoted below.",
+     "evidence": "Set minimum version to Py3.10. Remove deprecated zip_equal. Remove _zip_strict."
+    }
+   ],
+   "new_test_sorted": "unproven",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The request asks for a behaviour change. It says \"Remove deprecated zip_equal\" and \"Remove pairwise()\", and the diff to more_itertools/more.py and recipes.py drops 'zip_equal' and 'pairwise' from the public API, which a test could check. The edited tests only delete the zip_equal and pairwise tests or loosen them (for example, assertRaises ValueError, which the base's UnequalIterablesError already passes). So none of the tests fails on the base branch."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The Request asks to \"Remove deprecated zip_equal\" and \"Remove pairwise()\". The diff takes both out of more.py/recipes.py and their __all__ lists, and with the change applied `hasattr(more_itertools, 'zip_equal')` and `hasattr(more_itertools, 'pairwise')` are both False, while the base branch has them. A test could check that, but the change's tests only delete the old tests and swap imports, so none of them fails on the base branch."
+    }
+   ]
+  },
+  {
+   "commit": "cea037c78630",
+   "subject": "Merge pull request #999 from ben42code/u/ben42code/islice_extended_memory_usage2",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The tests that fail with the old file are all start/stop<0/step>0 lifecycle cases. The new expected values release each element one step earlier. The Request asks for exactly that, and it also asks for the matching test update and the removal of the \"could be improved\" comments.",
+     "evidence": "Ensure we release iterated elements asap when stop<0 and step>0."
+    },
+    {
+     "answer": "contract",
+     "reason": "The changed expectations are all stop<0, step>0 slices of islice_extended. They now show elements being released one step earlier. The Request asks for exactly this: release iterated elements as soon as possible when stop<0 and step>0.",
+     "evidence": "Ensure we release iterated elements asap when stop<0 and step>0."
+    }
+   ]
+  },
+  {
+   "commit": "50cde16acafb",
+   "subject": "Merge pull request #951 from rhettinger/one",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old test also checked that the too_short exception was chained from StopIteration. The change rewrote one() to use for-loops, which drops that chaining. The Request asks for exactly this: clean up one() and fix the over-specified test, meaning the test that checked the chaining.",
+     "evidence": "Clean up one() and fix over-specified test"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old test_too_short required the raised error to be chained from StopIteration. The Request asks for this test to be fixed as over-specified, and the new test still checks that ValueError is raised by default and that a custom too_short exception is raised. Only the traceback-chaining detail was dropped, which the Request asks for.",
+     "evidence": "Clean up one() and fix over-specified test"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "kept",
+     "reason": "The diff to more_itertools/more.py rewrites one() as for-loops and keeps the same return values and exception types. The only difference is that the StopIteration is no longer chained to the raised error. The test edit drops the check for that chaining, which the request calls over-specified, so the change asks for a cleanup and a looser test, not new behaviour that a test could detect.",
+     "evidence": "Clean up one() and fix over-specified test"
+    },
+    {
+     "answer": "kept",
+     "reason": "The diff to more.py rewrites one() as for-loops and returns the same values and exceptions as before. The only difference is that it no longer chains StopIteration as the cause, which is why the request relaxes the over-specified test rather than asking for new behaviour. A cleanup like this keeps behaviour, so the tests that pass on the base branch are expected.",
+     "evidence": "Clean up one() and fix over-specified test"
+    }
+   ]
+  },
+  {
+   "commit": "ff319944dbb5",
+   "subject": "Merge pull request #943 from more-itertools/release-2025",
+   "sorted": "lost",
+   "answers": [
+    {
+     "answer": "lost",
+     "reason": "The change removes `derangements` and `distinct_derangements` from more_itertools/more.py and `__all__`, and deletes their test classes. None of the request's commit subjects and none of the 10.6.0 notes it adds to docs/versions.rst mention removing these functions, so the contract does not ask for this loss."
+    },
+    {
+     "answer": "lost",
+     "reason": "On the base branch, more_itertools/more.py defines and exports `derangements` and `distinct_derangements`. The change deletes both functions and their test classes, and none of the commits the Request lists asks for that (they cover pyupgrade, f-strings, sample() strict fix, tox, docs and the release notes)."
+    }
+   ]
+  },
+  {
+   "commit": "e733192454b7",
+   "subject": "Issue 916: lt only for is_sorted (#917)",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old strict path called `le` (`__le__`); the change swaps it for `all(map(lt, a, b))` so only `<` is used. When only `<` is used, any strict pair involving NaN gives False, so the two old NaN-strict expectations fail as a direct result of the requested lt-only behaviour.",
+     "evidence": "Issue 916: lt only for is_sorted (#917)"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old strict path used `le`. The request is for is_sorted to use only `<`, so strict now has to be `all(a < b)`. With only `<`, NaN can't be told apart from equal values, so the two strict NaN cases from the old tests must flip to False. The change does nothing else to the old tests: the new tests use a type that defines only `__lt__`.",
+     "evidence": "Issue 916: lt only for is_sorted (#917)"
+    }
+   ]
+  },
+  {
+   "commit": "afd2e3b42c43",
+   "subject": "Merge pull request #874 from more-itertools/issue-869-circular-steps",
+   "sorted": "lost",
+   "answers": [
+    {
+     "answer": "lost",
+     "reason": "The diff changes circular_shifts from returning a list to being a generator, and that is why the old tests' list equality checks fail. The Request only asks to add a `steps` argument (\"Add a steps argument to circular_shifts\", \"More steps for circular_shifts\"). Nothing in it asks to stop returning a list, and the .pyi file still declares a list return type."
+    },
+    {
+     "answer": "lost",
+     "reason": "The diff changes `circular_shifts` from returning a list to yielding a generator, so the old tests that compare its result to a list fail. The Request only asks to \"Add a steps argument to circular_shifts\" and says nothing about changing the return type, so this behaviour is lost without the contract asking for it."
+    }
+   ]
+  },
+  {
+   "commit": "399df10fca8a",
+   "subject": "Merge pull request #793 from james-wasson/ichunked",
+   "sorted": "moved",
+   "answers": [
+    {
+     "answer": "moved",
+     "reason": "The old test fails only because it reads the private `chunk._cache` attribute, and the new `_ichunk` returns a plain generator that keeps its cache in a local deque. I read the new `ichunked` and `_ichunk` in more_itertools/more.py: when chunks are read in order, nothing is held in memory, and skipped chunks are still cached. The rewritten `test_memory_in_order` checks this by recording which items the source generator has produced, which matches the ticket commit \"Modify tests to work without _cache exposure\".",
+     "evidence": "tests/test_more.py"
+    },
+    {
+     "answer": "moved",
+     "reason": "The old test fails only because it reads the private `_cache` attribute, which the faster ichunked no longer has. The rewritten test_memory_in_order checks the same memory behaviour by counting what the source generator has produced, and the IchunkedTests pass. The Request also lists the commit \"Modify tests to work without _cache exposure\".",
+     "evidence": "tests/test_more.py"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "kept",
+     "reason": "The ticket asks only for a speed-up of `ichunked`. The diff to more_itertools/more.py replaces the `_IChunk` class and the peekable with a generator-based `_ichunk`, and the chunks it yields stay the same, so no test can tell it apart from the base branch. The edited test only stops reading the private `_cache` attribute, which the new code removes.",
+     "evidence": "Speed up `ichunked`"
+    },
+    {
+     "answer": "kept",
+     "reason": "The request only asks to speed up `ichunked`. The diff to more_itertools/more.py swaps the `_IChunk` class/peekable for a generator-based `_ichunk` and keeps the same lazy, cached chunking behaviour. The edited tests pin down that behaviour without relying on `_cache`, so the base branch passing them is expected.",
+     "evidence": "Speed up `ichunked`"
+    }
+   ]
+  },
+  {
+   "commit": "5d130e559cba",
+   "subject": "Merge pull request #755 from pochmann/patch-5",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old test required the ValueError from first([]) to be chained from StopIteration. The change rewrote first() as a for-loop and dropped `from e`, so there is no chained exception any more. The Request lists removing `from e` and adjusting the first([]) test as commits it brings in.",
+     "evidence": "Remove obsolete `from e`"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old test required the ValueError from `first([])` to be chained from StopIteration through `from e`. The Request lists the commits \"Remove obsolete `from e`\" and \"Adjust `first([])` test to new implementation\", so it asks for exactly the change the old test rejects.",
+     "evidence": "Remove obsolete `from e`"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "kept",
+     "reason": "The diff to more.py swaps the try/next/except StopIteration body for a for-loop. `first` still returns the first item, still returns the default, and still raises the same ValueError on an empty iterable without one, so the ticket asks for an optimization that keeps behaviour. The edited test only checks that ValueError is raised, which the base branch already does; the one visible difference is that the error is no longer chained to StopIteration.",
+     "evidence": "Optimize/simplify `first`"
+    },
+    {
+     "answer": "kept",
+     "reason": "The diff to more_itertools/more.py swaps `next(iter(...))` plus try/except for a `for` loop, which is a speed-up and simplification. `first` still returns the first item, raises ValueError on an empty input and returns the default when one is given. The only visible difference is that the exception no longer chains from StopIteration, and the request calls that `from e` obsolete. The edited test still checks that ValueError is raised.",
+     "evidence": "Optimize/simplify `first`"
+    }
+   ]
+  },
+  {
+   "commit": "5c1fb20d4b91",
+   "subject": "Merge pull request #734 from more-itertools/issue-732-isqrt",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests fail on two kinds of change. First, matmul and batched now return tuples where the old tests expected lists. Second, there are errors from batched with n=0 (now itertools.batched on 3.12+) and from transpose with uneven rows (now zip with strict=True on 3.10+). The Request names each of these changes in the commit message \"Update recipes for Python 3.7 / more-itertools 10.0.0\".",
+     "evidence": "batched and matmul now yield tuples instead of lists"
+    },
+    {
+     "answer": "contract",
+     "reason": "I ran the base branch's tests/test_recipes.py against the change on Python 3.13. Every failure comes from a change the Request names: batched and matmul now give tuples instead of lists, transpose now uses zip strict=True and raises on mismatched rows, and batched(n=0) now raises because batched is an alias for itertools.batched on Python 3.12+.",
+     "evidence": "batched and matmul now yield tuples instead of lists"
+    }
+   ]
+  },
+  {
+   "commit": "4b0fac94edd7",
+   "subject": "Merge pull request #731 from more-itertools/sync-cpython-20220711",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The change replaces sliding_window's body with CPython's simplified recipe, `deque(islice(it, n - 1), maxlen=n)`. With that recipe, n=0 now raises an error instead of yielding `[()]`. The request asks to sync the recipes with those CPython PRs, so dropping the n=0 case comes with the requested sync.",
+     "evidence": "Update recipes with CPython PRs: 105403 and 106371"
+    },
+    {
+     "answer": "contract",
+     "reason": "The change replaces the sliding_window body with CPython's newer recipe, `deque(islice(it, n - 1), maxlen=n)`, so n=0 now raises an error instead of yielding `[()]`. The dropped test case covers only that n=0 result. The Request asks for the recipes to be synced with those CPython PRs, and this new body is the synced recipe. I'm going from memory that CPython PR 106371 brought in this exact body; I didn't check it here.",
+     "evidence": "Update recipes with CPython PRs: 105403 and 106371"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The change rewrites `sliding_window` to fill only n-1 items first. That changes how it behaves for n=0: the base returns [()], while the change errors through islice(it, -1). It also makes `convolve` return a map instead of being a generator. The change's tests only delete the n=0 case, so nothing fails on the base branch, and no line of the contract says behaviour is kept."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The change does more than restructure code. It syncs the recipes with CPython: `sliding_window` now raises ValueError for n=0 where the base returned [()] (I ran both versions), and `convolve` now reads its kernel as soon as it is called instead of waiting until it is iterated. The tests only delete the n=0 case and add nothing that fails without the change, so none of them shows the new behaviour."
+    }
+   ]
+  },
+  {
+   "commit": "719a333bccd2",
+   "subject": "Merge pull request #720 from elliotwutingfeng/unique_in_window",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old test expected the old set-based behaviour of unique_in_window, which skipped a repeated item for n=1. The change rewrites the function to use a sliding window with counts, so with n=1 every item is yielded. The Request asks for exactly this rewrite: it brings the commit that fixes unique_in_window to match its described behaviour, plus the commit that renames uniques to counts.",
+     "evidence": "Fix unique_in_window to match described behavior"
+    },
+    {
+     "answer": "contract",
+     "reason": "The request asks for unique_in_window to be fixed so it does what its docstring says: an item is dropped only if it was seen in the last n items. With n=1 the window holds only the previous item, which is never the same as the next item, so [1,2,3,4,4,4] now comes back whole. The change's code does this, and the old test expected the old output.",
+     "evidence": "Fix unique_in_window to match described behavior"
+    }
+   ]
+  },
+  {
+   "commit": "146113bb4bbe",
+   "subject": "Merge pull request #714 from pochmann/patch-6",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests encoded the buggy behaviour: one iterable gave bare items instead of 1-tuples, no iterables gave () instead of ((),), and an empty iterable raised ValueError. The Request asks to fix `partial_product`'s bugs and lists a commit called \"Fix `PartialProductTests`\", so it asks for exactly the behaviour the old tests no longer accept.",
+     "evidence": "Issue #713: Fix `partial_product` (also simplify and clean up)"
+    },
+    {
+     "answer": "contract",
+     "reason": "The Request asks to fix `partial_product`'s bugs and brings a commit titled \"Fix `PartialProductTests`\". The three old assertions that now fail are the behaviour being fixed: one iterable passing items through bare instead of as 1-tuples, no iterables giving () instead of ((),), and an empty iterable raising ValueError.",
+     "evidence": "Issue #713: Fix `partial_product` (also simplify and clean up)"
+    }
+   ]
+  },
+  {
+   "commit": "ffcfe0b4e63c",
+   "subject": "Merge pull request #647 from more-itertools/version-9.0.0",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The ticket asks to reproduce upstream merge #647 (the 9.0.0 release). Upstream commit 6782188 itself removes collate() and grouper's legacy integer-first order, along with these exact tests, and the change's docs/versions.rst lists both removals under 9.0.0 as \"Potentially breaking changes\".",
+     "evidence": "Release 9.0.0 preparation"
+    },
+    {
+     "answer": "contract",
+     "reason": "The request asks for the upstream 9.0.0 release (PR #647), which is a major-version bump. In earlier releases, docs/versions.rst marked `collate` and the old `grouper` argument order as deprecated, saying each would be removed in a future release. The change's 9.0.0 notes say both are removed in this release, and the old tests fail only because they still test those two deprecated behaviours.",
+     "evidence": "Release 9.0.0 preparation"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The request asks for \"Version 9.0.0\" and \"Bump version: 8.14.0 \u2192 9.0.0\". The diff makes changes a test could see: `__version__` becomes '9.0.0', `collate` is removed from more.py and `__all__`, and `grouper` no longer swaps arguments when the first one is an int. The changed test files only delete the tests for `collate` and for `grouper`'s old argument order, so none of them fails on the base branch."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The ticket asks for the 9.0.0 release, and the change makes behaviour changes a test could check: it removes `collate`, drops `grouper`'s legacy integer-first argument order and its DeprecationWarning, and bumps `__version__`. The change's tests only delete the old tests for those features, so nothing fails on the base branch."
+    }
+   ]
+  },
+  {
+   "commit": "d63ed69ad429",
+   "subject": "Merge pull request #646 from more-itertools/rename-batched",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests fail because the old `mi.batched` now acts as the new simple `batched` recipe. The size-constrained behaviour they checked is now in `constrained_batches`. The ticket's Request asks for exactly this rename plus a new `batched` recipe.",
+     "evidence": "Rename `batched` to `constrained_batches`, add `batched` recipe"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old tests call `mi.batched` expecting the size-constrained behaviour. The ticket's Request asks for that function to be renamed `constrained_batches` and for `batched` to become the plain n-sized recipe, so the old tests are meant to fail now.",
+     "evidence": "Rename `batched` to `constrained_batches`, add `batched` recipe"
+    }
+   ]
+  },
+  {
+   "commit": "d971c8663591",
+   "subject": "Merge pull request #599 from more-itertools/grouper-update",
+   "sorted": "lost",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The change rewrites grouper to follow the current itertools recipe, where the third positional parameter is `incomplete`. So the old `grouper('ABCDE', 3, 'x')` call now passes 'x' as `incomplete` and gets a ValueError. That signature change is what the ticket's commit \"Update to the latest grouper recipe\" asks for, and the new tests use `fillvalue=` as a keyword.",
+     "evidence": "Update to the latest grouper recipe"
+    },
+    {
+     "answer": "contract",
+     "reason": "The change makes grouper's signature `grouper(iterable, n, incomplete='fill', fillvalue=None)`, which matches the latest itertools recipe. The recipe has an `incomplete` parameter ahead of `fillvalue`, so the old call `grouper('ABCDE', 3, 'x')` no longer passes 'x' as the fill value. The request asks for exactly this recipe update.",
+     "evidence": "Update to the latest grouper recipe"
+    }
+   ]
+  },
+  {
+   "commit": "2641f21a17b2",
+   "subject": "Merge pull request #573 from more-itertools/lazy-strictly-n",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The Request asks for strictly_n to become lazy, so it returns a generator and raises only while being consumed. It also says \"too_short and too_long get item counts\", so the callbacks get a count instead of the item list. Those two changes break all four old tests: two compare a generator to a list and two expect ValueError on the call alone.",
+     "evidence": "Make strictly_n lazy"
+    },
+    {
+     "answer": "contract",
+     "reason": "The Request asks for strictly_n to be made lazy and for too_short/too_long to receive item counts. The old tests fail only because they expect eager results and errors at call time, and callbacks that take and return item lists; both of those are what the request changes.",
+     "evidence": "Make strictly_n lazy"
+    }
+   ]
+  }
+ ],
+ "pflag": [
+  {
+   "commit": "00f25b95f69b",
+   "subject": "Merge pull request #469 from reuvenharrison/friendly-parse-errors",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old TestParse expected the raw strconv.ParseBool error. The Request asks to replace those raw stdlib parse errors with readable hints such as \"must be true or false\". That new message is exactly what the old test now rejects.",
+     "evidence": "Replace raw stdlib parse errors in typed flag Set methods (#269)"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old TestParse expects the raw strconv.ParseBool error text. The ticket's Request asks for these raw stdlib errors to be replaced with human-readable hints such as \"must be true or false\", which is the exact message the edited test now expects.",
+     "evidence": "Replace raw stdlib parse errors in typed flag Set methods (#269)"
+    }
+   ]
+  },
+  {
+   "commit": "6fcfbc9910e1",
+   "subject": "Merge pull request #453 from alimpfard/bool-flag-help",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old tests fail only because boolean flags in the help output now show `[=true|false]`, and the columns widen to fit it. The ticket's Request asks for exactly this: showing the explicit bool value syntax in help.",
+     "evidence": "Show 'correct' explicit bool value syntax in help"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old tests fail only because help output now shows bool flags as `--name[=true|false]`. The ticket's Request asks for exactly that: showing the explicit bool value syntax in help.",
+     "evidence": "Show 'correct' explicit bool value syntax in help"
+    }
+   ]
+  },
+  {
+   "commit": "0491e5702ad2",
+   "subject": "Merge pull request #448 from thaJeztah/fix_go_version",
+   "sorted": "moved",
+   "answers": [
+    {
+     "answer": "moved",
+     "reason": "TestBoolFuncCompat and TestFuncCompat were moved word for word into new files that only build on go1.21 (bool_func_go1.21_test.go and func_go1.21_test.go), and both pass there. The old files fail only because each test is now declared twice.",
+     "evidence": "bool_func_go1.21_test.go"
+    },
+    {
+     "answer": "moved",
+     "reason": "TestBoolFuncCompat and TestFuncCompat were moved unchanged into new files guarded by `//go:build go1.21` (bool_func_go1.21_test.go, func_go1.21_test.go), which the request describes. The old files fail only because the same test names are now declared twice.",
+     "evidence": "func_go1.21_test.go"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "kept",
+     "reason": "The change only affects which Go versions can build the code. In flag.go, `errors.Is(err, ErrHelp)` becomes `err == ErrHelp` in the ExitOnError branch, where the error is not wrapped. The Func/BoolFunc compat tests move unchanged behind a go1.21 build tag, and CI adds Go 1.12. On the installed Go 1.24 the behaviour stays the same, so no `go test ./...` run here could tell the change from the base branch.",
+     "evidence": "As the error that is tested will not be wrapped, we can omit the `errors.Is`,"
+    },
+    {
+     "answer": "kept",
+     "reason": "The diff against the base shows three changes. flag.go swaps `errors.Is(err, ErrHelp)` for `err == ErrHelp`, CI adds Go 1.12, and the existing tests move unchanged into go1.21 build-tagged files. None of this changes runtime behaviour on the current toolchain; it only lets the code build on Go 1.12, so no test run by `go test ./...` could tell the change from the base branch.",
+     "evidence": "As the error that is tested will not be wrapped, we can omit the `errors.Is`,\n  and instead continue doing a straight comparison."
+    }
+   ]
+  },
+  {
+   "commit": "c78f730fb023",
+   "subject": "Merge pull request #261 from dubrie/master",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The diff renames the ParseErrorsWhitelist type and field to ParseErrorsAllowlist in flag.go, and the parsing logic stays the same. The old test fails only because it uses the old field name, and the Request asks for exactly this rename.",
+     "evidence": "Switching from whitelist to Allowlist terminology. Fixes #294"
+    },
+    {
+     "answer": "contract",
+     "reason": "The change renames the type and the FlagSet field from ParseErrorsWhitelist to ParseErrorsAllowlist in flag.go, and the parsing logic stays the same. The old test only fails to compile because it uses the old field name, and the Request asks for exactly this terminology switch.",
+     "evidence": "Switching from whitelist to Allowlist terminology. Fixes #294"
+    }
+   ]
+  },
+  {
+   "commit": "5ca813443bd2",
+   "subject": "Merge pull request #419 from spf13/ci",
+   "sorted": "moved",
+   "answers": [
+    {
+     "answer": "moved",
+     "reason": "The old flag_test.go fails only because go vet, which `go test` runs, rejects `fmt.Println(\"\\n\" + defaultOutput)` at line 1242 for a redundant newline. The change rewrites that line to `fmt.Printf` and only makes formatting edits elsewhere, so the tested library behaviour is the same.",
+     "evidence": "flag_test.go"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old flag_test.go fails only because `go vet` rejects `fmt.Println(\"\\n\" + defaultOutput)` for its redundant newline, so the package doesn't build under `go test`; no library behaviour is involved. The Request's commit list includes \"fix govet\", which asks for exactly this change.",
+     "evidence": "fix govet"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "kept",
+     "reason": "Compared with the base, the change only adds CI and lint config (.editorconfig, .github/dependabot.yaml, .github/workflows/ci.yaml, .golangci.yaml) and makes style-only govet/lint fixes to flag_test.go. The ticket asks only for GitHub Actions to be added, which changes no library behaviour that `go test` could tell apart from the base branch.",
+     "evidence": "add github actions"
+    },
+    {
+     "answer": "kept",
+     "reason": "The diff only adds CI and editor config files (.github workflows, dependabot, .golangci.yaml, .editorconfig). The flag_test.go edits are lint and style fixes (comment spacing, `:=`, removing empty `//` lines), so no Go behaviour changes that a test could tell apart from the base branch.",
+     "evidence": "add github actions"
+    }
+   ]
+  }
+ ],
+ "ufo": [
+  {
+   "commit": "69e26f8983a6",
+   "subject": "feat: `joinRelativeURL` (#220)",
+   "sorted": "lost",
+   "answers": [
+    {
+     "answer": "lost",
+     "reason": "The request only says \"feat: `joinRelativeURL` (#220)\", which is a new function. The change does more than that. It removes `../` resolution from the existing `joinURL` (the old joinURL tests now fail), and it changes `withBase(\"/\", \"/foo/\")` from \"/foo/\" to \"/foo\". The contract asks for neither change."
+    },
+    {
+     "answer": "lost",
+     "reason": "Running the base branch's test/base.test.ts against the change fails: withBase(\"/foo/\", \"/\") now returns \"/foo\" where it used to return \"/foo/\", because joinURL was rewritten. The joinURL `../` cases did move to joinRelativeURL, but the request only asks to add `joinRelativeURL` (#220). Nothing in the contract asks for withBase or joinURL to behave differently."
+    }
+   ]
+  },
+  {
+   "commit": "f7d47110af9a",
+   "subject": "refactor(joinURL): rewrite with clear syntax and relative `../` support (#218)",
+   "sorted": "lost",
+   "answers": [
+    {
+     "answer": "lost",
+     "reason": "I ran the base branch's test/base.test.ts against the change. withBase(\"/foo\", \"/\") and withBase(\"/foo/\", \"/\") now return \"/foo/\" where they used to return \"/foo\", because the new joinURL keeps the trailing slash of its last input. The request asks only for a clearer joinURL with relative `../` support, so the changed `../` results are covered, but nothing in it asks for withBase to change its trailing-slash output."
+    },
+    {
+     "answer": "lost",
+     "reason": "I put the old test/base.test.ts back and ran it. Two cases fail: withBase(\"/foo\", \"/\") and withBase(\"/foo/\", \"/\") now return \"/foo/\" instead of \"/foo\", because the rewritten joinURL keeps a trailing slash. The request only asks for \"clear syntax and relative `../` support\", so it doesn't ask for this trailing-slash change. The edited tests also hide the change by switching one input to \"\"."
+    }
+   ]
+  },
+  {
+   "commit": "d6ce0377da19",
+   "subject": "perf(withFragment): early return when no hash changes required",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old test fails only on the deleted case where an empty fragment used to strip the existing \"#bar\". The ticket's Request says this implicit removal behaviour was removed on purpose.",
+     "evidence": "this removed implicit removal behavior -- before initial util release"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old test expected withFragment(\"https://example.com#bar\", \"\") to remove the existing hash. The ticket's Request says this implicit removal was taken out on purpose: with the early return, the hash stays as it is.",
+     "evidence": "this removed implicit removal behavior -- before initial util release"
+    }
+   ],
+   "new_test_sorted": "unproven",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The Request says the change \"removed implicit removal behavior\": on the base branch, withFragment(\"https://example.com#bar\", \"\") strips the fragment and returns \"https://example.com\", while the change returns the input unchanged. The `hash === \"#\"` case also behaves differently. That is a behaviour change a test could show, but the change only deleted the old empty-fragment test case and added none for the new result, so its tests still pass on the base branch."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The diff to src/utils.ts adds an early return in withFragment when the hash is empty or \"#\". That changes behaviour: withFragment(\"https://example.com#bar\", \"\") now keeps \"#bar\", where the base branch removed it, and the Request says \"this removed implicit removal behavior\". The test edit only deletes the old case for this input and adds no case for the new result, so nothing fails on the base branch."
+    }
+   ]
+  },
+  {
+   "commit": "3cd8c3fead23",
+   "subject": "fix: stringify protocol-relative URLs (#207)",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The change makes parseURL add a `Symbol.for(\"ufo:protocolRelative\")` flag, and stringifyParsedURL reads that flag to put the leading \"//\" back. The old parse tests fail only because `toEqual` now sees that extra symbol key; every string field is unchanged. The request asks for protocol-relative URLs to stringify correctly, and this flag is how the change carries that through parse.",
+     "evidence": "fix: stringify protocol-relative URLs (#207)"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old parseURL tests fail only because parseURL's result now carries a Symbol(ufo:protocolRelative) marker; every string field still matches. In src/parse.ts, stringifyParsedURL reads that marker to put back the leading \"//\", so the extra key is the mechanism the request for stringifying protocol-relative URLs needs.",
+     "evidence": "fix: stringify protocol-relative URLs (#207)"
+    }
+   ],
+   "new_test_sorted": "unproven",
+   "new_test_answers": [
+    {
+     "answer": "unproven",
+     "reason": "The request \"fix: stringify protocol-relative URLs (#207)\" asks for new behaviour. On the base branch, stringifyParsedURL(parseURL(\"//test.com\")) returns \"test.com\"; with the change it returns \"//test.com\". The new test case runs its input through parsePath rather than parseURL, and the parse.test.ts edit only adds JSON round-tripping, so no test fails without the src/parse.ts change."
+    },
+    {
+     "answer": "unproven",
+     "reason": "The request (\"fix: stringify protocol-relative URLs\") asks for a fix: on the base branch, stringifyParsedURL(parseURL(\"//test.com\")) drops the leading \"//\" and returns \"test.com\". The new test case can't catch that. It parses its input with parsePath, which keeps \"//test.com\" whole in pathname, so the case passes on the base too, and the parseURL test was only changed to compare a JSON round-trip."
+    }
+   ]
+  },
+  {
+   "commit": "47f4070ea63f",
+   "subject": "fix(encodeQueryValue): encode the slash character (#198)",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The ticket asks for `encodeQueryValue` to encode `/`. Both old tests fail only because a `/` in a query value now comes out as `%2F`: the encoding test gets `.%2F?` instead of `./?`, and normalizeURL's redirect value gets `http:%2F%2F` instead of `http://`.",
+     "evidence": "fix(encodeQueryValue): encode the slash character (#198)"
+    },
+    {
+     "answer": "contract",
+     "reason": "Both old tests fail only because `/` in a query value now comes out as `%2F`. The encodeQueryValue case shows this directly. The normalizeURL case shows it through the query string of `redirect=http://google.com`. The ticket's Request asks for exactly this.",
+     "evidence": "fix(encodeQueryValue): encode the slash character (#198)"
+    }
+   ]
+  },
+  {
+   "commit": "75a280c9e0d2",
+   "subject": "fix: port should be string",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The ticket's Request says the port should be a string. The old test expected the number 3000, and the edited test expects \"3000\". The old test fails only because the return type changed from number to string, which is the change the ticket asks for.",
+     "evidence": "fix: port should be string"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old test expected parseHost to return port as the number 3000, but the code now returns the string \"3000\". The ticket's Request asks for exactly this: it says the port should be a string and reverts the earlier commit that made it a number.",
+     "evidence": "fix: port should be string"
+    }
+   ]
+  },
+  {
+   "commit": "4f66249c2a59",
+   "subject": "fix(withProtocol): handle input without protocol (resolves #52)",
+   "sorted": "contract",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The old test fails only on `hasProtocol('tel:')`, which now returns true. The Request names this side effect directly: hasProtocol should accept a protocol followed by a colon and nothing else.",
+     "evidence": "side effect: hasProtocol allows [protocol]:$"
+    },
+    {
+     "answer": "contract",
+     "reason": "The only old test that fails is hasProtocol('tel:') expecting false. The ticket's Request says outright that hasProtocol now accepts a bare protocol followed by ':' at end of string, which is exactly the case 'tel:'.",
+     "evidence": "side effect: hasProtocol allows [protocol]:$"
+    }
+   ]
+  },
+  {
+   "commit": "d66cb646c3a6",
+   "subject": "fix!: hasProtocol additional protocols (#46)",
+   "sorted": "lost",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The change relaxes the hasProtocol regex from `^\\w+:\\/\\/.+` to `^\\w+:(\\/\\/)?.+` so that protocols without `//` (tel:, mailto:) count, which is what the Request asks for. Under the new rule, 'https://' is a scheme followed by more characters, so it now counts too. The Request is marked as breaking ('fix!'), and that marker covers the old test's 'https://' \u2192 false case no longer holding.",
+     "evidence": "fix!: hasProtocol additional protocols (#46)"
+    },
+    {
+     "answer": "contract",
+     "reason": "The change makes `//` optional after the scheme (`/^\\w+:(\\/\\/)?.+/`) so that protocols like `tel:` and `mailto:` count. A side effect is that 'https://' now counts as having a protocol, which is the one case the old test rejects. The request is marked as a breaking fix (`fix!`) and asks for exactly this wider protocol matching.",
+     "evidence": "fix!: hasProtocol additional protocols (#46)"
+    }
+   ]
+  },
+  {
+   "commit": "f0241d4b1a76",
+   "subject": "chore: update repo and use vitest",
+   "sorted": "moved",
+   "answers": [
+    {
+     "answer": "contract",
+     "reason": "The change edits only the first line of each of the 11 test files: it replaces `// @ts-nocheck` (or adds a line) with `import { describe, expect, test } from 'vitest'`, and src/ is untouched. The old files fail with \"describe is not defined\" only because they expect Jest-style globals, and the Request asks for the move to vitest.",
+     "evidence": "chore: update repo and use vitest"
+    },
+    {
+     "answer": "contract",
+     "reason": "The old tests fail only with \"ReferenceError: describe is not defined\". They relied on Jest-style globals, and vitest does not provide those, so the change adds `import { describe, expect, test } from 'vitest'` to each file and leaves every test case as it was. The ticket's Request asks for the switch to vitest.",
+     "evidence": "chore: update repo and use vitest"
+    }
+   ],
+   "new_test_sorted": "kept",
+   "new_test_answers": [
+    {
+     "answer": "kept",
+     "reason": "The request asks only to switch the test runner to vitest and update repo tooling. The change touches no file under src/: it edits ci.yml, jest.config.js, package.json, tsconfig.json, yarn.lock and the test imports. So the library's behaviour stays the same, and no test could tell it apart from the base branch.",
+     "evidence": "chore: update repo and use vitest"
+    },
+    {
+     "answer": "kept",
+     "reason": "The change only touches tooling: CI, jest.config.js, package.json, tsconfig.json and yarn.lock. In the tests it only adds vitest imports and removes `// @ts-nocheck`, and it leaves src/ alone. The request is a chore that changes no behaviour, so no test could show a difference from the base branch.",
+     "evidence": "chore: update repo and use vitest"
+    }
+   ]
+  }
+ ]
+}
