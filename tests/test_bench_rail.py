@@ -3,6 +3,7 @@ until merged, graded like a plain part, its seats' dollars read from the journal
 seats are still counted from the journal the driver kept."""
 
 import os
+import unittest
 
 from benchtest import BenchTest
 
@@ -21,6 +22,42 @@ MUL = '''
 def test_mul() -> None:
     assert main(["mul", "2", "3"]) == 0
 '''
+
+
+class Order(unittest.TestCase):
+    """The order a part's tickets are driven in, with stand-ins for Rail."""
+
+    def drive_all(self, outcomes, opened):
+        from bench import railarm
+        calls, tickets = [], {1}
+
+        def drive_one(k):
+            calls.append(k)
+            answer = outcomes(k, tickets)
+            tickets.update(opened.get((k, calls.count(k)), ()))
+            if answer.get("state") in ("merged", "dropped"):
+                tickets.discard(k)
+            return 1, 0, answer
+        driven, _, _, last = railarm.drive_all(drive_one, 1, lambda: set(tickets))
+        return driven, calls, last
+
+    def test_a_ticket_that_waits_for_one_filed_later_is_driven_again_after_it(self):
+        # Seen in a run: ticket 1 was split into 2, 3 and 4, the work on 2 filed ticket 5, and 4 waited for 5. The
+        # driver went by id, stopped at 4, and the part was graded with ticket 5 never worked.
+        def outcomes(k, tickets):
+            if k == 4 and 5 in tickets:
+                return {"state": "implementing", "reason": {"code": "WAITING_AFTER"}}
+            return {"state": "dropped" if k == 1 else "merged"}
+        driven, calls, last = self.drive_all(outcomes, {(1, 1): (2, 3, 4), (2, 1): (5,)})
+        self.assertEqual((driven, calls, last["state"]), ([1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 4], "merged"))
+
+    def test_a_ticket_that_stops_for_any_other_reason_ends_the_part(self):
+        waits = {"state": "reviewing", "owner": "person", "reason": {"code": "ANSWER_FINDINGS"}}
+        driven, calls, last = self.drive_all(lambda k, tickets: {"state": "merged"} if k == 1 else waits, {(1, 1): (2, 3)})
+        self.assertEqual((driven, calls, last), ([1, 2], [1, 2], waits))
+        # A ticket that waits and has nothing to wait for among the part's tickets ends it too.
+        stuck = {"state": "implementing", "reason": {"code": "WAITING_AFTER"}}
+        self.assertEqual(self.drive_all(lambda k, tickets: stuck, {})[1], [1])
 
 
 class Rail(BenchTest):

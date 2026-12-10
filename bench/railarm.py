@@ -185,8 +185,8 @@ def drive(rail, nn):
                       and code not in GO_ON):
                 break
             last = rail("advance", nn)
-        if last.get("state") in ("merged", "dropped") or last.get("owner") == "person":
-            break
+        if last.get("state") in ("merged", "dropped") or last.get("owner") == "person" or code_of(last) == "WAITING_AFTER":
+            break  # a ticket that waits for another has nothing to do until that one merged
     return rounds, person, last
 
 
@@ -259,6 +259,30 @@ def costs(repo, numbers, home, since, kept=None):
             "session_tokens": sessions}
 
 
+def drive_all(drive_one, first, still_open, most=8):
+    """Drive a part's ticket and every ticket filed while it was worked, lowest id first: (the ids driven, rounds,
+    person acts, the last answer). A stuck diagnosis may split the ticket (it is dropped, a ticket is filed for each
+    part), or the worker took the size split (it merged a first part and filed the rest): the part is done only when
+    those are merged too. A ticket that waits for one no drive has reached yet (a later split filed it) is driven
+    again once the others were: at most twice more. `still_open()` is the part's tickets that are not merged."""
+    driven, todo, again, rounds, person, last = [], [first], {}, 0, 0, {}
+    while todo and (todo[0] in driven or len(driven) < most):
+        k = todo.pop(0)
+        if k not in driven:
+            driven.append(k)
+        r, p, last = drive_one(k)
+        rounds, person = rounds + r, person + p
+        fresh = sorted(x for x in still_open() if x not in driven)
+        if last.get("state") in ("merged", "dropped"):
+            todo = fresh + [x for x in todo if x in driven]
+        elif code_of(last) == "WAITING_AFTER" and (fresh or todo) and again.get(k, 0) < 2:
+            again[k] = again.get(k, 0) + 1
+            todo = fresh + [x for x in todo if x in driven and x != k] + [k]
+        else:
+            break
+    return driven, rounds, person, last
+
+
 def drop_left_open(chain, sandbox, n):
     """Drop every ticket an earlier part left open (not merged, waiting on what no stand-in answers): Rail refuses to
     claim a new ticket while an open one changes the same paths, and the next part goes on from main as it is. Rail's
@@ -290,17 +314,9 @@ def part(chain, n, sandbox):
     nn = str(added.get("ticket") or (new[0] if new else ""))
     if not nn:
         raise BenchError("rail add filed a ticket the driver cannot find")
-    rounds, person, last = drive(rail, nn)
-    driven = [int(nn)]
-    # A stuck diagnosis may split the ticket (it is dropped, a ticket is filed for each part), or the worker took the
-    # size split (it merged a first part and filed the rest): the part is done only when those are merged too.
-    while last.get("state") in ("merged", "dropped") and len(driven) < 8:
-        later = sorted(k for k in tickets(chain.repo) - before if k not in driven and not merged(chain.repo, k))
-        if not later:
-            break
-        driven.append(later[0])
-        r2, p2, last = drive(rail, str(later[0]))
-        rounds, person = rounds + r2, person + p2
+    driven, rounds, person, last = drive_all(
+        lambda k: drive(rail, str(k)), int(nn),
+        lambda: {k for k in tickets(chain.repo) - before if not merged(chain.repo, k)})
     all_merged = all(merged(chain.repo, k) or any(e.get("event") == "dropped" and "split" in json.dumps(e)
                                                     for e in events(chain.repo, str(k))) for k in driven)
     git(["checkout", "--quiet", "main"], chain.repo, check=False)
