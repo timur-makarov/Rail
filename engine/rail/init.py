@@ -34,7 +34,8 @@ sys.exit(main())
 '''
 
 # Not tested with a model run: in step 1, what to do with a part that is red on the base, the `fix` and the `tests`
-# an entry must name again, the planted mistake, and an entry for a default that cannot run here; in step 6, the
+# an entry must name again, the planted mistake, an entry for a default that cannot run here, and a formatter left
+# out of `fix` on a base it fails; in step 6, the
 # run on the branch and the two lists of rail doctor; and the last step's pointer to environment-setup.sh.
 # Not tested with a model run: the clause "so a person merges it" in step 3 below, which said before that a person
 # also approves the contract; and step 1, which said before that rail init wrote each language's commands into
@@ -56,7 +57,8 @@ once by reading and merging one pull request. {projects}Read the repository to l
      replaces `verify` drops the default's `fix` step: name `fix` in the entry again. It also needs `tests`, the
      command of its verify that runs the tests: Rail's sensor for added lines that no test runs measures that
      command, and is left out for a project whose entry names none. Where a part of the project's own command is
-     red on {base} today (a formatter, a linter, a test that fails at random), leave that part out, say so in the
+     red on {base} today (a formatter, a linter, a test that fails at random), leave that part out, and a
+     formatter that is red there out of `fix` too (it would reflow old lines into every change), say so in the
      pull request, and list one ticket there that makes it green and puts it back;
    - an entry with a new `name` declares a part of the repository that no manifest marks: its `paths`, and the
      `setup` and `verify` that check it. `uses` names the projects it depends on where no import shows that, such

@@ -178,6 +178,11 @@ What the first step of a language writes, and what it leaves to the agent:
 - **A project with its own `verify`.** A `[[projects]]` entry that replaces `verify` drops the profile's fix
   with it, since the project's formatter is then its own. The entry's `fix` names one command in its place:
   `fix = "pnpm exec prettier --write {files}"`, given every touched file of the project.
+- **Only on a base the formatter passes.** A formatter rewrites the whole of a file the change touches. On
+  a base it would reformat, the old lines it reflows become lines of the change: the size counts them, and so
+  do the sensors that read added lines, the `-untested` one among them. Name a formatter as `fix` once its
+  check passes on the base, and until then leave both out (the setup task's ticket for a check that is red on
+  the base puts them back).
 
 ## The tools
 
