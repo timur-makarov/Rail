@@ -330,7 +330,7 @@ def run(project, f, receipt, q=None):
         code, output, ms = run_shell(line, wt, env, timeout, stdin=text)
     # The run may read and run, and nothing it changed is kept.
     gitx.git(["reset", "--quiet", "--hard", head], wt)
-    gitx.git(["clean", "-fdq"], wt)
+    gitx.clean(wt)
     if code is None:
         receipt.record("triage", False, f.patch_id, "timeout", ms, counted=False,
                        output=f"The triage run passed timeout_secs ({timeout}s).", **named)

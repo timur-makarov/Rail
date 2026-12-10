@@ -509,7 +509,7 @@ def run(project, f, role, receipt, disputed=None, prompt=None):
         return _read(project, f, role, receipt, disputed, head, doc, ledger, code, output, ms, timeout)
     finally:
         gitx.git(["reset", "--quiet", "--hard", head], wt)  # a re-run may have changed a tracked file too
-        gitx.git(["clean", "-fdq"], wt)
+        gitx.clean(wt)
 
 
 def rerun(wt, evidence, timeout):

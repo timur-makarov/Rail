@@ -91,6 +91,23 @@ def git(args, cwd, check=True, input=None, env=None):
     return result
 
 
+def clean(cwd, check=True):
+    """Remove what git does not track in a worktree (git clean -fd). A folder a test or a try-out left read-only
+    stops git from removing what is in it for anyone but root: such folders get their owner's write bit, once."""
+    done = git(["clean", "-fdq"], cwd, check=False)
+    if done.returncode != 0:
+        for folder in git(["ls-files", "--others", "--directory", "-z"], cwd, check=False).stdout.split("\0"):
+            top = os.path.join(cwd, folder)
+            if folder.endswith("/") and not os.path.islink(top.rstrip("/")):
+                for at, _, _ in os.walk(top):
+                    try:
+                        os.chmod(at, os.stat(at).st_mode | 0o700)
+                    except OSError:
+                        pass
+        done = git(["clean", "-fdq"], cwd, check=check)
+    return done
+
+
 def patch_id(diff_args, cwd):
     """The patch id of what `git diff DIFF_ARGS` prints, whitespace kept: in Python and YAML it is behaviour. The diff
     reaches `git patch-id` as bytes, because decoded text gives two changes that differ only in a byte that is not

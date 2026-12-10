@@ -488,7 +488,7 @@ def base_checks(project, t):
     finally:
         # Checks may write files: the worktree goes back to what it was, as after a review.
         gitx.git(["reset", "--quiet", "--hard", head], t.worktree, check=False)
-        gitx.git(["clean", "-fdq"], t.worktree, check=False)
+        gitx.clean(t.worktree, check=False)
 
 
 def run_checks(project, commands, cwd, nn):
@@ -574,7 +574,7 @@ def base_tests(project, t, ticket, ref, patch_id):
     finally:
         # The worktree goes back to the change, as after base_checks: ignored files such as installed dependencies stay.
         gitx.git(["reset", "--quiet", "--hard", head], wt, check=False)
-        gitx.git(["clean", "-fdq"], wt, check=False)
+        gitx.clean(wt, check=False)
 
 
 def new_test_files(project, ref):
@@ -644,7 +644,7 @@ def new_tests(project, t, ticket, ref, patch_id):
         return None  # a fact the engine couldn't gather: the ship goes on without it
     finally:
         gitx.git(["reset", "--quiet", "--hard", head], wt, check=False)
-        gitx.git(["clean", "-fdq"], wt, check=False)
+        gitx.clean(wt, check=False)
 
 
 def base_counts(project, t, ref, patch_id, run):

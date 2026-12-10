@@ -316,10 +316,14 @@ def run(project, f, result, save, minutes=None, mends=None):
         fields["resume_failed"] = True
     if mends:
         fields["mends"] = mends
+    # A run that goes on in a session reports what the whole session has cost and used so far: this run's share is
+    # that less what the session's earlier runs recorded.
+    earlier = [e for e in f.t.events if resume and e.get("event") == "worked" and e.get("session") == resume]
     if found and exit_code is not None and isinstance(found.get("total_cost_usd"), (int, float)):
-        fields["cost_usd"] = found["total_cost_usd"]
+        fields["cost_usd"] = round(max(0, found["total_cost_usd"] - sum(e.get("cost_usd") or 0 for e in earlier)), 6)
     if found and tokens_of(found):
-        fields["tokens"] = tokens_of(found)
+        fields["tokens"] = {k: max(0, v - sum((e.get("tokens") or {}).get(k, 0) for e in earlier))
+                            for k, v in tokens_of(found).items()}
     if isinstance(turns, int):
         fields["turns"] = turns
     if session:

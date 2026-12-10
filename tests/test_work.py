@@ -271,6 +271,25 @@ class Work(RailTest):
         self.assertEqual([e.get("resume_failed", False) for e in worked], [False, False, False, True])
         self.assertEqual([e["end"] for e in worked], ["done", "budget", "done", "done"])
 
+    def test_a_run_that_goes_on_in_a_session_records_its_own_share_of_the_sessions_cost(self):
+        # claude -p --resume reports the whole session's cost and tokens so far, not the run's.
+        p = self.fixture(config=WORK)
+        p.add(ticket())
+        p.rail("next")
+
+        def said(usd, out):
+            return {"total_cost_usd": usd, "usage": {"input_tokens": 10, "output_tokens": out,
+                                                    "cache_read_input_tokens": out * 100,
+                                                    "cache_creation_input_tokens": 0}}
+        p.queue_work({"session": "s-1", "result": said(0.4, 40)}, {"result": said(0.7, 70)}, {"result": said(1.0, 95)})
+        for _ in range(3):
+            p.rail("work", "1")
+        worked = events(p, name="worked")
+        self.assertEqual([e["resumed"] for e in worked], [False, True, True])
+        self.assertEqual([e["cost_usd"] for e in worked], [0.4, 0.3, 0.3])
+        self.assertEqual([e["tokens"]["out"] for e in worked], [40, 30, 25])
+        self.assertEqual([e["tokens"]["cache_read"] for e in worked], [4000, 3000, 2500])
+
     def test_a_command_with_no_json_gives_an_event_with_no_cost(self):
         p = self.fixture(config=WORK)
         p.add(ticket())
