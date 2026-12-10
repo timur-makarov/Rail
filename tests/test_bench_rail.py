@@ -60,6 +60,21 @@ class Order(unittest.TestCase):
         self.assertEqual(self.drive_all(lambda k, tickets: stuck, {})[1], [1])
 
 
+class Seats(unittest.TestCase):
+    def test_a_consult_run_is_a_seat_of_its_own(self):
+        from unittest import mock
+
+        from bench import railarm
+        journal = [{"event": "worked", "code": "IMPLEMENT", "cost_usd": 1.0}, {"event": "step", "step": "verify"},
+                   {"event": "step", "step": "review", "cost_usd": 0.5},
+                   # Its `step` is the step it was asked about: it was counted for no seat.
+                   {"event": "consulted", "step": "verify", "trigger": "retry_cap", "cost_usd": 0.25}]
+        with mock.patch.object(railarm, "events", lambda repo, nn, kept=None: journal):
+            found = railarm.costs("/nowhere", [1], "/nowhere", 0)
+        self.assertEqual(({k: (v["runs"], v["usd"]) for k, v in found["seats"].items()}, found["usd"]),
+                         ({"worker": (1, 1.0), "review": (1, 0.5), "consult": (1, 0.25)}, 1.75))
+
+
 class Rail(BenchTest):
     def test_each_part_is_a_ticket_merged_by_rail_and_graded(self):
         plan = self.plan(p1={"copy": "/mnt/plan/s1", "write": {"tests/test_calc.py": TESTS.format(mul="")}},

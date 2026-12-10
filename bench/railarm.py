@@ -14,8 +14,10 @@ main as it was, and the next part goes on from there: its ticket's worker sees e
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -38,12 +40,18 @@ def source(layout, rev="HEAD"):
     commit = git(["rev-parse", rev], FRAMEWORK).strip()
     folder = os.path.join(layout.results, "rail", commit)
     if not os.path.exists(folder):
-        tmp = folder + ".unpacking"
-        os.makedirs(tmp, exist_ok=True)
+        # Two chains may start at once: each unpacks into a folder of its own, and the first rename wins.
+        os.makedirs(os.path.dirname(folder), exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=commit[:12] + ".unpacking-", dir=os.path.dirname(folder))
         archive = subprocess.run(["git", "archive", "--format=tar", commit], cwd=FRAMEWORK, capture_output=True,
                                  check=True)
         subprocess.run(["tar", "-x", "-C", tmp], input=archive.stdout, check=True)
-        os.rename(tmp, folder)
+        try:
+            os.rename(tmp, folder)
+        except OSError:
+            if not os.path.isdir(folder):
+                raise
+            shutil.rmtree(tmp, ignore_errors=True)  # another chain unpacked the same commit first
     return folder, commit
 
 
@@ -185,7 +193,9 @@ def drive(rail, nn):
                       and code not in GO_ON):
                 break
             last = rail("advance", nn)
-        if last.get("state") in ("merged", "dropped") or last.get("owner") == "person" or code_of(last) == "WAITING_AFTER":
+        if last.get("state") in ("merged", "dropped") or last.get("owner") == "person":
+            break
+        if code_of(last) == "WAITING_AFTER":
             break  # a ticket that waits for another has nothing to do until that one merged
     return rounds, person, last
 
@@ -227,6 +237,8 @@ def events(repo, nn, kept=None):
 def seat_of(event):
     if event.get("event") == "worked":
         return "contract" if event.get("code") in CONTRACT_CODES else "worker"
+    if event.get("event") == "consulted":
+        return "consult"  # its `step` is the step it was asked about
     return event.get("step") or event.get("event")
 
 
@@ -237,7 +249,9 @@ def costs(repo, numbers, home, since, kept=None):
     journal_tokens = True
     for nn in numbers:
         for e in events(repo, str(nn), kept):
-            if e.get("event") not in ("worked", "step") or not (e.get("cost_usd") or e.get("event") == "worked"):
+            if e.get("event") not in ("worked", "step", "consulted"):
+                continue
+            if not (e.get("cost_usd") or e.get("event") == "worked"):
                 continue
             s = seats.setdefault(seat_of(e), {"runs": 0, "usd": 0.0, "tokens": usage.zero()})
             s["runs"] += 1
