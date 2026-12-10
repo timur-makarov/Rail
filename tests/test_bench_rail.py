@@ -99,12 +99,13 @@ class Rail(BenchTest):
             journal = f.read()
         for step in ("sensors", "review"):  # the steps an arm can run without
             self.assertIn(f'"step":"{step}"', journal)
+        self.assertIn('"event":"guided"', journal)  # and the guide pages
 
-    def test_an_arm_runs_rail_without_its_reviewer_and_without_its_sensors(self):
+    def test_an_arm_runs_rail_without_its_reviewer_its_sensors_and_its_guides(self):
         plan = self.plan(p1={"copy": "/mnt/plan/s1", "write": {"tests/test_calc.py": TESTS.format(mul="")}})
-        self.bench("run", "--problems", "calc", "--arms", "fake-rail:no-review+sensors", "--fake-plan", plan,
+        self.bench("run", "--problems", "calc", "--arms", "fake-rail:no-review+sensors+guides", "--fake-plan", plan,
                    "--limit", "1", timeout=1800)
-        arm = "fake-rail-no-review-no-sensors"
+        arm = "fake-rail-no-review-no-sensors-no-guides"
         p = self.part(1, arm=arm)
         self.assertEqual((p["status"], p["agent"]["merged"]), ("done", True))
         self.assertEqual(list(p["agent"]["seats"]), ["worker"])  # no reviewer ran
@@ -112,6 +113,7 @@ class Rail(BenchTest):
             journal = f.read()
         self.assertNotIn('"step":"sensors"', journal)
         self.assertNotIn('"step":"review"', journal)
+        self.assertNotIn('"event":"guided"', journal)
         from bench.common import BenchError
         from bench.arms import Arm
         for bad in ("plain:m:low:no-review", "rail:m:low:no-triage", "rail:m:low:review"):

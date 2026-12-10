@@ -8,8 +8,9 @@
   rail:seed              Rail exactly as the seed config sets it up.
   rail:MODEL:EFFORT:no-PART[+PART]
                          the same with a part of Rail switched off: `review` (no reviewer before a merge: [review]
-                         skip_paths takes every path) or `sensors` (sensors_off takes every sensor of Rail's own and
-                         of the profiles). The effort is named in full here.
+                         skip_paths takes every path), `sensors` (sensors_off takes every sensor of Rail's own and
+                         of the profiles) or `guides` (no [guides] table: no brief carries a guide page). The
+                         effort is named in full here.
   fake-plain, fake-rail  a deterministic stand-in agent (bench/fake_agent.py) for the suite: no model.
                          fake-rail:no-PART switches a part off as above.
 
@@ -26,7 +27,7 @@ FAKE = "python3 /mnt/bench/fake_agent.py"
 PROMPT = "{spec}\n\n---\n\nImplement this in this repository; write tests as you see fit.\n"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 PART_MINUTES = 90
-PARTS = ("review", "sensors")  # what a rail arm can run without
+PARTS = ("review", "sensors", "guides")  # what a rail arm can run without
 
 
 class Arm:
@@ -77,6 +78,8 @@ class Arm:
             config.setdefault("review", {})["skip_paths"] = ["**"]
         if "sensors" in self.without:
             config["sensors_off"] = ["*"]
+        if "guides" in self.without:
+            config.pop("guides", None)
 
     def describe(self):
         return {"arm": self.spec, "kind": self.kind, "model": self.model, "effort": self.effort,
